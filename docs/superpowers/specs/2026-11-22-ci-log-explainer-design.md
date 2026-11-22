@@ -1,7 +1,7 @@
 # CI log explainer
 
 Date: 2026-11-22
-Status: draft. The spec review of `dc4cc3c5` is revise. The design below applies that review. `go run hack/verify-specs.go` still fails this file on rule 3 until a later spec review approves. No workflow change until that review approves.
+Status: draft. The spec review of `dc4cc3c5` was revise, and the design below applies it. The re-review of `bf95b0c3` approves. No workflow file changes in this spec. Do not merge an explain job until the open in-progress log probe passes.
 Owning area: `.github/workflows/ci.yml`
 
 ## Problem
@@ -91,3 +91,15 @@ Verdict: revise
 
 Questions:
 - Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Open: no live Actions run was started, and this edit does not start one.
+
+Kind: spec
+Reviewer: Grok
+Model: grok-4.7
+Base: dc4cc3c570405717f1df45ae364c4c33280a9ae6
+Head: bf95b0c31c94ba837d6f03a791195aa533806759
+Date: 2026-11-22
+Verdict: approve
+
+Questions:
+- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? open: no live Actions run was started, and this edit does not start one.
+Note: Peer cachy-qwen35 spent 4630 prompt tokens and returned reasoning only, cut off at 900 completion tokens, with a draft verdict of approve-with-changes. Tree lines, the appleboy tag SHAs, and the GitHub status-check docs were checked before this approve.
