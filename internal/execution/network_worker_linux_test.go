@@ -189,6 +189,39 @@ func TestNetworkWorkerLifecycle(t *testing.T) {
 		t.Fatal("consumed plan ID reused")
 	}
 }
+
+func TestNetworkWorkerFinalApplyInspectionFailure(t *testing.T) {
+	for _, deleteFails := range []bool{false, true} {
+		t.Run(fmt.Sprint(deleteFails), func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			pending, injected := false, false
+			f.failDelete = deleteFails
+			f.worker.write = func(path string, record networkRootRecord) error {
+				if record.Phase == "applied-pending-verification" {
+					pending = true
+				}
+				return networkWriteRecord(path, record)
+			}
+			f.worker.execute = func(ctx context.Context, name string, args []string, input []byte, lock *os.File) ([]byte, error) {
+				if pending && !injected && name == "systemctl" && len(args) > 0 && args[0] == "show" {
+					injected = true
+					return nil, errors.New("final timer inspection failed")
+				}
+				return f.execute(ctx, name, args, input, lock)
+			}
+			result, err := f.run("apply")
+			if err == nil || !injected {
+				t.Fatalf("inspection failure not surfaced: %+v, %v", result, err)
+			}
+			if !deleteFails && (f.table || result.State != "rolled-back") {
+				t.Fatalf("failed final inspection did not roll back: %+v", result)
+			}
+			if deleteFails && (!f.table || result.State != "rollback-failed" || !result.RecoveryActive) {
+				t.Fatalf("failed deletion lost independent recovery: %+v", result)
+			}
+		})
+	}
+}
 func TestNetworkWorkerTimerUsesAcceptedState(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
 	f.apply(t)

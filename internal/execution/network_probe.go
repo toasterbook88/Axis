@@ -82,16 +82,36 @@ func parseNetworkListeners(b []byte) ([]NetworkListener, error) {
 		if i < 1 {
 			return nil, errors.New("malformed listener endpoint")
 		}
-		host := strings.TrimSuffix(strings.TrimPrefix(endpoint[:i], "["), "]")
+		host := endpoint[:i]
+		// ss may put the interface scope outside IPv6 brackets, unlike URL
+		// syntax: [2001:db8::10]%mesh0:9099. Preserve the scope in the report.
+		if strings.HasPrefix(host, "[") {
+			close := strings.IndexByte(host, ']')
+			if close < 0 {
+				return nil, errors.New("malformed listener brackets")
+			}
+			address, suffix := host[1:close], host[close+1:]
+			if suffix != "" && (!strings.HasPrefix(suffix, "%") || strings.Contains(address, "%")) {
+				return nil, errors.New("malformed listener scope")
+			}
+			host = address + suffix
+		}
+		if strings.ContainsAny(host, "[]") {
+			return nil, errors.New("malformed listener brackets")
+		}
 		port, err := strconv.Atoi(endpoint[i+1:])
 		if err != nil || port < 1 || port > 65535 {
 			return nil, errors.New("invalid listener port")
 		}
-		ip := net.ParseIP(strings.Split(host, "%")[0])
-		if host != "*" && ip == nil {
+		address, scope, scoped := strings.Cut(host, "%")
+		if scoped && (scope == "" || strings.ContainsAny(scope, "%: \t")) {
+			return nil, errors.New("malformed listener scope")
+		}
+		ip := net.ParseIP(address)
+		if address != "*" && ip == nil {
 			return nil, errors.New("invalid listener address")
 		}
-		listeners = append(listeners, NetworkListener{Address: host, Port: port, Wildcard: host == "*" || (ip != nil && ip.IsUnspecified())})
+		listeners = append(listeners, NetworkListener{Address: host, Port: port, Wildcard: address == "*" || (ip != nil && ip.IsUnspecified())})
 	}
 	return listeners, nil
 }

@@ -27,6 +27,25 @@ func TestNetworkListenerParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkListenerInterfaceScope(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint, address string
+		wildcard          bool
+	}{
+		{"[2001:db8::10]%mesh0:9099", "2001:db8::10%mesh0", false},
+		{"[2001:db8::10%mesh0]:9099", "2001:db8::10%mesh0", false},
+		{"[::]%mesh0:9099", "::%mesh0", true},
+		{"*%mesh0:9099", "*%mesh0", true},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			got, err := parseNetworkListeners([]byte("LISTEN 0 10 " + tc.endpoint + " *:*\n"))
+			if err != nil || len(got) != 1 || got[0].Address != tc.address || got[0].Wildcard != tc.wildcard {
+				t.Fatalf("scoped listener: %+v, %v", got, err)
+			}
+		})
+	}
+}
 func TestNetworkAcceptanceCoverage(t *testing.T) {
 	p := fixtureNetworkPlan()
 	obs := p.Baseline

@@ -718,7 +718,11 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 	if err = w.write(w.path(r.Plan.ID), r); err != nil {
 		return fail(err)
 	}
-	return w.observe(ctx, r)
+	observed, err := w.observe(ctx, r)
+	if err != nil {
+		return fail(err)
+	}
+	return observed, nil
 }
 func (w *networkWorker) ensureRecovery(ctx context.Context, r networkRootRecord) error {
 	for _, kind := range []string{"rollback", "recovery", "emergency"} {
