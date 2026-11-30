@@ -185,7 +185,7 @@ Top-level commands currently registered in the binary:
 | `internal/safety` | Execution blocker + structured command analysis | Heuristic blocker and structured evaluator are both live on the guarded-execution path (`safety.Check` → `NewEvaluator`/`Evaluate`); learned approvals remain disabled |
 | `internal/transport` | SSH execution layer | Respects OpenSSH-resolved identities and known_hosts paths; refuses hosts whose SSH config sets `ProxyJump` or `ProxyCommand` (typed error, no dial; `docs/superpowers/specs/2026-11-01-ssh-proxy-directives-design.md`); reads the system-wide `ssh_config` when `$HOME` is the `/etc/passwd` home and passes `-F ~/.ssh/config` otherwise or after a failed run (`docs/superpowers/specs/2026-11-01-ssh-config-system-file-design.md`); `ProxyCommand` is refused because it would run a command to carry the connection, while `Match exec` is not refused: `ssh -G` runs those commands while resolving, as the operator's own `ssh` does, from the user file with or without `-F` and from the system file whenever it is read (since `dda57670`; observed with OpenSSH 9.6p1); successful multipath routes are revalidated from a bounded process cache, with aggregate reuse/fan-out/failure counters exposed in daemon metadata |
 | `internal/api` | Local HTTP API and execution surface | High-risk surface, now above the v1 coverage gate with injectable execution seams |
-| `internal/mcp` | MCP diagnostics and advisory leases | 18 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
+| `internal/mcp` | MCP diagnostics and advisory leases | 19 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
 | `internal/mcpclient` | Unified MCP client library | Connection pooling, per-server caching (60s TTL), retry with exponential backoff, progress notifications, placement-aware routing, batch execution, and metrics collection; powers `axis mcp client` |
 | `internal/persist` | Corrupt-file recovery helpers | Small helper package used for quarantine + warning recovery |
 | `internal/runtimectx` | Unified live runtime loader | Centralizes config + discovery + overlay + warning assembly for live reads |
@@ -322,3 +322,7 @@ V1 hardening is now mostly about durability, not feature growth:
 
 - `cmd/axis/discover.go` — removed. Use `axis status` for discovery-backed cluster views.
 - Config is strictly validated; unknown keys in `~/.axis/nodes.yaml` now cause immediate failure.
+
+### Runtime network guard candidate
+
+`axis network audit` and read-only MCP `axis_network_audit` observe local TCP bindings; neither proves remote reachability. `axis network plan` records explicit operator-selected target IPs, independent SSH peers, health URLs and fresh baselines. Digest-approved `apply` installs one owned runtime-only nftables guard with independent systemd rollback. `verify --keep --confirm SHA256` retains it only after current loopback, peer/control, health and exact-rule checks. Failed or inconclusive checks trigger owned rollback. User receipts under private AXIS_HOME/network-guards are reports, not privileged ownership evidence. This source candidate has not been installed or exercised against live firewall/services. See [network guard runbook](runbooks/network-guard.md).

@@ -265,7 +265,7 @@ On an interactive terminal, bare `axis` opens `axis agent`; piped or scripted, i
 
 | Command | Purpose |
 | --- | --- |
-| `axis mcp serve` | MCP server over stdio (18 read-only diagnostics + 3 advisory lease primitives) |
+| `axis mcp serve` | MCP server over stdio (19 read-only diagnostics + 3 advisory lease primitives) |
 | `axis mcp client` | MCP client (`list`, `tools`, `call`, …) |
 | `axis agent` | Tool-calling agent loop, subordinate to observed facts (`--autonomy cluster\|default\|edit\|full`, `-p` one-shot) |
 | `axis ai` / `axis cortex` | Inference routing and vector-memory helpers |

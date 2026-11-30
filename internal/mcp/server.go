@@ -151,6 +151,7 @@ func registerResources(s *mcpserver.MCPServer, cache *SessionCache) {
 }
 
 func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
+	registerNetworkAuditTool(s)
 	s.AddTool(
 		mcpproto.NewTool(
 			"cluster_snapshot",
