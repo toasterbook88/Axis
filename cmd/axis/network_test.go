@@ -63,7 +63,7 @@ func stubNetworkFrontend(t *testing.T) (*[]string, *execution.NetworkPlan) {
 	networkReceiptSave = func(execution.NetworkReceipt) error { return nil }
 	return calls, p
 }
-func runNetworkTest(args ...string) (execution.NetworkReceipt, error, string) {
+func runNetworkTest(args ...string) (execution.NetworkReceipt, string, error) {
 	c := networkCmd()
 	var out bytes.Buffer
 	c.SetOut(&out)
@@ -72,7 +72,7 @@ func runNetworkTest(args ...string) (execution.NetworkReceipt, error, string) {
 	err := c.Execute()
 	var r execution.NetworkReceipt
 	_ = json.Unmarshal(out.Bytes(), &r)
-	return r, err, out.String()
+	return r, out.String(), err
 }
 func TestNetworkFrontendAcceptanceOrder(t *testing.T) {
 	for _, tc := range []struct {
@@ -87,7 +87,7 @@ func TestNetworkFrontendAcceptanceOrder(t *testing.T) {
 	} {
 		t.Run(tc.args[0]+tc.state, func(t *testing.T) {
 			calls, _ := stubNetworkFrontend(t)
-			r, err, _ := runNetworkTest(tc.args...)
+			r, _, err := runNetworkTest(tc.args...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestNetworkFrontendRejectsApprovalAndIdentityBeforeProbe(t *testing.T) {
 			case "boot":
 				networkIdentity = func() (string, string, error) { return p.Hostname, "different-boot", nil }
 			}
-			_, err, out := runNetworkTest("apply", "plan", "--confirm", confirm)
+			_, out, err := runNetworkTest("apply", "plan", "--confirm", confirm)
 			if err == nil || !json.Valid([]byte(out)) {
 				t.Fatalf("err=%v output=%s", err, out)
 			}
@@ -138,7 +138,7 @@ func TestNetworkFrontendCheckFailureRollsBack(t *testing.T) {
 				}
 				return prior(ctx, r)
 			}
-			r, err, _ := runNetworkTest("verify", "plan", "--keep", "--confirm", p.Digest)
+			r, _, err := runNetworkTest("verify", "plan", "--keep", "--confirm", p.Digest)
 			if err == nil {
 				t.Fatal("verification succeeded")
 			}
@@ -158,7 +158,7 @@ func TestNetworkFrontendCheckFailureRollsBack(t *testing.T) {
 func TestNetworkRetainedReceiptFailureDoesNotRollback(t *testing.T) {
 	calls, p := stubNetworkFrontend(t)
 	networkReceiptSave = func(execution.NetworkReceipt) error { return errors.New("disk failure") }
-	r, err, _ := runNetworkTest("verify", "plan", "--keep", "--confirm", p.Digest)
+	r, _, err := runNetworkTest("verify", "plan", "--keep", "--confirm", p.Digest)
 	if err == nil || r.State != "retained-but-receipt-failed" {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -179,7 +179,7 @@ func TestNetworkVerifyDetectsTimerExpiryDuringProbes(t *testing.T) {
 		}
 		return prior(ctx, r)
 	}
-	r, err, _ := runNetworkTest("verify", "plan")
+	r, _, err := runNetworkTest("verify", "plan")
 	if err == nil || r.State != "rolled-back" {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -254,7 +254,7 @@ func TestNetworkApplyFailedBaselineCannotMutate(t *testing.T) {
 	networkProbe = func(context.Context, execution.NetworkPlan) (execution.NetworkObservations, error) {
 		return execution.NetworkObservations{}, errors.New("peer unavailable")
 	}
-	_, err, _ := runNetworkTest("apply", "plan", "--confirm", p.Digest)
+	_, _, err := runNetworkTest("apply", "plan", "--confirm", p.Digest)
 	if err == nil || !reflect.DeepEqual(*calls, []string{"validate"}) {
 		t.Fatalf("calls=%v err=%v", *calls, err)
 	}
@@ -290,7 +290,7 @@ func TestNetworkRegistrationAndExplicitPlanFlags(t *testing.T) {
 		saved = path == "plan.json" && p.ID == "example"
 		return nil
 	}
-	_, err, _ = runNetworkTest("plan", "--port", "8080", "--peer", "peer-example", "--target", "192.0.2.10", "--health-url", "http://127.0.0.1:8080/health", "--out", "plan.json")
+	_, _, err = runNetworkTest("plan", "--port", "8080", "--peer", "peer-example", "--target", "192.0.2.10", "--health-url", "http://127.0.0.1:8080/health", "--out", "plan.json")
 	if err != nil || !saved {
 		t.Fatalf("saved=%v err=%v", saved, err)
 	}
@@ -306,7 +306,7 @@ func TestNetworkVerifyRejectsUnprotectedPendingStateBeforeProbe(t *testing.T) {
 		}
 		return v, e
 	}
-	r, err, _ := runNetworkTest("verify", "plan")
+	r, _, err := runNetworkTest("verify", "plan")
 	if err == nil || r.State != "rolled-back" || !reflect.DeepEqual(*calls, []string{"validate", "inspect", "rollback"}) {
 		t.Fatalf("%+v %v calls=%v", r, err, *calls)
 	}
@@ -322,7 +322,7 @@ func TestNetworkVerifyAlreadyRetainedWithCurrentChecks(t *testing.T) {
 		}
 		return v, e
 	}
-	r, err, _ := runNetworkTest("verify", "plan")
+	r, _, err := runNetworkTest("verify", "plan")
 	if err != nil || r.State != "verified-runtime" || !reflect.DeepEqual(*calls, []string{"validate", "inspect", "probe", "check-blocked", "inspect"}) {
 		t.Fatalf("%+v %v calls=%v", r, err, *calls)
 	}
