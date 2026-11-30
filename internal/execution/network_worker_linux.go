@@ -261,7 +261,7 @@ func (w *networkWorker) run(ctx context.Context, req NetworkWorkerRequest) (resu
 	if req.Operation != "apply" && req.Operation != "inspect" && req.Operation != "keep" && req.Operation != "rollback" {
 		return result, errors.New("invalid worker operation")
 	}
-	if req.Timer && (req.Operation != "rollback" || req.Plan != nil || req.Confirm != "") {
+	if req.Timer && (w.caller != 0 || req.Operation != "rollback" || req.Plan != nil || req.Confirm != "") {
 		return result, errors.New("invalid timer request")
 	}
 	executable, err := w.executable()

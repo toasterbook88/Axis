@@ -268,6 +268,18 @@ func TestNetworkWorkerTimerUsesAcceptedState(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkWorkerTimerCannotBypassSubmittingUID(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.apply(t)
+	// A sudo caller must not turn an ordinary request into system-manager
+	// recovery to skip the accepted plan's submitting-user authorization.
+	f.worker.caller = f.plan.UID + 1
+	_, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "rollback", ID: f.plan.ID, Timer: true})
+	if err == nil || !f.table {
+		t.Fatalf("sudo caller used timer mode to bypass ownership: %v", err)
+	}
+}
 func TestNetworkWorkerKeepWriteAndRollbackFailure(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
 	f.apply(t)
