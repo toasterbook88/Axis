@@ -10,7 +10,7 @@ workflow. A listening socket, a successful local request, a written plan, and a
 successful firewall command prove different things. An agent can currently narrate
 completion without testing the intended reachability and application health.
 
-## Goals and non-goals
+## Non-goals
 
 Implement one local Linux/systemd/nftables operation: make a selected wildcard TCP
 listener loopback-only, retain it only after peer and health checks, and support exact
@@ -19,7 +19,9 @@ scripts, remote firewall writes, fleet policy, credential handling, service rest
 UFW enablement, persistence, or collection/index operations. Runtime-only protection
 must always be labelled as such. Existing unrelated firewall rules remain unchanged.
 
-## Operator interfaces
+## Design
+
+### Operator interfaces
 
 New `axis network` CLI group, JSON results by default:
 
@@ -237,9 +239,11 @@ Head: e69952c6c95c6945ec7155319a4e45ac94004285
 Date: 2026-11-29
 Verdict: revise
 
-F1: Port-only independent rollback bypassed ownership and lifecycle locks. Fixed in 0af62d26.
-Q1: Acceptance matrix was ambiguous. Fixed in 0af62d26.
-Q2: INPUT allowance rationale confused within-chain and base-chain accept semantics. Fixed in 0af62d26.
+1. Port-only independent rollback bypassed ownership and lifecycle locks. Fixed in 0af62d26.
+
+Questions:
+- Acceptance matrix was ambiguous. verified: explicit local/peer/control/health conditions added in 0af62d26.
+- INPUT allowance rationale confused within-chain and base-chain accept semantics. verified: distinction corrected in 0af62d26.
 
 Kind: spec
 Reviewer: fresh-context subagent
@@ -249,9 +253,11 @@ Head: 589d7554
 Date: 2026-11-29
 Verdict: revise
 
-F1: Keep could disarm independent recovery before failed retained-state persistence. Fixed in 2d55d95c.
-Q1: Timer authorization for a nonroot-origin plan was unspecified. Fixed in 2d55d95c.
-Q2: Trusted executable replacement could invalidate pending rollback. Fixed in 2d55d95c.
+1. Keep could disarm independent recovery before failed retained-state persistence. Fixed in 2d55d95c.
+
+Questions:
+- Timer authorization for a nonroot-origin plan was unspecified. verified: accepted root-state authorization specified in 2d55d95c.
+- Trusted executable replacement could invalidate pending rollback. verified: root-owned snapshot lifetime specified in 2d55d95c.
 
 Kind: spec
 Reviewer: fresh-context subagent
