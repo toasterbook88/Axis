@@ -722,6 +722,9 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 	if err != nil {
 		return fail(err)
 	}
+	if observed.State != "applied-pending-verification" || !observed.TablePresent || !observed.RuleExact || !observed.TimerActive || observed.RecoveryActive {
+		return fail(errors.New("final apply observation lost exact rule or independent rollback"))
+	}
 	return observed, nil
 }
 func (w *networkWorker) ensureRecovery(ctx context.Context, r networkRootRecord) error {

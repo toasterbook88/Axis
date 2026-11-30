@@ -222,6 +222,34 @@ func TestNetworkWorkerFinalApplyInspectionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkWorkerFinalApplyInconclusiveState(t *testing.T) {
+	for _, failure := range []string{"timer-lost", "rule-drift", "table-lost"} {
+		t.Run(failure, func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			f.worker.write = func(path string, record networkRootRecord) error {
+				if err := networkWriteRecord(path, record); err != nil {
+					return err
+				}
+				if record.Phase == "applied-pending-verification" {
+					switch failure {
+					case "timer-lost":
+						f.units[networkUnit(f.plan.ID, "rollback")+".timer"] = networkFakeUnit{true, false}
+					case "rule-drift":
+						f.drift = "extra-rule"
+					case "table-lost":
+						f.table = false
+					}
+				}
+				return nil
+			}
+			result, err := f.run("apply")
+			if err == nil || f.table || result.State != "rolled-back" {
+				t.Fatalf("inconclusive final state accepted: %+v, %v", result, err)
+			}
+		})
+	}
+}
 func TestNetworkWorkerTimerUsesAcceptedState(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
 	f.apply(t)
