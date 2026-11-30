@@ -51,7 +51,8 @@ live services. Use RFC5737 addresses and generic aliases in tests/docs.
 
 ## Plan, receipt and probe contract
 
-Versioned strict JSON plan holds a random128-bit plan ID, creation/expiry, local hostname, effective UID,
+Versioned strict JSON plan holds a random128-bit plan ID, creation/expiry, local hostname,
+Linux boot identity, effective UID,
 port, targets, peers, control port, health URLs, rollback duration (300s default,
 60..900s), baseline observations, and digest. Hash canonical JSON with digest blank;
 recompute on every use. No shell commands, headers, credentials or arbitrary paths
@@ -97,7 +98,9 @@ arguments through noninteractive sudo; missing authorization fails without a pas
 prompt. Root direct invocation remains an explicit operator surface.
 
 The worker validates strict bounded plan input, digest approval, host, UID against
-SUDO_UID (or root for a direct root invocation), expiry and scope again. All new
+SUDO_UID (or root for a direct root invocation), boot identity and scope again.
+Expiry prevents new apply only; inspect/rollback of an accepted plan remains available
+after expiry, using root-owned state. All new
 mutation descriptions pass safety.Check; deny is final and a prompt requires this
 exact CLI digest approval. Rollback of that same accepted plan is preauthorized.
 No shell, arbitrary executable/arguments, user-supplied privileged paths, or external
@@ -109,8 +112,10 @@ transaction. Timer rollback acquires the same lock, waiting with a bounded timeo
 and systemd retry if busy. Normal-user frontend never manipulates this state.
 Apply creates root state exclusively before arming its timer; this stores the
 plan, table marker, absolute deadline and phase, without claiming installation.
-The random plan ID is consumed permanently in the operator journal and cannot be
-re-applied; runtime state is cross-checked against systemd and nft on every operation.
+The random plan ID is consumed for this boot in root-owned runtime state and cannot
+be re-applied. Root records are retained for the boot; a later boot rejects plans
+with the prior boot identity. User journals cannot authorize reuse. Runtime state
+is cross-checked against systemd and nft on every operation.
 
 Table `inet axis_guard_<32-hex-plan-id>` has the plan ID and digest in its ownership
 comment, one `ingress` prerouting chain at priority-310, and exactly one rule:
