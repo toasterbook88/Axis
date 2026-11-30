@@ -1,6 +1,6 @@
 # Network guard: scoped change with independently observed acceptance
 
-Status: proposed; no feature code yet.
+Status: approved for implementation; runtime-only candidate, not deployed.
 Base: f4846850e171a52fdfba2c88f3a520cd2378648e
 
 ## Problem
@@ -229,10 +229,39 @@ without them report kernel application as untested, never claim live rollout.
 
 ## Review
 
-Required Claude Opus5.5 max-effort review attempted2026-11-29; weekly usage limit
-prevented a verdict. Fresh OpenAI review at e69952c6 returned revise: independent
-rollback used a reusable port-only table and bypassed ownership/lifecycle locking.
-This revision specifies a trusted root worker, shared locks, unique plan-scoped
-ownership, explicit baseline/acceptance matrices, and timer-expiry ordering.
-Pending re-review and explicit operator approval to substitute the quota-blocked
-named reviewer. No feature code may start before acceptance.
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT-6
+Base: f4846850e171a52fdfba2c88f3a520cd2378648e
+Head: e69952c6c95c6945ec7155319a4e45ac94004285
+Date: 2026-11-29
+Verdict: revise
+
+F1: Port-only independent rollback bypassed ownership and lifecycle locks. Fixed in 0af62d26.
+Q1: Acceptance matrix was ambiguous. Fixed in 0af62d26.
+Q2: INPUT allowance rationale confused within-chain and base-chain accept semantics. Fixed in 0af62d26.
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT-6
+Base: f4846850e171a52fdfba2c88f3a520cd2378648e
+Head: 589d7554
+Date: 2026-11-29
+Verdict: revise
+
+F1: Keep could disarm independent recovery before failed retained-state persistence. Fixed in 2d55d95c.
+Q1: Timer authorization for a nonroot-origin plan was unspecified. Fixed in 2d55d95c.
+Q2: Trusted executable replacement could invalidate pending rollback. Fixed in 2d55d95c.
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT-6
+Base: f4846850e171a52fdfba2c88f3a520cd2378648e
+Head: 2d55d95c
+Date: 2026-11-29
+Verdict: approve
+
+Note: The required Claude review was attempted at maximum effort but could not return
+  a verdict because of a weekly usage limit. On 2026-11-30 the operator explicitly
+  approved substituting the completed fresh OpenAI spec reviews for this feature.
+  The final reviewer reported no findings or questions. No runtime rollout is implied.
