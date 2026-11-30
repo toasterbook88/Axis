@@ -1,7 +1,7 @@
 # Network guard: scoped change with independently observed acceptance
 
 Status: approved for implementation; runtime-only candidate, not deployed.
-Base: f4846850e171a52fdfba2c88f3a520cd2378648e
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
 
 ## Problem
 
