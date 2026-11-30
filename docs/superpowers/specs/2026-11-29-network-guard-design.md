@@ -99,6 +99,10 @@ prompt. Root direct invocation remains an explicit operator surface.
 
 The worker validates strict bounded plan input, digest approval, host, UID against
 SUDO_UID (or root for a direct root invocation), boot identity and scope again.
+This UID equality check applies to initial apply only. A timer rollback runs as root
+without SUDO_UID and is authorized solely by the previously accepted root-owned
+record for its plan ID; it cannot load a replacement user plan. Inspect/keep/manual
+rollback require the original submitting UID or a direct root operator.
 Expiry prevents new apply only; inspect/rollback of an accepted plan remains available
 after expiry, using root-owned state. All new
 mutation descriptions pass safety.Check; deny is final and a prompt requires this
@@ -128,7 +132,11 @@ name plus plan marker; a replacement with missing/changed marker is never remove
 Extra rules inside our still-marked table are treated as drift, then rollback removes
 that entire owned table to restore its absent baseline. Other tables remain untouched.
 
-Arm a uniquely named system-manager timer that runs the trusted AXIS worker's rollback
+Before arming rollback, copy the validated trusted executable to a root-owned0700
+plan-specific runtime directory, save its code digest, and use that immutable snapshot
+for all timers. Normal AXIS upgrades/removal do not remove this pending rollback
+dependency; reject a missing/changed snapshot. Retain snapshots through the boot.
+Arm a uniquely named system-manager timer that runs this worker snapshot's rollback
 operation for this plan ID. Confirm it is active before syntax-check and apply. While
 holding the lock, require at least30s remaining before installation and bound nft steps
 to10s. A mutating nft child inherits the worker lock descriptor, so death of its parent
@@ -138,20 +146,37 @@ table if present; record rolled-back or rollback-failed. If no table exists, rol
 succeeds. It can retry when a short-lived competing operation holds the lock.
 
 Verify collects all network acceptance observations outside the root lock. With keep,
-the worker then acquires the lock, requires still-pending root state, stops BOTH timer
-and any activated rollback service, confirms neither can run, and re-reads the exact
-owned table. If expiration already removed it, keep fails; do not recreate it or report
-verified. Holding the same lock excludes a rollback while keep examines state. Because
-a rollback service can be waiting for that lock, stopping it must be bounded and cannot
-require its graceful lock acquisition; terminate that service if necessary before the
-final inspection. An ambiguous timer/service stop fails keep and triggers rollback.
-Only then mark root state retained. Root worker output says retained, not verified:
+the worker acquires the lock and requires still-pending state. Before stopping the
+original timer, arm and confirm a second plan-specific recovery timer (60s) using
+the same worker snapshot. Require that recovery unit name absent; reuse is refused.
+Then stop BOTH original timer and any activated original rollback service, confirm
+neither can run, and inspect the exact owned table. If expiry already removed it,
+keep fails; never recreate it or report verified. A waiting rollback service cannot
+acquire the held lock; stopping it must be bounded and terminate it without waiting
+for graceful lock acquisition. Ambiguous stop/inspection fails keep.
+
+While the recovery timer is still active, atomically persist the retained root state.
+If persistence or immediate rollback fails, leave this recovery timer armed and report
+the failure; do not cancel it as cleanup. Test these two failures together. Only after
+durable retained state and all prior checks succeed, stop the recovery timer AND its
+activated service and confirm neither can execute. No further fallible root-state
+write follows this final disarm. If final disarm is ambiguous, fail keep and attempt
+rollback; confirm any remaining recovery or, if none is active and deletion failed,
+rearm a separately named emergency recovery timer and verify it. If systemd also
+refuses recovery scheduling, explicitly report rollback-failed/recovery-unavailable;
+never claim unconditional recovery under a failed system manager.
+
+The retained root record is the commit point, conditional on successful final disarm;
+inspection reconciles any ambiguous retained record with live table and recovery units.
+A user-facing receipt write failure AFTER completed keep reports retained-but-receipt-
+failed, with nonzero exit; it does not invalidate committed root state or silently
+remove a correctly retained guard. Before that commit, a state write failure triggers
+rollback with independent recovery retained. The worker reports retained, not verified:
 only the normal CLI that actually ran all checks can emit verified-runtime. A direct
 worker invocation cannot produce a verified report from caller-supplied observations.
 
-On any failed/inconclusive post-apply check, immediately invoke owned rollback. On a
-root state/receipt write failure, attempt rollback; keep the independent timer armed
-unless absence is proven. Every outcome reports actual state and timer observations.
+On any failed/inconclusive post-apply check, immediately invoke owned rollback.
+Every outcome reports actual state and timer observations.
 The timer survives frontend/worker exit. The v1 is runtime-only; no startup unit,
 global firewall service, or existing service configuration is changed.
 
@@ -193,7 +218,8 @@ inconclusive probe path, IPv4+IPv6 coverage, overlay-injected rule detection,
 exact rule ownership, live timer prerequisite, cancellation/deadline/output bounds,
 concurrent operations, persistence I/O failure, rollback on failed verification,
 rollback failure, trusted executable ancestry, root worker UID/input validation,
-replacement-table markers, timer expiry before/during installation and keep, child
+replacement-table markers, nonroot-plan timer authorization, executable update/removal,
+combined retained-state-write plus rollback failure, timer expiry before/during keep, child
 lock inheritance under parent death, and no keep before successful peer/control/local/
 health probes. Verify direct worker keep never emits a verified outcome.
 CLI/MCP registration/help/contracts and current-state docs/count gates updated.
