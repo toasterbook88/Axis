@@ -271,3 +271,74 @@ Note: The required Claude review was attempted at maximum effort but could not r
   a verdict because of a weekly usage limit. On 2026-11-30 the operator explicitly
   approved substituting the completed fresh OpenAI spec reviews for this feature.
   The final reviewer reported no findings or questions. No runtime rollout is implied.
+
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: 4d546703c229d8d7121906b150a1f4e3c044f7c3
+Date: 2026-11-30
+Verdict: approve
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: 4d546703c229d8d7121906b150a1f4e3c044f7c3
+Date: 2026-11-30
+Verdict: approve-with-changes
+
+1. Final apply inspection errors bypassed immediate rollback. Fixed in 1f3d39ef.
+
+Questions:
+- Real nftables JSON normalization. verified: create/list/delete roundtrip and expression checks passed in an anonymous disposable network namespace without changing host rules.
+- Full systemd lifecycle integration. open: no isolated system-manager fixture; lifecycle behavior is tested with command fakes, not live services.
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: 1f3d39efa31b657cc0c14a8cb7f7322e115938db
+Date: 2026-11-30
+Verdict: revise
+
+1. Final apply observations could report lost timer or rule drift without error. Fixed in ab866f41.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: 1f3d39efa31b657cc0c14a8cb7f7322e115938db
+Date: 2026-11-30
+Verdict: approve
+
+Questions:
+- Real nftables JSON normalization. verified: isolated network namespace roundtrip passed.
+- Full systemd lifecycle integration. open: no isolated system-manager fixture; command-fake coverage is not production acceptance.
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: ab866f41bfe74a6fa4182beaf8df7a90be2bd34d
+Date: 2026-11-30
+Verdict: approve
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: ab866f41bfe74a6fa4182beaf8df7a90be2bd34d
+Date: 2026-11-30
+Verdict: approve
+
+Questions:
+- Real nftables JSON normalization. verified: isolated network namespace create/list/delete and exact expression comparisons passed.
+- Full systemd lifecycle integration. open: only fake-backed lifecycle and race tests have run; no live guard was applied by this candidate.
+
+Note: Both independent final reviewers approved the same implementation head. The
+  listener interface-scope bug was reproduced by the read-only audit smoke test,
+  corrected in 1f3d39ef and covered by scoped IPv6/wildcard regressions. Both final
+  reviews included that correction. Record-only updates after the reviewed head do
+  not imply that an earlier full preflight tested a later record commit.
