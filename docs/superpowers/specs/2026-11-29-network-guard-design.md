@@ -337,8 +337,37 @@ Questions:
 - Real nftables JSON normalization. verified: isolated network namespace create/list/delete and exact expression comparisons passed.
 - Full systemd lifecycle integration. open: only fake-backed lifecycle and race tests have run; no live guard was applied by this candidate.
 
-Note: Both independent final reviewers approved the same implementation head. The
+Note: Both reviewers approved ab866f41 before the later authorization hardening. The
   listener interface-scope bug was reproduced by the read-only audit smoke test,
   corrected in 1f3d39ef and covered by scoped IPv6/wildcard regressions. Both final
   reviews included that correction. Record-only updates after the reviewed head do
   not imply that an earlier full preflight tested a later record commit.
+
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: eadc9e653a4cfc4a3a7d6aef5ad8585d4aafaac1
+Date: 2026-11-30
+Verdict: approve
+
+Note: An additional author regression showed that a sudo caller could select timer
+  mode to bypass submitting-UID checks. The regression failed before eadc9e65 and
+  passed afterwards; this reviewer checked the fix and legitimate root timer path.
+  Full feature race tests and public/doc/spec gates passed in a disposable clone.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: OpenAI GPT-6
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: eadc9e653a4cfc4a3a7d6aef5ad8585d4aafaac1
+Date: 2026-11-30
+Verdict: approve
+
+Questions:
+- Full systemd lifecycle integration. open: no disposable system-manager fixture has been provisioned; timer/recovery fakes and race tests do not establish production acceptance.
+
+Note: Both independent reviewers approve this final implementation head with no
+  remaining findings. The subsequent commit records reviews only. A fresh full
+  preflight must run on that clean record-inclusive head before publication.
