@@ -51,7 +51,7 @@ live services. Use RFC5737 addresses and generic aliases in tests/docs.
 
 ## Plan, receipt and probe contract
 
-Versioned strict JSON plan holds creation/expiry, local hostname, effective UID,
+Versioned strict JSON plan holds a random128-bit plan ID, creation/expiry, local hostname, effective UID,
 port, targets, peers, control port, health URLs, rollback duration (300s default,
 60..900s), baseline observations, and digest. Hash canonical JSON with digest blank;
 recompute on every use. No shell commands, headers, credentials or arbitrary paths
@@ -69,38 +69,86 @@ unparseable output or missing address-family coverage are inconclusive, never pa
 Probe a peer identity and reject the local hostname as its own independent peer.
 
 Each operation has a bounded context and bounded stdout/stderr; killed subprocesses
-must not strand readers. Receipts under private AXIS_HOME/network-guards include
-plan digest, timestamps, status, local/peer observations, rollback timer status and
-runtime-only flag. Use restrictive permissions, reject symlinked state/plan files,
-nonblocking per-port process locks and exclusive state creation. A saved receipt is
-not proof of current kernel state; verify always re-reads the owned table.
+must not strand readers. Operator-facing receipts under private AXIS_HOME/network-guards
+include plan digest, timestamps, status, local/peer observations, rollback timer status
+and runtime-only flag. These user-owned files are reports, not privileged ownership
+state. Use restrictive permissions and reject symlinked state/plan files. A saved
+receipt is not proof of current kernel state; verify always re-reads the owned table.
+
+Acceptance after apply means: local loopback TCP N succeeds, every declared peer/target
+control TCP connection succeeds while its TCP N fails with timeout or refusal, every
+health GET returns2xx, and the exact owned rule remains installed. A missing or failed
+control makes that pair inconclusive. Keep requires every declared pair, including
+both IP families when declared; never collapse missing coverage into a success.
 
 States: planned, applied-pending-verification, verified-runtime, rolled-back,
 rollback-failed. Only current in-process probes can set verified-runtime.
 
 ## Typed execution and ownership
 
-All mutation descriptions pass `safety.Check`; deny is final and prompt requires
-this CLI's exact digest approval. The action backend is typed; no `sh -c`, command
-text from plan, generic root shell, or mutation MCP tool. Use fixed arguments to
-trusted system binaries, with noninteractive sudo only for the required nft and
-systemd steps. Missing cached authorization fails; do not read passwords.
+The normal-user CLI performs network/SSH probes using that user's configuration.
+The only privileged entry is a hidden `axis network _worker` with a fixed operation
+enum (apply, inspect, keep, rollback) and validated plan ID; it is never an MCP tool.
+The same AXIS executable must already be installed root-owned with no group/world-
+writable file or ancestor (resolve symlinks first). Check this in frontend and worker;
+a development binary in a writable directory cannot mutate the host. Do not install
+or elevate an untrusted binary automatically. Invoke this trusted binary with fixed
+arguments through noninteractive sudo; missing authorization fails without a password
+prompt. Root direct invocation remains an explicit operator surface.
 
-Table `inet axis_guard_<port>`, one `ingress` prerouting base chain at priority-310,
-and one rule: `fib daddr type local tcp dport N iifname != "lo" counter drop`.
-This avoids OUTPUT/forwarded destination changes and INPUT overlay allowances.
-Refuse pre-existing tables; do not adopt manually installed rules. Inspect the
-installed JSON table and require the exact chain/rule shape (ignore handles and
-counter values); unexpected rules mean verification fails. No claim that other
-network managers cannot later change it.
+The worker validates strict bounded plan input, digest approval, host, UID against
+SUDO_UID (or root for a direct root invocation), expiry and scope again. All new
+mutation descriptions pass safety.Check; deny is final and a prompt requires this
+exact CLI digest approval. Rollback of that same accepted plan is preauthorized.
+No shell, arbitrary executable/arguments, user-supplied privileged paths, or external
+observations can command the worker. It runs fixed nft/systemd arguments only.
 
-Before installation, arm a uniquely named system-manager timer running only
-`nft delete table inet axis_guard_<port>` after the bound duration. Confirm timer is
-active before nft syntax-check/apply. On failure, remove only own resources and
-record the result. The timer survives CLI exit. Use the same table/plan-specific
-lock around apply/verify/rollback; stale state is reconciled with live kernel and
-timer observations, never silently treated as healthy. A rollback that finds its
-owned table already absent is successful, but never removes an unexpected table.
+Root-owned runtime directory `/run/axis-network-guards` is0700; all runtime records
+and locks are0600. A root worker owns one nonblocking per-port flock throughout a
+transaction. Timer rollback acquires the same lock, waiting with a bounded timeout
+and systemd retry if busy. Normal-user frontend never manipulates this state.
+Apply creates root state exclusively before arming its timer; this stores the
+plan, table marker, absolute deadline and phase, without claiming installation.
+The random plan ID is consumed permanently in the operator journal and cannot be
+re-applied; runtime state is cross-checked against systemd and nft on every operation.
+
+Table `inet axis_guard_<32-hex-plan-id>` has the plan ID and digest in its ownership
+comment, one `ingress` prerouting chain at priority-310, and exactly one rule:
+`fib daddr type local tcp dport N iifname != "lo" counter drop`. This affects host-local
+destinations only, before INPUT overlay rules. Refuse any pre-existing table or unit
+of that name; create the table with exclusive nft create semantics. No adoption of
+manually installed rules. Inspect JSON chain/rule shape (ignoring counter values and
+handles); unexpected extra rules fail verification. Ownership is the unique table
+name plus plan marker; a replacement with missing/changed marker is never removed.
+Extra rules inside our still-marked table are treated as drift, then rollback removes
+that entire owned table to restore its absent baseline. Other tables remain untouched.
+
+Arm a uniquely named system-manager timer that runs the trusted AXIS worker's rollback
+operation for this plan ID. Confirm it is active before syntax-check and apply. While
+holding the lock, require at least30s remaining before installation and bound nft steps
+to10s. A mutating nft child inherits the worker lock descriptor, so death of its parent
+cannot let rollback run before a still-running child commits. The rollback worker can
+recover prepared or installed state: inspect the ownership marker; delete only its own
+table if present; record rolled-back or rollback-failed. If no table exists, rollback
+succeeds. It can retry when a short-lived competing operation holds the lock.
+
+Verify collects all network acceptance observations outside the root lock. With keep,
+the worker then acquires the lock, requires still-pending root state, stops BOTH timer
+and any activated rollback service, confirms neither can run, and re-reads the exact
+owned table. If expiration already removed it, keep fails; do not recreate it or report
+verified. Holding the same lock excludes a rollback while keep examines state. Because
+a rollback service can be waiting for that lock, stopping it must be bounded and cannot
+require its graceful lock acquisition; terminate that service if necessary before the
+final inspection. An ambiguous timer/service stop fails keep and triggers rollback.
+Only then mark root state retained. Root worker output says retained, not verified:
+only the normal CLI that actually ran all checks can emit verified-runtime. A direct
+worker invocation cannot produce a verified report from caller-supplied observations.
+
+On any failed/inconclusive post-apply check, immediately invoke owned rollback. On a
+root state/receipt write failure, attempt rollback; keep the independent timer armed
+unless absence is proven. Every outcome reports actual state and timer observations.
+The timer survives frontend/worker exit. The v1 is runtime-only; no startup unit,
+global firewall service, or existing service configuration is changed.
 
 ## MCP and architecture
 
@@ -127,8 +175,9 @@ are the acceptance criteria, not throughput.
 Cortex-only implementation mixes privileged host actions into memory/retrieval.
 A shell script lacks a typed state and acceptance contract. A generic task scheduler
 exceeds AXIS doctrine. Enabling the global nftables service risks unrelated rules.
-An INPUT-only filter can be bypassed by an earlier interface allowance and misses
-forwarding; this v1 deliberately restricts host-local destination traffic only.
+An INPUT-only filter can be bypassed by an earlier interface allowance in the SAME
+chain (accept in a separate base chain is not final). This v1 deliberately restricts
+host-local destination traffic only; it makes no claim to filter Docker DNAT traffic.
 
 ## Test plan
 
@@ -138,7 +187,10 @@ strict/digest-bound/expired/foreign plans, alias/URL validation, every baseline 
 inconclusive probe path, IPv4+IPv6 coverage, overlay-injected rule detection,
 exact rule ownership, live timer prerequisite, cancellation/deadline/output bounds,
 concurrent operations, persistence I/O failure, rollback on failed verification,
-rollback failure, and no keep before successful peer/control/local/health probes.
+rollback failure, trusted executable ancestry, root worker UID/input validation,
+replacement-table markers, timer expiry before/during installation and keep, child
+lock inheritance under parent death, and no keep before successful peer/control/local/
+health probes. Verify direct worker keep never emits a verified outcome.
 CLI/MCP registration/help/contracts and current-state docs/count gates updated.
 Run affected packages, race checks for lifecycle/state, and full ci-preflight.
 Linux integration uses disposable fixtures only when explicitly provisioned;
@@ -146,4 +198,10 @@ without them report kernel application as untested, never claim live rollout.
 
 ## Review
 
-Pending fresh-context spec review. No feature code may start before acceptance.
+Required Claude Opus5.5 max-effort review attempted2026-11-29; weekly usage limit
+prevented a verdict. Fresh OpenAI review at e69952c6 returned revise: independent
+rollback used a reusable port-only table and bypassed ownership/lifecycle locking.
+This revision specifies a trusted root worker, shared locks, unique plan-scoped
+ownership, explicit baseline/acceptance matrices, and timer-expiry ordering.
+Pending re-review and explicit operator approval to substitute the quota-blocked
+named reviewer. No feature code may start before acceptance.
