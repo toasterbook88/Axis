@@ -21,4 +21,42 @@ Apply rechecks identity, boot, submitting UID and fresh baselines. It reports `a
 
 Owner-only receipts in AXIS_HOME/network-guards never authorize privileged actions and do not prove present kernel state. Receipt failure after retention emits `retained-but-receipt-failed` and a nonzero exit without removing the retained guard. Retention is runtime-only; reboot does not preserve this firewall protection. Rollback removes only the matching owned table and its timers. No global firewall service or existing service configuration changes.
 
-MCP exposes only `axis_network_audit`, a bounded read-only collector. It exposes no apply, keep or rollback tool. Linux kernel application remains untested without explicitly provisioned disposable integration fixtures.
+MCP exposes only `axis_network_audit`, a bounded read-only collector. It exposes no apply, keep or rollback tool.
+
+## Disposable systemd integration trial
+
+The opt-in harness boots a fresh Ubuntu Noble cloud image using QEMU/KVM. It requires
+`qemu-system-x86_64`, `qemu-img`, OpenSSH tools, Python 3 and `pycdlib` (tested with
+1.22.0). Install Python dependencies in a separate virtual environment. Download
+the image and independently verify its digest against the official
+[Ubuntu image checksums](https://cloud-images.ubuntu.com/noble/current/SHA256SUMS).
+The guest image must already contain cloud-init, systemd, nftables, OpenSSH,
+Python 3, iproute2, util-linux and sudo; guest network access is restricted.
+
+Build the Linux candidate with `make build`, then set these variables:
+
+```sh
+export AXIS_NETWORK_GUARD_VM_TEST=1
+export AXIS_NETWORK_GUARD_IMAGE=/path/to/noble-server-cloudimg-amd64.img
+export AXIS_NETWORK_GUARD_IMAGE_SHA256=VERIFIED_SHA256
+export AXIS_NETWORK_GUARD_WORK_DIR=/path/to/new-private-trial-directory
+make test-network-guard-vm
+```
+
+Use a new work directory for each run. The driver checks the image digest and
+installed candidate hash, uses a throwaway SSH key, exposes guest SSH only on
+host loopback, and checks blocked guest access to a live host listener and the
+Internet before transferring the candidate. It requires host Internet access
+for a positive control. It shares no directories, SSH agent or cluster configuration.
+It stops only its own QEMU process and preserves the overlay, serial log and
+`results.json` in the private work directory, including failed trials.
+
+Inside the disposable guest, two independent SSH peers use network and hostname
+namespaces. The trial exercises IPv4 and IPv6 guards, real systemd rollback after
+client exit, verify/keep beyond the original deadline, explicit rollback,
+immediate rollback after health failure, and client termination. The final case
+uses guest-only bind mounts to inject retained-state write and nft deletion
+failures, then verifies independent recovery after removing those injections.
+The guest runner refuses execution without the fixture marker and QEMU/KVM
+virtualization. Never run it against an operational machine. This trial does
+not establish production acceptance or persistence across restart.
