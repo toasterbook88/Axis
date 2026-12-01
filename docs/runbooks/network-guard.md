@@ -21,6 +21,12 @@ Apply rechecks identity, boot, submitting UID and fresh baselines. It reports `a
 
 Owner-only receipts in AXIS_HOME/network-guards never authorize privileged actions and do not prove present kernel state. Receipt failure after retention emits `retained-but-receipt-failed` and a nonzero exit without removing the retained guard. Retention is runtime-only; reboot does not preserve this firewall protection. Rollback removes only the matching owned table and its timers. No global firewall service or existing service configuration changes.
 
+Root-owned executable snapshots live under `/var/lib/axis-network-guard-workers`,
+separate from records and locks in `/run/axis-network-guards`. A noexec snapshot
+filesystem is refused before installing rules. Snapshots remain after rollback
+and across boots; they cannot authorize operations without the matching current-boot
+record. Removing stale snapshots is a separate manual maintenance operation.
+
 MCP exposes only `axis_network_audit`, a bounded read-only collector. It exposes no apply, keep or rollback tool.
 
 ## Disposable systemd integration trial
@@ -54,7 +60,8 @@ It stops only its own QEMU process and preserves the overlay, serial log and
 Inside the disposable guest, two independent SSH peers use network and hostname
 namespaces. The trial exercises IPv4 and IPv6 guards, real systemd rollback after
 client exit, verify/keep beyond the original deadline, explicit rollback,
-immediate rollback after health failure, and client termination. The final case
+immediate rollback after health failure, client termination, and refusal when
+the snapshot filesystem is mounted noexec. The final case
 uses guest-only bind mounts to inject retained-state write and nft deletion
 failures, then verifies independent recovery after removing those injections.
 The guest runner refuses execution without the fixture marker and QEMU/KVM
