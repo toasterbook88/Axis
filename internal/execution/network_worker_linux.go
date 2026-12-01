@@ -24,6 +24,7 @@ import (
 )
 
 const networkRuntimeDirectory = "/run/axis-network-guards"
+const networkSnapshotDirectory = "/var/lib/axis-network-guard-workers"
 
 type networkRootRecord struct {
 	Plan           NetworkPlan `json:"plan"`
@@ -36,19 +37,20 @@ type networkRootRecord struct {
 // All platform effects enter through this object; lifecycle tests use private
 // directories and command fakes, never host services or packet filtering.
 type networkWorker struct {
-	directory  string
-	now        func() time.Time
-	execute    func(context.Context, string, []string, []byte, *os.File) ([]byte, error)
-	addresses  func() ([]net.Addr, error)
-	identity   func() (string, string, error)
-	executable func() (string, error)
-	trusted    func(string) error
-	write      func(string, networkRootRecord) error
-	uid        int
-	caller     int
-	private    func(string, bool) error
-	tool       func(string) (string, error)
-	lock       *os.File
+	directory         string
+	snapshotDirectory string
+	now               func() time.Time
+	execute           func(context.Context, string, []string, []byte, *os.File) ([]byte, error)
+	addresses         func() ([]net.Addr, error)
+	identity          func() (string, string, error)
+	executable        func() (string, error)
+	trusted           func(string) error
+	write             func(string, networkRootRecord) error
+	uid               int
+	caller            int
+	private           func(string, bool) error
+	tool              func(string) (string, error)
+	lock              *os.File
 }
 
 func networkTrustedTool(name string) (string, error) {
@@ -100,7 +102,7 @@ func networkTrustedExecutable(path string) error {
 // RunNetworkWorker is the root-only fixed-operation backend. Caller observations
 // are never accepted here and this function never reports verified-runtime.
 func RunNetworkWorker(ctx context.Context, req NetworkWorkerRequest) (NetworkWorkerResult, error) {
-	w := networkWorker{directory: networkRuntimeDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
+	w := networkWorker{directory: networkRuntimeDirectory, snapshotDirectory: networkSnapshotDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
 	if value, ok := os.LookupEnv("SUDO_UID"); ok {
 		uid, err := strconv.Atoi(value)
 		if err != nil || uid < 0 {
@@ -165,10 +167,12 @@ func networkWriteRecord(path string, record networkRootRecord) error {
 	defer dir.Close()
 	return dir.Sync()
 }
-func (w *networkWorker) path(id string) string     { return filepath.Join(w.directory, id+".json") }
-func (w *networkWorker) snapshot(id string) string { return filepath.Join(w.directory, id, "axis") }
-func networkTable(id string) string                { return "axis_guard_" + id }
-func networkUnit(id, kind string) string           { return "axis-network-guard-" + id + "-" + kind }
+func (w *networkWorker) path(id string) string { return filepath.Join(w.directory, id+".json") }
+func (w *networkWorker) snapshot(id string) string {
+	return filepath.Join(w.snapshotDirectory, id, "axis")
+}
+func networkTable(id string) string      { return "axis_guard_" + id }
+func networkUnit(id, kind string) string { return "axis-network-guard-" + id + "-" + kind }
 func (w *networkWorker) command(ctx context.Context, name string, args []string, input []byte, mutation bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -386,6 +390,22 @@ func (w *networkWorker) validateSnapshot(r networkRootRecord) error {
 	return nil
 }
 func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) error {
+	if !filepath.IsAbs(w.snapshotDirectory) || filepath.Clean(w.snapshotDirectory) == filepath.Clean(w.directory) {
+		return errors.New("separate absolute executable snapshot directory required")
+	}
+	if err := os.Mkdir(w.snapshotDirectory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := w.private(w.snapshotDirectory, true); err != nil {
+		return err
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(w.snapshotDirectory, &fs); err != nil {
+		return err
+	}
+	if fs.Flags&unix.ST_NOEXEC != 0 {
+		return errors.New("executable snapshot filesystem is noexec")
+	}
 	dir := filepath.Dir(w.snapshot(r.Plan.ID))
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return err
@@ -407,6 +427,9 @@ func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) er
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
+	}
+	if err == nil {
+		err = w.trusted(w.snapshot(r.Plan.ID))
 	}
 	return err
 }

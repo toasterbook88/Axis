@@ -43,7 +43,7 @@ func newNetworkWorkerFixture(t *testing.T) *networkWorkerFixture {
 		t.Fatal(err)
 	}
 	f := &networkWorkerFixture{plan: p, units: map[string]networkFakeUnit{}}
-	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, uid: 0, caller: p.UID}
+	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), snapshotDirectory: filepath.Join(dir, "workers"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, uid: 0, caller: p.UID}
 	f.worker.addresses = func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP(p.Targets[0]), Mask: net.CIDRMask(24, 32)}, &net.IPNet{IP: net.ParseIP(p.Targets[1]), Mask: net.CIDRMask(64, 128)}}, nil
 	}
@@ -63,6 +63,64 @@ func newNetworkWorkerFixture(t *testing.T) *networkWorkerFixture {
 	}
 	f.worker.execute = f.execute
 	return f
+}
+
+func TestNetworkWorkerNoexecRuntime(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.worker.execute = func(ctx context.Context, name string, args []string, input []byte, lock *os.File) ([]byte, error) {
+		if name == "systemd-run" {
+			for _, arg := range args {
+				if strings.HasPrefix(arg, f.worker.directory+string(os.PathSeparator)) {
+					return nil, errors.New("runtime filesystem is noexec")
+				}
+			}
+		}
+		return f.execute(ctx, name, args, input, lock)
+	}
+	_, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: f.plan.ID, Plan: &f.plan, Confirm: f.plan.Digest})
+	if err != nil {
+		t.Fatalf("apply must work with noexec runtime records: %v", err)
+	}
+	if !f.table {
+		t.Fatal("guard was not installed")
+	}
+	_, err = f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "rollback", ID: f.plan.ID, Confirm: f.plan.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(f.worker.snapshot(f.plan.ID)); err != nil {
+		t.Fatalf("rollback removed executable snapshot: %v", err)
+	}
+	if err := os.Rename(f.worker.path(f.plan.ID), f.worker.path(f.plan.ID)+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "rollback", ID: f.plan.ID, Timer: true}); err == nil {
+		t.Fatal("snapshot authorized rollback without runtime record")
+	}
+}
+
+func TestNetworkWorkerUnsafeSnapshotRoot(t *testing.T) {
+	for _, kind := range []string{"same-runtime", "symlink", "writable"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			switch kind {
+			case "same-runtime":
+				f.worker.snapshotDirectory = f.worker.directory
+			case "symlink":
+				if err := os.Symlink(t.TempDir(), f.worker.snapshotDirectory); err != nil {
+					t.Fatal(err)
+				}
+			case "writable":
+				if err := os.Mkdir(f.worker.snapshotDirectory, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: f.plan.ID, Plan: &f.plan, Confirm: f.plan.Digest})
+			if err == nil || f.table || len(f.units) != 0 {
+				t.Fatalf("unsafe root accepted: err=%v table=%v units=%v", err, f.table, f.units)
+			}
+		})
+	}
 }
 func (f *networkWorkerFixture) execute(_ context.Context, name string, args []string, input []byte, lock *os.File) ([]byte, error) {
 	command := name + " " + strings.Join(args, " ")
