@@ -233,8 +233,24 @@ CLI/MCP registration/help/contracts and current-state docs/count gates updated.
 Run affected packages, race checks for lifecycle/state, and full ci-preflight.
 Linux integration uses disposable fixtures only when explicitly provisioned;
 without them report kernel application as untested, never claim live rollout.
+Cover separate record/snapshot roots, preservation after rollback, and refusal
+without a matching current-boot root record. In the disposable systemd VM, prove
+rollback execution with noexec `/run`, then inject a noexec snapshot filesystem
+and require rejection before any nft mutation.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent snapshot_spec_review
+Model: OpenAI GPT
+Base: 5ffb8c68f4a476c53bfe0d00e339c7f823a577b8
+Head: 03de3ef320736335eb19a54eb7a3713b6f02ee98
+Date: 2026-11-30
+Verdict: approve-with-changes
+
+- F1: required separate-root, noexec rejection, snapshot preservation and
+  current-boot authorization cases added to the test plan before implementation.
+- Questions: none.
 
 Kind: spec
 Reviewer: fresh-context subagent
