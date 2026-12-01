@@ -135,9 +135,14 @@ Extra rules inside our still-marked table are treated as drift, then rollback re
 that entire owned table to restore its absent baseline. Other tables remain untouched.
 
 Before arming rollback, copy the validated trusted executable to a root-owned0700
-plan-specific runtime directory, save its code digest, and use that immutable snapshot
+plan-specific directory under `/var/lib/axis-network-guard-workers` (the root and
+plan directories are0700), save its code digest, and use that immutable snapshot
 for all timers. Normal AXIS upgrades/removal do not remove this pending rollback
-dependency; reject a missing/changed snapshot. Retain snapshots through the boot.
+dependency; reject a missing/changed snapshot. Records and locks stay under `/run`;
+executable snapshots cannot live there because common Linux images mount it noexec.
+Snapshots are inert without the matching boot-bound root record and transient timer.
+Preserve snapshots after rollback and across boots; stale snapshot cleanup is manual
+and outside this operation. A noexec snapshot filesystem fails before rule installation.
 Arm a uniquely named system-manager timer that runs this worker snapshot's rollback
 operation for this plan ID. Confirm it is active before syntax-check and apply. While
 holding the lock, require at least30s remaining before installation and bound nft steps
