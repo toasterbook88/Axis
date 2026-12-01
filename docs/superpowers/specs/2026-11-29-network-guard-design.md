@@ -402,11 +402,11 @@ Head: dfcf25214e43048f5597c3cde2eb6cb108ed83ee
 Date: 2026-11-30
 Verdict: approve
 
-No remaining findings. Full diff, affected package/race tests, driver safety
-checks and followup timeout/record/cleanup regressions reviewed independently.
-
 Questions:
 - Exact-head disposable VM acceptance. verified: the frozen d7e31f33 candidate passed all six real systemd/nft cases described in the validation record below.
+
+Note: No remaining findings. Full diff, affected package/race tests, driver safety
+  checks and followup timeout/record/cleanup regressions reviewed independently.
 
 Kind: diff
 Reviewer: fresh-context subagent vm_diff_review_b
@@ -416,11 +416,11 @@ Head: dfcf25214e43048f5597c3cde2eb6cb108ed83ee
 Date: 2026-11-30
 Verdict: approve
 
-No remaining findings. Full diff, affected package tests, driver safety checks
-and followup timeout/record/cleanup regressions reviewed independently.
-
 Questions:
 - Exact-head disposable VM acceptance. verified: the frozen d7e31f33 candidate passed all six cases with matching installed binary hash and unchanged tracked source throughout the trial.
+
+Note: No remaining findings. Full diff, affected package tests, driver safety checks
+  and followup timeout/record/cleanup regressions reviewed independently.
 
 ## Disposable VM validation
 
