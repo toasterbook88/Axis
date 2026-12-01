@@ -666,9 +666,18 @@ os.execv(original,[original,*args])
                 errors.append('namespace cleanup failed: ' + ns)
         for link in reversed(self.links):
             if self.cmd(['ip', 'link', 'show', link], check=False)['returncode'] == 0:
-                r = self.cmd(['ip', 'link', 'delete', link], check=False)
-                if r['returncode']:
+                # Namespace destruction may remove a veth between show and
+                # delete. Judge cleanup by a successful final inventory.
+                self.cmd(['ip', 'link', 'delete', link], check=False)
+        try:
+            inventory = self.cmd(['ip', '-j', 'link', 'show'])
+            remaining = {row['ifname'] for row in json.loads(inventory['stdout'])}
+            self.report['cleanup_link_inventory'] = inventory
+            for link in self.links:
+                if link in remaining:
                     errors.append('link cleanup failed: ' + link)
+        except Exception as e:
+            errors.append('final link inventory failed: ' + str(e))
         try:
             if self.config_installed:
                 if self.old_config is None:

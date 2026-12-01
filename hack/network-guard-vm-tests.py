@@ -12,9 +12,33 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("network_guard_vm", Path(__file__).with_name("network-guard-vm.py"))
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
+guest_spec = importlib.util.spec_from_file_location("network_guard_guest", Path(__file__).with_name("network-guard-guest.py"))
+guest = importlib.util.module_from_spec(guest_spec)
+guest_spec.loader.exec_module(guest)
 
 
 class DriverTests(unittest.TestCase):
+    def test_cleanup_handles_veth_disappearing_after_namespace_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trial = guest.Trial.__new__(guest.Trial)
+            trial.root = Path(tmp)
+            trial.injection_mounts, trial.plans, trial.units, trial.namespaces = [], [], [], []
+            trial.links = ["fixture-link"]
+            trial.config_installed = False
+            trial.report = {"passed": True}
+            def command(argv, **kwargs):
+                if argv == ["ip", "link", "show", "fixture-link"]:
+                    return {"returncode": 0, "stdout": "exists", "stderr": ""}
+                if argv == ["ip", "link", "delete", "fixture-link"]:
+                    return {"returncode": 1, "stdout": "", "stderr": "Cannot find device"}
+                if argv == ["ip", "-j", "link", "show"]:
+                    return {"returncode": 0, "stdout": '[]', "stderr": ""}
+                self.fail("unexpected command " + repr(argv))
+            trial.cmd = command
+            trial.cleanup()
+            self.assertTrue(trial.report["passed"])
+            self.assertEqual(trial.report["cleanup_errors"], [])
+
     def test_opt_in_required_before_any_process(self):
         with patch.dict(os.environ, {}, clear=True), patch("sys.argv", ["fixture"]), patch.object(vm.subprocess, "run") as run:
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
