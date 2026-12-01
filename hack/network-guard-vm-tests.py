@@ -26,18 +26,23 @@ class DriverTests(unittest.TestCase):
             trial.links = ["fixture-link"]
             trial.config_installed = False
             trial.report = {"passed": True}
+            inventory_body = '[]'
             def command(argv, **kwargs):
                 if argv == ["ip", "link", "show", "fixture-link"]:
                     return {"returncode": 0, "stdout": "exists", "stderr": ""}
                 if argv == ["ip", "link", "delete", "fixture-link"]:
                     return {"returncode": 1, "stdout": "", "stderr": "Cannot find device"}
                 if argv == ["ip", "-j", "link", "show"]:
-                    return {"returncode": 0, "stdout": '[]', "stderr": ""}
+                    return {"returncode": 0, "stdout": inventory_body, "stderr": ""}
                 self.fail("unexpected command " + repr(argv))
             trial.cmd = command
             trial.cleanup()
             self.assertTrue(trial.report["passed"])
             self.assertEqual(trial.report["cleanup_errors"], [])
+            inventory_body = '[{"ifname":"fixture-link"}]'
+            trial.cleanup()
+            self.assertFalse(trial.report["passed"])
+            self.assertIn('link cleanup failed: fixture-link', trial.report["cleanup_errors"])
 
     def test_opt_in_required_before_any_process(self):
         with patch.dict(os.environ, {}, clear=True), patch("sys.argv", ["fixture"]), patch.object(vm.subprocess, "run") as run:
