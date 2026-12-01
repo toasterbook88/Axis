@@ -406,7 +406,7 @@ No remaining findings. Full diff, affected package/race tests, driver safety
 checks and followup timeout/record/cleanup regressions reviewed independently.
 
 Questions:
-- Exact-head disposable VM acceptance. open: the final frozen candidate trial follows this review record; hermetic tests do not establish systemd acceptance.
+- Exact-head disposable VM acceptance. verified: the frozen d7e31f33 candidate passed all six real systemd/nft cases described in the validation record below.
 
 Kind: diff
 Reviewer: fresh-context subagent vm_diff_review_b
@@ -420,4 +420,28 @@ No remaining findings. Full diff, affected package tests, driver safety checks
 and followup timeout/record/cleanup regressions reviewed independently.
 
 Questions:
-- Exact-head disposable VM acceptance. open: the final frozen candidate trial follows this review record; reviewer did not provision a VM.
+- Exact-head disposable VM acceptance. verified: the frozen d7e31f33 candidate passed all six cases with matching installed binary hash and unchanged tracked source throughout the trial.
+
+## Disposable VM validation
+
+On 2026-11-30, candidate d7e31f33207695b51d44c20055cf19852aed7cfb
+(SHA256 `07a899e6d18ec26e6d5bf44669a30b7d63c3930327eae0b6cff470b77c6fcc60`)
+passed the opt-in six-case harness on Ubuntu 24.04, kernel 6.8, systemd 255 and
+nftables 1.0.9. Tracked source hashes before/after matched. Both peers exercised
+IPv4 and IPv6 while control and loopback connections remained reachable.
+
+The cases proved automatic rollback after frontend exit; keep beyond the original
+deadline followed by manual rollback; immediate rollback after HTTP503; rollback
+after SIGKILL of the identified normal-user frontend; refusal of a noexec snapshot
+filesystem; and independent recovery after simultaneous retained-state write and
+owned-table deletion failures. The latter used disposable-guest-only bind mounts.
+Timer cases retained the matching service's completed rollback journal entry.
+All case checks passed, final cleanup inventory passed, and no limitations or
+cleanup errors remained. This supersedes earlier open integration questions;
+it establishes isolated Linux acceptance, not production rollout or persistence.
+
+The first real trial exposed noexec `/run` preventing snapshot execution. The
+separate executable root fixes that failure; noexec at the new root fails closed
+before rules are installed. Subsequent trial failures were fixture SSH path,
+cross-filesystem rename and asynchronous veth cleanup defects, corrected before
+the final successful trial. Earlier failed trials are not counted as acceptance.
