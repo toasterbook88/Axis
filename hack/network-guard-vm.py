@@ -178,8 +178,9 @@ def main():
             invocation = "sudo python3 /opt/axis-fixture/network-guard-guest.py --axis /usr/local/bin/axis --output /var/tmp/axis-network-results.json"
             if args.fault_injection:
                 invocation += " --fault-injection"
-            result = subprocess.run(ssh + [invocation], capture_output=True, text=True, timeout=args.test_timeout)
-            (work / "guest-run.log").write_text(result.stdout + result.stderr)
+            with (work / "guest-run.log").open("w") as guest_log:
+                result = subprocess.run(ssh + [invocation], stdout=guest_log, stderr=subprocess.STDOUT,
+                                        text=True, timeout=args.test_timeout)
             fetched = subprocess.run(ssh + ["sudo cat /var/tmp/axis-network-results.json"], capture_output=True, text=True, timeout=10)
             (work / "results.json").write_text(fetched.stdout)
             if result.returncode != 0 or fetched.returncode != 0:
