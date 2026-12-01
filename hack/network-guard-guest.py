@@ -428,7 +428,7 @@ class Trial:
                        stat.S_ISREG(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & 0o100) and
                        not info.st_mode & 0o022, {'path': str(snapshot), 'uid': info.st_uid, 'mode': oct(stat.S_IMODE(info.st_mode))})
             record = Path('/run/axis-network-guards') / (plan['id'] + '.json')
-            moved = self.root / ('missing-record-' + plan['id'] + '.json')
+            moved = record.with_suffix('.fixture-saved')
             record.rename(moved)
             try:
                 request = {'operation': 'inspect', 'id': plan['id'], 'confirm': plan['digest'], 'plan': plan}
