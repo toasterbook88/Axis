@@ -248,9 +248,10 @@ Head: 03de3ef320736335eb19a54eb7a3713b6f02ee98
 Date: 2026-11-30
 Verdict: approve-with-changes
 
-- F1: required separate-root, noexec rejection, snapshot preservation and
-  current-boot authorization cases added to the test plan before implementation.
-- Questions: none.
+1. F1: required separate-root, noexec rejection, snapshot preservation and
+   current-boot authorization cases. Fixed in d2f42e39 before implementation.
+
+Questions: none.
 
 Kind: spec
 Reviewer: fresh-context subagent
@@ -392,3 +393,31 @@ Questions:
 Note: Both independent reviewers approve this final implementation head with no
   remaining findings. The subsequent commit records reviews only. A fresh full
   preflight must run on that clean record-inclusive head before publication.
+
+Kind: diff
+Reviewer: fresh-context subagent vm_diff_review_a
+Model: OpenAI GPT
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: dfcf25214e43048f5597c3cde2eb6cb108ed83ee
+Date: 2026-11-30
+Verdict: approve
+
+No remaining findings. Full diff, affected package/race tests, driver safety
+checks and followup timeout/record/cleanup regressions reviewed independently.
+
+Questions:
+- Exact-head disposable VM acceptance. open: the final frozen candidate trial follows this review record; hermetic tests do not establish systemd acceptance.
+
+Kind: diff
+Reviewer: fresh-context subagent vm_diff_review_b
+Model: OpenAI GPT
+Base: 84ace603a53412b1f1aad239fc4d7e1ab1335b6a
+Head: dfcf25214e43048f5597c3cde2eb6cb108ed83ee
+Date: 2026-11-30
+Verdict: approve
+
+No remaining findings. Full diff, affected package tests, driver safety checks
+and followup timeout/record/cleanup regressions reviewed independently.
+
+Questions:
+- Exact-head disposable VM acceptance. open: the final frozen candidate trial follows this review record; reviewer did not provision a VM.
