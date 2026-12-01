@@ -141,7 +141,10 @@ class Trial:
         runtime_mount = self.cmd(['findmnt', '--json', '--target', '/run', '--output', 'TARGET,FSTYPE,OPTIONS'])
         mount_data = json.loads(runtime_mount['stdout'])['filesystems']
         self.report['runtime_mount'] = {'observation': runtime_mount,
-                                        'noexec': bool(mount_data) and all('noexec' in item['options'].split(',') for item in mount_data)}
+                                        'noexec': len(mount_data) == 1 and mount_data[0]['target'] == '/run' and
+                                        'noexec' in mount_data[0]['options'].split(',')}
+        if not self.report['runtime_mount']['noexec']:
+            raise RuntimeError('fixture requires /run mounted noexec to exercise the runtime regression')
         self.report['axis_sha256'] = hashlib.sha256(Path(self.args.axis).read_bytes()).hexdigest()
         self.report['axis_version'] = self.cmd([self.args.axis, 'version'])
         for p in (self.root / 'axis-home', self.root / 'plans'):
