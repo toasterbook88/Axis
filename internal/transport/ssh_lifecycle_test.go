@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,9 @@ type sshCommandResponse struct {
 	stderr     string
 	exitStatus uint32
 	delay      time.Duration
+	// holdOpen keeps the channel open after exit-status, as sshd does while
+	// a background child of the remote shell still holds stdout.
+	holdOpen bool
 }
 
 type sshTestServer struct {
@@ -151,6 +155,63 @@ func TestSSHExecutorStreamWritesOutput(t *testing.T) {
 	if stderr.String() != "warn\n" {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
 	}
+}
+
+// A remote background child holding stdout keeps the channel open after the
+// shell exits; Stream must still return when its context ends.
+func TestSSHExecutorStreamHonorsContextWhileChannelHeldOpen(t *testing.T) {
+	clientKey, clientSigner := generateTestKeyPair(t)
+	_, hostSigner := generateTestKeyPair(t)
+
+	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
+		"background": {stdout: "parent-done\n", holdOpen: true},
+	})
+	defer server.Close()
+
+	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
+	restore := stubSSHConfigEnv(t, home)
+	defer restore()
+
+	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	var stdout safeBuffer
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- exec.Stream(ctx, "background", &stdout, io.Discard) }()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("Stream returned %s after a 300ms deadline", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stream still blocked 3s after a 300ms deadline while the remote channel stayed open")
+	}
+	if !strings.Contains(stdout.String(), "parent-done") {
+		t.Fatalf("stdout = %q, want the output written before the deadline", stdout.String())
+	}
+}
+
+// safeBuffer is a bytes.Buffer safe for the session's copy goroutine and the test.
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestSSHExecutorStreamWrapsFailureWithCommandAndHost(t *testing.T) {
@@ -365,6 +426,10 @@ func serveSSHConn(conn net.Conn, config *ssh.ServerConfig, responses map[string]
 						_, _ = ch.Stderr().Write([]byte(resp.stderr))
 					}
 					_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: resp.exitStatus}))
+					if resp.holdOpen {
+						for range in {
+						}
+					}
 					return
 				case "signal":
 					req.Reply(true, nil)

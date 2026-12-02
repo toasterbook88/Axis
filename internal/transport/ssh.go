@@ -549,19 +549,33 @@ func (e *SSHExecutor) Stream(ctx context.Context, cmd string, stdout, stderr io.
 	}
 	defer session.Close()
 
-	go func() {
-		<-ctx.Done()
-		_ = session.Signal(ssh.SIGKILL)
-	}()
-
 	session.Stdout = stdout
 	session.Stderr = stderr
 
-	// Intentional remote execution boundary: this transport forwards cmd
-	// to the remote SSH session. Callers must ensure cmd is trusted and
-	// correctly quoted or escaped for the remote shell context.
-	// codeql[go/command-injection]
-	err = session.Run(cmd)
+	done := make(chan error, 1)
+	go func() {
+		// Intentional remote execution boundary: this transport forwards cmd
+		// to the remote SSH session. Callers must ensure cmd is trusted and
+		// correctly quoted or escaped for the remote shell context.
+		// codeql[go/command-injection]
+		done <- session.Run(cmd)
+	}()
+
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		// A remote child that still holds stdout keeps the channel open after
+		// the shell exits, so Run would block past the deadline. Close the
+		// session, then give the copy goroutines a bounded moment to stop
+		// writing to the caller's writers.
+		_ = session.Signal(ssh.SIGKILL)
+		_ = session.Close()
+		select {
+		case <-done:
+		case <-time.After(procutil.WaitDelay):
+		}
+		return ctx.Err()
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
