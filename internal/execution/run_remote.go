@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/skills"
@@ -49,7 +49,7 @@ var RunLocalShell = func(ctx context.Context, command string, env []string) ([]b
 	// semantics under guarded execution after confirm=YES, safety.Check,
 	// reservation heartbeats, and provenance tracking.
 	// codeql[go/command-injection]
-	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
+	cmd := procutil.CommandContext(ctx, "bash", "-lc", command)
 	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -58,6 +58,10 @@ var RunLocalShell = func(ctx context.Context, command string, env []string) ([]b
 	if err == nil {
 		reportLocalPID(ctx, cmd.Process.Pid)
 		err = cmd.Wait()
+	}
+	if procutil.LeftPipesOpen(err) {
+		// bash exited 0; a background child still holds the output pipe.
+		err = nil
 	}
 	return out.Bytes(), peakRAMFromProcessState(cmd.ProcessState), err
 }
@@ -70,7 +74,7 @@ var StreamLocalShell = func(ctx context.Context, command string, env []string, s
 	// semantics under guarded execution after confirm=YES, safety.Check,
 	// reservation heartbeats, and provenance tracking.
 	// codeql[go/command-injection]
-	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
+	cmd := procutil.CommandContext(ctx, "bash", "-lc", command)
 	cmd.Env = env
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -78,6 +82,10 @@ var StreamLocalShell = func(ctx context.Context, command string, env []string, s
 	if err == nil {
 		reportLocalPID(ctx, cmd.Process.Pid)
 		err = cmd.Wait()
+	}
+	if procutil.LeftPipesOpen(err) {
+		// bash exited 0; a background child still holds the output pipe.
+		err = nil
 	}
 	return peakRAMFromProcessState(cmd.ProcessState), err
 }

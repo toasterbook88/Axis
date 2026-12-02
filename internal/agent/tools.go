@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,6 +19,7 @@ import (
 	"github.com/toasterbook88/axis/internal/knowledge"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/safety"
 )
 
@@ -904,7 +904,7 @@ func ExecuteShellWithTimeout(timeout time.Duration) ShellRunner {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		cmd := exec.CommandContext(ctx, "sh", "-c", command)
+		cmd := procutil.CommandContext(ctx, "sh", "-c", command)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -917,6 +917,12 @@ func ExecuteShellWithTimeout(timeout time.Duration) ShellRunner {
 
 		if ctx.Err() == context.DeadlineExceeded {
 			return output + fmt.Sprintf("\n[timeout after %v]", timeout), fmt.Errorf("command timed out after %v", timeout)
+		}
+		if procutil.LeftPipesOpen(err) {
+			// The shell exited 0; a background child it started still holds the
+			// output pipe. Report success and say later output is not captured.
+			output += "\n[background process still running; its later output is not captured]"
+			err = nil
 		}
 		if err != nil {
 			return output + "\n[exit error] " + err.Error(), nil

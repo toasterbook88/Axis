@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/skills"
 	"github.com/toasterbook88/axis/internal/state"
@@ -21,7 +21,7 @@ import (
 func probeLocalAvailableRAMMB(ctx context.Context) (int64, error) {
 	switch runtime.GOOS {
 	case "darwin":
-		out, err := exec.CommandContext(ctx, "vm_stat").Output()
+		out, err := procutil.CommandContext(ctx, "vm_stat").Output()
 		if err != nil {
 			return 0, fmt.Errorf("vm_stat: %w", err)
 		}

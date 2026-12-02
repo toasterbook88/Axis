@@ -4,7 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // LocalExecutor executes commands directly on the local machine using os/exec.
@@ -29,9 +30,9 @@ func (e *LocalExecutor) Run(ctx context.Context, cmd string) (string, error) {
 
 	// We use bash -c to preserve identical semantics to the SSH path,
 	// which executes the raw command string in the user's remote shell.
-	c := exec.CommandContext(ctx, "bash", "-c", cmd)
+	c := procutil.CommandContext(ctx, "bash", "-c", cmd)
 	out, err := c.CombinedOutput()
-	if err != nil {
+	if err != nil && !procutil.LeftPipesOpen(err) {
 		return string(out), fmt.Errorf("local run %q: %w", cmd, err)
 	}
 	return string(out), nil
@@ -42,10 +43,12 @@ func (e *LocalExecutor) Stream(ctx context.Context, cmd string, stdout, stderr i
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c := exec.CommandContext(ctx, "bash", "-c", cmd)
+	c := procutil.CommandContext(ctx, "bash", "-c", cmd)
 	c.Stdout = stdout
 	c.Stderr = stderr
-	if err := c.Run(); err != nil {
+	// A background child left holding the output pipe after bash exits 0 is
+	// not a failure of cmd itself.
+	if err := c.Run(); err != nil && !procutil.LeftPipesOpen(err) {
 		return fmt.Errorf("local stream %q: %w", cmd, err)
 	}
 	return nil

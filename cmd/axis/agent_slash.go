@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/toasterbook88/axis/internal/auth"
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/mcpclient"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/skills"
@@ -303,7 +303,7 @@ func interactiveStdin() bool {
 
 // gitDiffHEAD runs git diff HEAD and returns combined output (extracted verbatim).
 func gitDiffHEAD() (string, error) {
-	cmdDiff := exec.Command("git", "diff", "HEAD")
+	cmdDiff := procutil.Command("git", "diff", "HEAD")
 	out, err := cmdDiff.CombinedOutput()
 	return string(out), err
 }

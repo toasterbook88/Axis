@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +22,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // runSSHConfigCommand passes -F $HOME/.ssh/config only when $HOME is not the
@@ -50,7 +51,7 @@ var runSSHConfigCommand = func(ctx context.Context, host string, port int, user 
 		if withF {
 			args = append(args, "-F", configPath)
 		}
-		out, err := exec.CommandContext(ctx, "ssh", append(args, host)...).Output()
+		out, err := procutil.CommandContext(ctx, "ssh", append(args, host)...).Output()
 		if err != nil {
 			return "", err
 		}

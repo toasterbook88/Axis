@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/git"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // --- Checkpoint / undo infrastructure ---
@@ -154,7 +154,7 @@ func runGitQuiet(args ...string) (string, error) {
 }
 
 func runGitInDir(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := procutil.Command("git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err

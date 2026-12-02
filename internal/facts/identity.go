@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/transport"
 )
 
@@ -22,7 +22,7 @@ func LocalNodeIdentity(ctx context.Context) *models.NodeIdentity {
 
 var readLocalIdentityFile = os.ReadFile
 var runLocalIdentityCommand = func(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := procutil.CommandContext(ctx, name, args...).Output()
 	return string(out), err
 }
 
