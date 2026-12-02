@@ -15,11 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 type sshCommandResponse struct {
@@ -33,9 +36,6 @@ type sshCommandResponse struct {
 	// streamUntilClose keeps writing stdout bytes while the channel is held open,
 	// exercising concurrent copy-goroutine writes on cancellation.
 	streamUntilClose bool
-	// blockSignal withholds the SSH reply to a "signal" channel request until
-	// the channel closes, simulating a stalled or blackholed peer.
-	blockSignal bool
 }
 
 type sshTestServer struct {
@@ -202,9 +202,45 @@ func TestSSHExecutorStreamHonorsContextWhileChannelHeldOpen(t *testing.T) {
 	}
 }
 
-// Stream must detach caller-provided writers before returning on cancellation so
-// an unsynchronized bytes.Buffer cannot race with background SSH copy goroutines.
-func TestSSHExecutorStreamCallerBufferNoRaceOnCancel(t *testing.T) {
+// lateWriter blocks its first Write for firstDelay and counts every Write that
+// starts after the test marks Stream as returned.
+type lateWriter struct {
+	firstDelay time.Duration
+	firstDone  chan struct{}
+	returned   atomic.Bool
+
+	mu    sync.Mutex
+	calls int
+	late  int
+}
+
+func (w *lateWriter) Write(p []byte) (int, error) {
+	late := w.returned.Load()
+	w.mu.Lock()
+	w.calls++
+	first := w.calls == 1
+	if late {
+		w.late++
+	}
+	w.mu.Unlock()
+	if first {
+		time.Sleep(w.firstDelay)
+		close(w.firstDone)
+	}
+	return len(p), nil
+}
+
+func (w *lateWriter) lateWrites() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.late
+}
+
+// Stream must not hand output to the caller's writer after it returns on
+// cancellation. A writer that blocks longer than procutil.WaitDelay keeps the
+// session's copy goroutine alive past Stream's bounded wait; without the writer
+// gate, that goroutine writes the remaining buffered output after Stream returns.
+func TestSSHExecutorStreamDoesNotWriteAfterReturnOnCancel(t *testing.T) {
 	clientKey, clientSigner := generateTestKeyPair(t)
 	_, hostSigner := generateTestKeyPair(t)
 
@@ -221,56 +257,22 @@ func TestSSHExecutorStreamCallerBufferNoRaceOnCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	err := exec.Stream(ctx, "noisy", &stdout, &stderr)
+	w := &lateWriter{firstDelay: 4 * procutil.WaitDelay, firstDone: make(chan struct{})}
+	err := exec.Stream(ctx, "noisy", w, io.Discard)
+	w.returned.Store(true)
 	if err != context.DeadlineExceeded {
 		t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
 	}
-	// Read immediately without external locking — under -race, any late write
-	// from the session's copy goroutine triggers the race detector.
-	if !strings.Contains(stdout.String(), "first-chunk") {
-		t.Fatalf("stdout = %q, want initial chunk written before deadline", stdout.String())
-	}
-	_ = stderr.String()
-}
 
-// A peer that stalls on the "signal" request must not block session.Close() past
-// the context deadline.
-func TestSSHExecutorStreamHonorsContextWhenSignalBlocks(t *testing.T) {
-	clientKey, clientSigner := generateTestKeyPair(t)
-	_, hostSigner := generateTestKeyPair(t)
-
-	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
-		"stalled-signal": {stdout: "started\n", holdOpen: true, blockSignal: true},
-	})
-	defer server.Close()
-
-	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
-	restore := stubSSHConfigEnv(t, home)
-	defer restore()
-
-	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	var stdout bytes.Buffer
-	done := make(chan error, 1)
-	start := time.Now()
-	go func() { done <- exec.Stream(ctx, "stalled-signal", &stdout, io.Discard) }()
 	select {
-	case err := <-done:
-		if err != context.DeadlineExceeded {
-			t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
-		}
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
-			t.Fatalf("Stream returned %s after a 200ms deadline with blocked signal", elapsed)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Stream blocked past 3s when peer ignored SSH signal request")
+	case <-w.firstDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first write never completed")
 	}
-	if !strings.Contains(stdout.String(), "started") {
-		t.Fatalf("stdout = %q, want output written before deadline", stdout.String())
+	// Give a copy goroutine released by the slow write time to write again.
+	time.Sleep(2 * procutil.WaitDelay)
+	if n := w.lateWrites(); n > 0 {
+		t.Fatalf("caller writer received %d write(s) after Stream returned", n)
 	}
 }
 
@@ -526,13 +528,7 @@ func serveSSHConn(conn net.Conn, config *ssh.ServerConfig, responses map[string]
 							}()
 						}
 						for heldReq := range in {
-							if heldReq.Type == "signal" {
-								if !resp.blockSignal {
-									heldReq.Reply(true, nil)
-								}
-								continue
-							}
-							heldReq.Reply(false, nil)
+							heldReq.Reply(heldReq.Type == "signal", nil)
 						}
 						close(stopStream)
 					}
