@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // A background child that inherits the shell's stdout must not hold the
@@ -30,8 +33,19 @@ func TestExecuteShellDoesNotHangOnInheritedPipe(t *testing.T) {
 		if strings.Contains(out, "[exit error]") {
 			t.Fatalf("a shell that exited 0 must not read as an exit error: %q", out)
 		}
-		if !strings.Contains(out, "[background process") {
-			t.Fatalf("output should say later background output was not captured: %q", out)
+		if !strings.Contains(out, procutil.IncompleteOutputNotice) {
+			t.Fatalf("output should say capture was cut short: %q", out)
+		}
+	})
+
+	t.Run("notice survives the output cap", func(t *testing.T) {
+		cmd := fmt.Sprintf("sleep 5 & head -c %d /dev/zero | tr '\\0' x", MaxShellOutputRunes+100)
+		out, err := ExecuteShellWithTimeout(30*time.Second)(context.Background(), cmd)
+		if err != nil {
+			t.Fatalf("a shell that exited 0 must not be an error: %v", err)
+		}
+		if !strings.Contains(out, "[truncated to") || !strings.HasSuffix(out, procutil.IncompleteOutputNotice) {
+			t.Fatalf("want capped output ending in the notice, got tail %q", out[len(out)-200:])
 		}
 	})
 

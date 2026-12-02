@@ -60,7 +60,9 @@ var RunLocalShell = func(ctx context.Context, command string, env []string) ([]b
 		err = cmd.Wait()
 	}
 	if procutil.LeftPipesOpen(err) {
-		// bash exited 0; a background child still holds the output pipe.
+		// bash exited 0; its output pipe stayed open. The command succeeded,
+		// so report success and mark the output as possibly incomplete.
+		out.WriteString("\n" + procutil.IncompleteOutputNotice + "\n")
 		err = nil
 	}
 	return out.Bytes(), peakRAMFromProcessState(cmd.ProcessState), err
@@ -84,7 +86,11 @@ var StreamLocalShell = func(ctx context.Context, command string, env []string, s
 		err = cmd.Wait()
 	}
 	if procutil.LeftPipesOpen(err) {
-		// bash exited 0; a background child still holds the output pipe.
+		// bash exited 0; its output pipe stayed open. The command succeeded,
+		// so report success and mark the output as possibly incomplete.
+		if stderr != nil {
+			_, _ = io.WriteString(stderr, "\n"+procutil.IncompleteOutputNotice+"\n")
+		}
 		err = nil
 	}
 	return peakRAMFromProcessState(cmd.ProcessState), err

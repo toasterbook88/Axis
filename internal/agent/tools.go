@@ -919,10 +919,9 @@ func ExecuteShellWithTimeout(timeout time.Duration) ShellRunner {
 			return output + fmt.Sprintf("\n[timeout after %v]", timeout), fmt.Errorf("command timed out after %v", timeout)
 		}
 		if procutil.LeftPipesOpen(err) {
-			// The shell exited 0; a background child it started still holds the
-			// output pipe. Report success and say later output is not captured.
-			output += "\n[background process still running; its later output is not captured]"
-			err = nil
+			// The shell exited 0, but its output pipe stayed open. Report
+			// success, and say so after the cap so the notice survives it.
+			return CapShellOutput(output) + "\n" + procutil.IncompleteOutputNotice, nil
 		}
 		if err != nil {
 			return output + "\n[exit error] " + err.Error(), nil

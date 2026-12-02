@@ -12,7 +12,8 @@ import (
 
 // LocalExecutor runs raw command strings the same way the SSH path does; a
 // background child that inherits stdout must not hold Run or Stream open after
-// bash exits or the context ends.
+// bash exits or the context ends. Its callers are probes, so a cut-short
+// capture stays an error.
 func TestLocalExecutorDoesNotHangOnInheritedPipe(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
@@ -25,8 +26,9 @@ func TestLocalExecutorDoesNotHangOnInheritedPipe(t *testing.T) {
 		if elapsed := time.Since(start); elapsed > 3*time.Second {
 			t.Fatalf("Run blocked %s on an inherited stdout pipe", elapsed)
 		}
-		if err != nil || !strings.Contains(out, "run-done") {
-			t.Fatalf("Run = %q, %v; want the output and no error for a command that exited 0", out, err)
+		// Probe callers must see that capture was cut short.
+		if !errors.Is(err, exec.ErrWaitDelay) || !strings.Contains(out, "run-done") {
+			t.Fatalf("Run = %q, %v; want the output so far and exec.ErrWaitDelay", out, err)
 		}
 	})
 
@@ -37,8 +39,8 @@ func TestLocalExecutorDoesNotHangOnInheritedPipe(t *testing.T) {
 		if elapsed := time.Since(start); elapsed > 3*time.Second {
 			t.Fatalf("Stream blocked %s on an inherited stdout pipe", elapsed)
 		}
-		if err != nil || !strings.Contains(stdout.String(), "stream-done") {
-			t.Fatalf("Stream = %q, %v; want the output and no error for a command that exited 0", stdout.String(), err)
+		if !errors.Is(err, exec.ErrWaitDelay) || !strings.Contains(stdout.String(), "stream-done") {
+			t.Fatalf("Stream = %q, %v; want the output so far and exec.ErrWaitDelay", stdout.String(), err)
 		}
 	})
 

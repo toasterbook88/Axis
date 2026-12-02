@@ -293,7 +293,9 @@ func handleDirtyWorkingTree(ctx context.Context, req GuardedExecutionRequest, st
 		stashCmd := procutil.CommandContext(ctx, "git", "stash", "-u")
 		var stashStderr bytes.Buffer
 		stashCmd.Stderr = &stashStderr
-		if err := stashCmd.Run(); err != nil {
+		// A git that exited 0 but left a child holding stderr has stashed;
+		// still register the pop below so the changes come back.
+		if err := stashCmd.Run(); err != nil && !procutil.LeftPipesOpen(err) {
 			return false, func() {}, fmt.Errorf("git stash failed: %w (details: %s)", err, stashStderr.String())
 		}
 

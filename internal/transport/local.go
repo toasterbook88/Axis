@@ -32,7 +32,7 @@ func (e *LocalExecutor) Run(ctx context.Context, cmd string) (string, error) {
 	// which executes the raw command string in the user's remote shell.
 	c := procutil.CommandContext(ctx, "bash", "-c", cmd)
 	out, err := c.CombinedOutput()
-	if err != nil && !procutil.LeftPipesOpen(err) {
+	if err != nil {
 		return string(out), fmt.Errorf("local run %q: %w", cmd, err)
 	}
 	return string(out), nil
@@ -46,9 +46,7 @@ func (e *LocalExecutor) Stream(ctx context.Context, cmd string, stdout, stderr i
 	c := procutil.CommandContext(ctx, "bash", "-c", cmd)
 	c.Stdout = stdout
 	c.Stderr = stderr
-	// A background child left holding the output pipe after bash exits 0 is
-	// not a failure of cmd itself.
-	if err := c.Run(); err != nil && !procutil.LeftPipesOpen(err) {
+	if err := c.Run(); err != nil {
 		return fmt.Errorf("local stream %q: %w", cmd, err)
 	}
 	return nil

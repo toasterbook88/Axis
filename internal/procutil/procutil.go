@@ -27,9 +27,14 @@ func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 	return cmd
 }
 
-// LeftPipesOpen reports whether err only says that the command exited 0 but a
-// child it started still held a captured output pipe after WaitDelay. Output
-// written after that point is not captured.
+// IncompleteOutputNotice is appended to captured output when LeftPipesOpen
+// reports that capture was cut short after a successful exit.
+const IncompleteOutputNotice = "[output may be incomplete: the command exited 0 but its output pipe stayed open, so capture stopped after 250ms]"
+
+// LeftPipesOpen reports whether err only says that the command exited 0 but
+// its captured output pipe was still open WaitDelay later: a background child
+// still holds it, or output was still draining to a slow writer. Either way,
+// output after that point is not captured.
 func LeftPipesOpen(err error) bool {
 	return errors.Is(err, exec.ErrWaitDelay)
 }
