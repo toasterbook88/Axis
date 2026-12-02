@@ -43,6 +43,7 @@ type networkWorker struct {
 	execute           func(context.Context, string, []string, []byte, *os.File) ([]byte, error)
 	addresses         func() ([]net.Addr, error)
 	identity          func() (string, string, error)
+	netns             func() (string, string, error)
 	executable        func() (string, error)
 	trusted           func(string) error
 	write             func(string, networkRootRecord) error
@@ -99,10 +100,22 @@ func networkTrustedExecutable(path string) error {
 	return nil
 }
 
+func networkNamespaceIDs() (string, string, error) {
+	selfNS, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		return "", "", err
+	}
+	initNS, err := os.Readlink("/proc/1/ns/net")
+	if err != nil {
+		return "", "", err
+	}
+	return selfNS, initNS, nil
+}
+
 // RunNetworkWorker is the root-only fixed-operation backend. Caller observations
 // are never accepted here and this function never reports verified-runtime.
 func RunNetworkWorker(ctx context.Context, req NetworkWorkerRequest) (NetworkWorkerResult, error) {
-	w := networkWorker{directory: networkRuntimeDirectory, snapshotDirectory: networkSnapshotDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
+	w := networkWorker{directory: networkRuntimeDirectory, snapshotDirectory: networkSnapshotDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, netns: networkNamespaceIDs, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
 	if value, ok := os.LookupEnv("SUDO_UID"); ok {
 		uid, err := strconv.Atoi(value)
 		if err != nil || uid < 0 {
@@ -340,6 +353,13 @@ func (w *networkWorker) run(ctx context.Context, req NetworkWorkerRequest) (resu
 	}
 	if hostname != r.Plan.Hostname || boot != r.Plan.BootID {
 		return result, errors.New("foreign host or boot")
+	}
+	selfNS, initNS, err := w.netns()
+	if err != nil {
+		return result, err
+	}
+	if selfNS == "" || initNS == "" || selfNS != initNS {
+		return result, errors.New("worker network namespace differs from system manager")
 	}
 	if !req.Timer && req.Confirm != r.Plan.Digest {
 		return result, errors.New("exact plan digest approval required")
@@ -679,11 +699,38 @@ func (w *networkWorker) observe(ctx context.Context, r networkRootRecord) (Netwo
 	}
 	return result, nil
 }
+func (w *networkWorker) ensurePortAvailable(r networkRootRecord) error {
+	entries, err := os.ReadDir(w.directory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		otherID := strings.TrimSuffix(name, ".json")
+		if otherID == r.Plan.ID || !networkIDPattern.MatchString(otherID) {
+			continue
+		}
+		other, err := w.read(otherID)
+		if err != nil {
+			return fmt.Errorf("cannot verify port ownership against %s: %w", otherID, err)
+		}
+		if other.Plan.Port == r.Plan.Port && other.Phase != "rolled-back" {
+			return fmt.Errorf("conflicting active guard %s for port %d", otherID, r.Plan.Port)
+		}
+	}
+	return nil
+}
 func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executable string) (NetworkWorkerResult, error) {
 	result := NetworkWorkerResult{ID: r.Plan.ID, Digest: r.Plan.Digest, RuntimeOnly: true}
 	gate := safety.Check(nil, fmt.Sprintf("nft create scoped runtime loopback TCP guard for port %d plan %s", r.Plan.Port, r.Plan.ID), nil)
 	if gate.Blocked {
 		return result, errors.New(gate.Reason)
+	}
+	if err := w.ensurePortAvailable(r); err != nil {
+		return result, err
 	}
 	r.Marker = "axis-network-guard:" + r.Plan.ID + ":" + r.Plan.Digest
 	r.Phase = "prepared"
@@ -786,10 +833,23 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 		recoveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		recoveryErr := w.ensureRecovery(recoveryCtx, r)
+		timerActive, timerErr := w.timerActive(recoveryCtx, r.Plan.ID, "rollback")
+		var recoveryActive bool
+		var recCheckErr error
+		for _, kind := range []string{"recovery", "emergency"} {
+			active, e := w.timerActive(recoveryCtx, r.Plan.ID, kind)
+			if e != nil {
+				recCheckErr = errors.Join(recCheckErr, e)
+				continue
+			}
+			recoveryActive = recoveryActive || active
+		}
 		result.TablePresent = present
-		result.RecoveryActive = recoveryErr == nil
-		result.Error = errors.Join(err, writeErr, recoveryErr).Error()
-		return result, errors.Join(err, writeErr, recoveryErr)
+		result.TimerActive = timerActive
+		result.RecoveryActive = recoveryActive
+		combined := errors.Join(err, writeErr, recoveryErr, timerErr, recCheckErr)
+		result.Error = combined.Error()
+		return result, combined
 	}
 	r.Phase = "rolled-back"
 	if err = w.write(w.path(r.Plan.ID), r); err != nil {
@@ -842,6 +902,14 @@ func (w *networkWorker) keep(ctx context.Context, r networkRootRecord) (NetworkW
 	if err = w.disarm(ctx, r.Plan.ID, "recovery"); err != nil {
 		return fail(err)
 	}
-	// Final disarm follows durable commit. No fallible state write follows it.
-	return NetworkWorkerResult{ID: r.Plan.ID, Digest: r.Plan.Digest, State: "retained", RuntimeOnly: true, TablePresent: true, RuleExact: true}, nil
+	// Re-observe kernel and timer state after final disarm; never report
+	// retention if a concurrent nftables reload removed or altered the guard.
+	observed, err := w.observe(ctx, r)
+	if err != nil {
+		return fail(err)
+	}
+	if observed.State != "retained" || !observed.TablePresent || !observed.RuleExact || observed.TimerActive || observed.RecoveryActive {
+		return fail(errors.New("final keep observation lost exact rule or left rollback unit active"))
+	}
+	return observed, nil
 }

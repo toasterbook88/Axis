@@ -74,6 +74,36 @@ class DriverTests(unittest.TestCase):
         self.assertIn("-oUserKnownHostsFile=/fixture/known_hosts", args)
         self.assertEqual(args[-1], "runner@127.0.0.1")
 
+    def test_expired_waits_for_delayed_journal_completion(self):
+        import json as _json
+        trial = guest.Trial.__new__(guest.Trial)
+        plan = {"id": "plan-journal-wait"}
+        unit = "axis-network-guard-plan-journal-wait-rollback.service"
+        trial.timings = {plan["id"]: {"not_before": 100.0, "timer_kind": "rollback"}}
+        trial.wait = lambda fn, timeout, label: None
+        trial.table_present = lambda p, record=False: (False, None)
+        trial.snapshot = lambda p: {"table_present": False}
+        trial.reachability = lambda blocked: {"passed": True}
+        checks = []
+        trial.check = lambda case, name, ok, detail: checks.append((name, ok, detail))
+        calls = {"count": 0}
+        def fake_cmd(argv, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return {"returncode": 0, "stdout": "", "stderr": ""}
+            entry = {
+                "_SYSTEMD_UNIT": unit,
+                "__REALTIME_TIMESTAMP": str(int(105.0 * 1000000)),
+                "MESSAGE": _json.dumps({"id": plan["id"], "state": "rolled-back", "table_present": False}),
+            }
+            return {"returncode": 0, "stdout": _json.dumps(entry) + "\n", "stderr": ""}
+        trial.cmd = fake_cmd
+        with patch.object(guest.time, "time", return_value=105.0), patch.object(guest.time, "sleep", lambda _: None):
+            trial.expired({"checks": []}, plan)
+        self.assertEqual(calls["count"], 2)
+        journal_check = next(c for c in checks if c[0] == "real independent timer service reports completed rollback")
+        self.assertTrue(journal_check[1])
+
 
 if __name__ == "__main__":
     unittest.main()

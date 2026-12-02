@@ -43,7 +43,7 @@ func newNetworkWorkerFixture(t *testing.T) *networkWorkerFixture {
 		t.Fatal(err)
 	}
 	f := &networkWorkerFixture{plan: p, units: map[string]networkFakeUnit{}}
-	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), snapshotDirectory: filepath.Join(dir, "workers"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, uid: 0, caller: p.UID}
+	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), snapshotDirectory: filepath.Join(dir, "workers"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, netns: func() (string, string, error) { return "net:[1]", "net:[1]", nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, uid: 0, caller: p.UID}
 	f.worker.addresses = func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP(p.Targets[0]), Mask: net.CIDRMask(24, 32)}, &net.IPNet{IP: net.ParseIP(p.Targets[1]), Mask: net.CIDRMask(64, 128)}}, nil
 	}
@@ -274,8 +274,8 @@ func TestNetworkWorkerFinalApplyInspectionFailure(t *testing.T) {
 			if !deleteFails && (f.table || result.State != "rolled-back") {
 				t.Fatalf("failed final inspection did not roll back: %+v", result)
 			}
-			if deleteFails && (!f.table || result.State != "rollback-failed" || !result.RecoveryActive) {
-				t.Fatalf("failed deletion lost independent recovery: %+v", result)
+			if deleteFails && (!f.table || result.State != "rollback-failed" || !result.TimerActive || result.RecoveryActive) {
+				t.Fatalf("failed deletion must report active rollback timer without claiming recovery unit: %+v", result)
 			}
 		})
 	}
@@ -628,4 +628,107 @@ func TestNetworkWorkerOwnershipWithOtherTables(t *testing.T) {
 	if err != nil || r.State != "rolled-back" || f.table {
 		t.Fatalf("rollback with another table present: %+v %v table=%v", r, err, f.table)
 	}
+}
+
+func TestNetworkWorkerRejectsForeignNetworkNamespace(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.worker.netns = func() (string, string, error) { return "net:[2]", "net:[1]", nil }
+	_, err := f.run("apply")
+	if err == nil || !strings.Contains(err.Error(), "network namespace") {
+		t.Fatalf("foreign network namespace accepted: %v", err)
+	}
+	if len(f.commands) != 0 || f.table || len(f.units) != 0 {
+		t.Fatalf("foreign namespace reached privileged commands: cmds=%v table=%v units=%v", f.commands, f.table, f.units)
+	}
+}
+
+func TestNetworkWorkerRejectsConflictingPortPlan(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.apply(t)
+
+	plan2 := f.plan
+	plan2.ID = strings.Repeat("b", 32)
+	plan2.Digest = ""
+	digest, err := NetworkPlanDigest(plan2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan2.Digest = digest
+
+	if _, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: plan2.ID, Plan: &plan2, Confirm: plan2.Digest}); err == nil || !strings.Contains(err.Error(), "conflicting active guard") {
+		t.Fatalf("conflicting plan accepted while pending: %v", err)
+	}
+	if _, err := os.Stat(f.worker.path(plan2.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("conflicting plan created record: %v", err)
+	}
+
+	if r, err := f.run("keep"); err != nil || r.State != "retained" {
+		t.Fatalf("keep failed: %+v %v", r, err)
+	}
+	if _, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: plan2.ID, Plan: &plan2, Confirm: plan2.Digest}); err == nil || !strings.Contains(err.Error(), "conflicting active guard") {
+		t.Fatalf("conflicting plan accepted while retained: %v", err)
+	}
+
+	if r, err := f.run("rollback"); err != nil || r.State != "rolled-back" {
+		t.Fatalf("rollback failed: %+v %v", r, err)
+	}
+
+	f.plan = plan2
+	r, err := f.run("apply")
+	if err != nil || r.State != "applied-pending-verification" {
+		t.Fatalf("second plan after rollback failed: %+v %v", r, err)
+	}
+}
+
+func TestNetworkWorkerKeepPostDisarmDriftRollsBack(t *testing.T) {
+	for _, kind := range []string{"table-lost", "rule-drift"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			f.apply(t)
+			f.worker.write = func(path string, r networkRootRecord) error {
+				if r.Phase == "retained" {
+					f.afterStop = func() {
+						if kind == "table-lost" {
+							f.table = false
+						} else {
+							f.drift = "extra-rule"
+						}
+					}
+				}
+				return networkWriteRecord(path, r)
+			}
+			r, err := f.run("keep")
+			if err == nil || r.State == "retained" || f.table {
+				t.Fatalf("post-disarm %s not rolled back: %+v %v", kind, r, err)
+			}
+		})
+	}
+}
+
+func TestNetworkWorkerRollbackFailureDistinguishesTimerAndEmergency(t *testing.T) {
+	t.Run("rollback timer remains active", func(t *testing.T) {
+		f := newNetworkWorkerFixture(t)
+		f.apply(t)
+		f.failDelete = true
+		r, err := f.run("rollback")
+		if err == nil || r.State != "rollback-failed" || !r.TimerActive || r.RecoveryActive {
+			t.Fatalf("expected TimerActive=true RecoveryActive=false, got %+v err=%v", r, err)
+		}
+		if f.units[networkUnit(f.plan.ID, "emergency")+".timer"].active {
+			t.Fatal("emergency unit unexpectedly armed while rollback timer was active")
+		}
+	})
+	t.Run("rollback timer inactive arms emergency", func(t *testing.T) {
+		f := newNetworkWorkerFixture(t)
+		f.apply(t)
+		f.units[networkUnit(f.plan.ID, "rollback")+".timer"] = networkFakeUnit{true, false}
+		f.failDelete = true
+		r, err := f.run("rollback")
+		if err == nil || r.State != "rollback-failed" || r.TimerActive || !r.RecoveryActive {
+			t.Fatalf("expected TimerActive=false RecoveryActive=true, got %+v err=%v", r, err)
+		}
+		if !f.units[networkUnit(f.plan.ID, "emergency")+".timer"].active {
+			t.Fatal("emergency unit was not armed")
+		}
+	})
 }

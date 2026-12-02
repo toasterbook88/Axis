@@ -333,19 +333,26 @@ class Trial:
                    not snap['table_present'] and removed_observed >= timing['not_before'] - 2,
                    {'snapshot': snap, 'removed_observed_at': removed_observed, **timing})
         unit = 'axis-network-guard-' + plan['id'] + '-' + timing['timer_kind'] + '.service'
-        journal = self.cmd(['journalctl', '-b', '-u', unit, '--no-pager', '-n', '100', '--output=json'])
+        journal_deadline = time.monotonic() + 15.0
+        journal = None
         worker_completions = []
-        for line in journal['stdout'].splitlines():
-            try:
-                entry = json.loads(line)
-                message = json.loads(entry['MESSAGE'])
-                timestamp = int(entry['__REALTIME_TIMESTAMP']) / 1000000
-                if (entry.get('_SYSTEMD_UNIT') == unit and message.get('id') == plan['id'] and
-                        message.get('state') == 'rolled-back' and message.get('table_present') is False and
-                        timestamp >= timing['not_before'] - 2):
-                    worker_completions.append({'timestamp': timestamp, 'worker': message})
-            except (ValueError, TypeError, KeyError):
-                continue
+        while True:
+            journal = self.cmd(['journalctl', '-b', '-u', unit, '--no-pager', '-n', '100', '--output=json'])
+            worker_completions = []
+            for line in journal['stdout'].splitlines():
+                try:
+                    entry = json.loads(line)
+                    message = json.loads(entry['MESSAGE'])
+                    timestamp = int(entry['__REALTIME_TIMESTAMP']) / 1000000
+                    if (entry.get('_SYSTEMD_UNIT') == unit and message.get('id') == plan['id'] and
+                            message.get('state') == 'rolled-back' and message.get('table_present') is False and
+                            timestamp >= timing['not_before'] - 2):
+                        worker_completions.append({'timestamp': timestamp, 'worker': message})
+                except (ValueError, TypeError, KeyError):
+                    continue
+            if worker_completions or time.monotonic() >= journal_deadline:
+                break
+            time.sleep(0.25)
         self.check(case, 'real independent timer service reports completed rollback',
                    bool(worker_completions), {'unit': unit, 'journal': journal, 'worker_completions': worker_completions})
         reach = self.reachability(False)
