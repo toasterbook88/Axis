@@ -30,6 +30,12 @@ type sshCommandResponse struct {
 	// holdOpen keeps the channel open after exit-status, as sshd does while
 	// a background child of the remote shell still holds stdout.
 	holdOpen bool
+	// streamUntilClose keeps writing stdout bytes while the channel is held open,
+	// exercising concurrent copy-goroutine writes on cancellation.
+	streamUntilClose bool
+	// blockSignal withholds the SSH reply to a "signal" channel request until
+	// the channel closes, simulating a stalled or blackholed peer.
+	blockSignal bool
 }
 
 type sshTestServer struct {
@@ -193,6 +199,78 @@ func TestSSHExecutorStreamHonorsContextWhileChannelHeldOpen(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "parent-done") {
 		t.Fatalf("stdout = %q, want the output written before the deadline", stdout.String())
+	}
+}
+
+// Stream must detach caller-provided writers before returning on cancellation so
+// an unsynchronized bytes.Buffer cannot race with background SSH copy goroutines.
+func TestSSHExecutorStreamCallerBufferNoRaceOnCancel(t *testing.T) {
+	clientKey, clientSigner := generateTestKeyPair(t)
+	_, hostSigner := generateTestKeyPair(t)
+
+	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
+		"noisy": {stdout: "first-chunk\n", holdOpen: true, streamUntilClose: true},
+	})
+	defer server.Close()
+
+	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
+	restore := stubSSHConfigEnv(t, home)
+	defer restore()
+
+	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err := exec.Stream(ctx, "noisy", &stdout, &stderr)
+	if err != context.DeadlineExceeded {
+		t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
+	}
+	// Read immediately without external locking — under -race, any late write
+	// from the session's copy goroutine triggers the race detector.
+	if !strings.Contains(stdout.String(), "first-chunk") {
+		t.Fatalf("stdout = %q, want initial chunk written before deadline", stdout.String())
+	}
+	_ = stderr.String()
+}
+
+// A peer that stalls on the "signal" request must not block session.Close() past
+// the context deadline.
+func TestSSHExecutorStreamHonorsContextWhenSignalBlocks(t *testing.T) {
+	clientKey, clientSigner := generateTestKeyPair(t)
+	_, hostSigner := generateTestKeyPair(t)
+
+	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
+		"stalled-signal": {stdout: "started\n", holdOpen: true, blockSignal: true},
+	})
+	defer server.Close()
+
+	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
+	restore := stubSSHConfigEnv(t, home)
+	defer restore()
+
+	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	var stdout bytes.Buffer
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- exec.Stream(ctx, "stalled-signal", &stdout, io.Discard) }()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("Stream returned %s after a 200ms deadline with blocked signal", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stream blocked past 3s when peer ignored SSH signal request")
+	}
+	if !strings.Contains(stdout.String(), "started") {
+		t.Fatalf("stdout = %q, want output written before deadline", stdout.String())
 	}
 }
 
@@ -427,8 +505,36 @@ func serveSSHConn(conn net.Conn, config *ssh.ServerConfig, responses map[string]
 					}
 					_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: resp.exitStatus}))
 					if resp.holdOpen {
-						for range in {
+						stopStream := make(chan struct{})
+						if resp.streamUntilClose {
+							go func() {
+								ticker := time.NewTicker(2 * time.Millisecond)
+								defer ticker.Stop()
+								for {
+									select {
+									case <-stopStream:
+										return
+									case <-ticker.C:
+										if _, err := ch.Write([]byte("streaming-chunk\n")); err != nil {
+											return
+										}
+										if _, err := ch.Stderr().Write([]byte("stderr-chunk\n")); err != nil {
+											return
+										}
+									}
+								}
+							}()
 						}
+						for heldReq := range in {
+							if heldReq.Type == "signal" {
+								if !resp.blockSignal {
+									heldReq.Reply(true, nil)
+								}
+								continue
+							}
+							heldReq.Reply(false, nil)
+						}
+						close(stopStream)
 					}
 					return
 				case "signal":
