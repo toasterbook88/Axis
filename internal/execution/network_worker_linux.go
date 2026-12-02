@@ -351,7 +351,11 @@ func (w *networkWorker) run(ctx context.Context, req NetworkWorkerRequest) (resu
 	if err != nil {
 		return result, err
 	}
-	if hostname != r.Plan.Hostname || boot != r.Plan.BootID {
+	// A timer rollback is authorized solely by the accepted root-owned record,
+	// which the boot ID already binds to this host. The transient hostname can
+	// change during the rollback window (DHCP, NetworkManager), so comparing it
+	// here would strand the guard the timer exists to remove.
+	if (!req.Timer && hostname != r.Plan.Hostname) || boot != r.Plan.BootID {
 		return result, errors.New("foreign host or boot")
 	}
 	selfNS, initNS, err := w.netns()
@@ -486,6 +490,17 @@ func (w *networkWorker) timerActive(ctx context.Context, id, kind string) (bool,
 	_, s, e := w.unitState(ctx, networkUnit(id, kind)+".service")
 	return t || s, e
 }
+
+// A failing timer rollback retries every RestartSec. systemd's default start
+// limit (5 starts per 10s) is never reached at a 5s interval, so a permanent
+// failure would restart until reboot. Bound it: at most networkRollbackRetryBurst
+// starts within networkRollbackRetryWindow, which still covers a short-lived
+// competing operation holding the port lock.
+const (
+	networkRollbackRetryWindow = "120s"
+	networkRollbackRetryBurst  = "6"
+)
+
 func (w *networkWorker) arm(ctx context.Context, r networkRootRecord, kind string, seconds int) error {
 	name := networkUnit(r.Plan.ID, kind)
 	for _, suffix := range []string{".timer", ".service"} {
@@ -497,7 +512,7 @@ func (w *networkWorker) arm(ctx context.Context, r networkRootRecord, kind strin
 			return errors.New("rollback unit already exists")
 		}
 	}
-	_, err := w.command(ctx, "systemd-run", []string{"--quiet", "--unit=" + name, "--on-active=" + strconv.Itoa(seconds) + "s", "--timer-property=AccuracySec=1s", "--property=Restart=on-failure", "--property=RestartSec=5s", "--", w.snapshot(r.Plan.ID), "network", "_worker", "--operation", "rollback", "--id", r.Plan.ID, "--timer"}, nil, false)
+	_, err := w.command(ctx, "systemd-run", []string{"--quiet", "--unit=" + name, "--on-active=" + strconv.Itoa(seconds) + "s", "--timer-property=AccuracySec=1s", "--property=Restart=on-failure", "--property=RestartSec=5s", "--property=StartLimitIntervalSec=" + networkRollbackRetryWindow, "--property=StartLimitBurst=" + networkRollbackRetryBurst, "--", w.snapshot(r.Plan.ID), "network", "_worker", "--operation", "rollback", "--id", r.Plan.ID, "--timer"}, nil, false)
 	if err != nil {
 		return err
 	}

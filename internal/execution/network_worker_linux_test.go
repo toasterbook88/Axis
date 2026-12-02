@@ -732,3 +732,43 @@ func TestNetworkWorkerRollbackFailureDistinguishesTimerAndEmergency(t *testing.T
 		}
 	})
 }
+
+// The spec authorizes a timer rollback solely by the accepted root-owned record.
+// A transient hostname change during the rollback window (DHCP,
+// NetworkManager) must not strand the guard; manual operations still check it.
+func TestNetworkWorkerTimerRollbackSurvivesHostnameChange(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.apply(t)
+	f.worker.identity = func() (string, string, error) { return "renamed-by-dhcp", f.plan.BootID, nil }
+	if _, e := f.run("rollback"); e == nil || !f.table {
+		t.Fatalf("manual rollback accepted a foreign hostname: %v", e)
+	}
+	f.worker.caller = 0
+	r, e := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "rollback", ID: f.plan.ID, Timer: true})
+	if e != nil || r.State != "rolled-back" || f.table {
+		t.Fatalf("timer rollback refused after hostname change: %+v %v", r, e)
+	}
+}
+
+// systemd's default start limit (5 per 10s) never trips at RestartSec=5s, so
+// the rollback service must carry its own bound or a permanent failure loops
+// until reboot.
+func TestNetworkWorkerRollbackServiceRestartsAreBounded(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.commands = nil
+	f.apply(t)
+	var armed string
+	for _, command := range f.commands {
+		if strings.Contains(command, "systemd-run") {
+			armed = command
+		}
+	}
+	if armed == "" {
+		t.Fatal("apply did not arm a rollback unit")
+	}
+	for _, want := range []string{"--property=StartLimitIntervalSec=120s", "--property=StartLimitBurst=6"} {
+		if !strings.Contains(armed, want) {
+			t.Fatalf("rollback unit lacks %s: %s", want, armed)
+		}
+	}
+}
