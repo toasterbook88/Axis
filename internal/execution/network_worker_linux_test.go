@@ -592,3 +592,40 @@ func TestNetworkWorkerReportsRecoveryUnavailable(t *testing.T) {
 		t.Fatalf("unavailable recovery %+v %v", r, e)
 	}
 }
+
+// Real `nft --json` output starts with metainfo, and most hosts already have
+// other tables (Docker, ufw, firewalld, iptables-nft). kernel() must not merge
+// stale `list tables` entries into the `list table` objects it decodes next.
+func TestNetworkWorkerOwnershipWithOtherTables(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	meta := map[string]any{"metainfo": map[string]any{"version": "1.0.9", "json_schema_version": 1}}
+	base := f.execute
+	f.worker.execute = func(ctx context.Context, name string, args []string, input []byte, lock *os.File) ([]byte, error) {
+		command := name + " " + strings.Join(args, " ")
+		if name == "nft" && strings.Contains(command, "list tables") {
+			entries := []any{meta, map[string]any{"table": map[string]any{"family": "ip", "name": "filter", "handle": 1}}}
+			if f.table {
+				entries = append(entries, map[string]any{"table": map[string]any{"family": "inet", "name": networkTable(f.plan.ID), "handle": 7}})
+			}
+			return json.Marshal(map[string]any{"nftables": entries})
+		}
+		if name == "nft" && strings.Contains(command, "list table inet") {
+			out, err := base(ctx, name, args, input, lock)
+			var listing struct {
+				NFTables []any `json:"nftables"`
+			}
+			if e := json.Unmarshal(out, &listing); e != nil {
+				return nil, e
+			}
+			listing.NFTables = append([]any{meta}, listing.NFTables...)
+			b, e := json.Marshal(listing)
+			return b, errors.Join(err, e)
+		}
+		return base(ctx, name, args, input, lock)
+	}
+	f.apply(t)
+	r, err := f.run("rollback")
+	if err != nil || r.State != "rolled-back" || f.table {
+		t.Fatalf("rollback with another table present: %+v %v table=%v", r, err, f.table)
+	}
+}

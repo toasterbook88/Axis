@@ -570,6 +570,9 @@ func (w *networkWorker) kernel(ctx context.Context, r networkRootRecord) (presen
 	if err != nil {
 		return true, false, false, err
 	}
+	// Decode into a fresh value: encoding/json reuses existing map elements, so
+	// stale entries from the `list tables` result would merge into these objects.
+	listing.NFTables = nil
 	if err = json.Unmarshal(data, &listing); err != nil {
 		return true, false, false, err
 	}
