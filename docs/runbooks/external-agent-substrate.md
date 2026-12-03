@@ -55,7 +55,8 @@ Canonical inventory: `docs/runbooks/mcp-network-tools.md`.
   `AXIS_API_TOKEN`).
 - Sole remaining v2 stub observed: `GET /v2/history` → 501.
 - A2A observe skills work on the **local** unix socket. Cross-node dial to
-  `nodes.yaml` peers is wired but **not functional** (per-node tokens → 401).
+  `nodes.yaml` peers is wired but **not functional** (auth and reachability
+  failures; see the A2A runbook for the distinct timeout vs 401 cases).
   Do not rely on `axis task delegate <remote-node>` until a reviewed credential
   model lands. See `docs/runbooks/a2a-task-delegation.md`.
 

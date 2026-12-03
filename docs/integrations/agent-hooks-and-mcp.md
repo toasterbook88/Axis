@@ -36,6 +36,14 @@ Current defined events (as of this writing):
 - `daemon.refresh.pre`
 - `daemon.refresh.post`
 - `snapshot.collected`
+- `model.eviction.requested`
+- `model.evicted`
+- `model.resume.requested`
+- `model.resumed`
+- `capability.promoted`
+- `capability.demoted`
+- `capability.ceiling.changed`
+- `capability.failure.resolved`
 
 These names are the source of truth. When adding new events, update the constants in `internal/events/events.go` first.
 

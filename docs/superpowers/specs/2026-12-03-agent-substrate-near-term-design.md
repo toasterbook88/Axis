@@ -129,15 +129,18 @@ gate); that row is intentional.
 | status, task place | `live` or `live-runtime` | empty | `fresh` | `true` |
 | status, task place | `live` or `live-runtime` | non-empty | `degraded` | `false` |
 | status, task place | `live-fallback` | any | `degraded` | `false` |
-| task context | `daemon-cache` or `disk-cache` | n/a (ContextOutput has no snapshot warnings list) | `fresh` | `true` |
+| task context | `daemon-cache` or `disk-cache` | n/a (ContextOutput has no snapshot warnings list; envelope `warnings` may be empty) | `fresh` | `true` |
 | task context | `live` / `live-fallback` / other | n/a | `fresh` if source is `live`; else `degraded` | `true` if source is `live` or `daemon-cache`/`disk-cache`; `false` for `live-fallback` |
+
+`ContextOutput` gains optional `age` (publication cache age string) so bots can
+see aged `--cached` reads even when envelope `status` stays `fresh`.
 
 Allowed `status` strings remain those in `docs/machine-output.md`
 (`fresh`, `stale`, `degraded`, `unavailable`, `incompatible`). These three
 commands do not emit `stale` / `unavailable` / `incompatible` on a successful
 JSON write (those dispositions error or fall back before emit, except
 `task context --cached` aged cache which stays `fresh` with `ok=true` and the
-age visible inside `data.source` — bots must read `data`, not assume 5-minute
+age visible in `data.age` — bots must read `data`, not assume 5-minute
 freshness).
 
 **`task place` decision overlay:** after the table above, if `!decision.OK`, set
@@ -210,10 +213,11 @@ rules once. Update golden/unit tests that decode these JSON shapes.
   `triangle_request_lease` / `triangle_release_lease` DestructiveHint true;
   `triangle_heartbeat_lease` DestructiveHint false.
 - `cmd/axis`: status / task place / task context JSON decode as `axis.output/v1`
-  with prior payload under `data`; at least one row from the ok/status table
-  (fresh cache, degraded with warnings, live-fallback); task place JSON no-fit
-  writes envelope then exits 3; `axis status --format yaml` remains unwrapped
-  `statusOutput` (no `schema_version`).
+  with prior payload under `data` (including `data.decision` on task place and
+  `data.age` on aged cached task context); at least one row from the ok/status
+  table (fresh cache, degraded with warnings, live-fallback); task place JSON
+  no-fit writes envelope then exits 3; `axis status --format yaml` remains
+  unwrapped `statusOutput` (no `schema_version`).
 - `internal/agent`: `AXIS_AGENT.md` preferred; empty runtime → same-dir
   `AGENTS.md`; nearer `AGENTS.md` beats parent `AXIS_AGENT.md`; truncation;
   injection into system prompt.
@@ -248,3 +252,35 @@ Questions:
 - If AXIS_AGENT.md in a directory is empty or whitespace, does loadRepoInstructions fall through to AGENTS.md in that same directory? verified: empty AXIS_AGENT.md falls through to same-dir AGENTS.md.
 
 - When mapping snapshot warnings into machineWarning, is dropping Node intentional? verified: dropping Node on mapped warnings is intentional.
+
+Kind: diff
+Reviewer: fresh-context subagent A (Cursor Task)
+Model: Grok (grok-4.7-high)
+Base: 5a8c9015f2fb3cbe488498afe60ee163946f13f1
+Head: e16cf469f5afaaf474016b4ffbc697048c8d166a
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. Minor: committed tests never decode axis task context JSON and task-place test skips data.decision. Fixed in follow-up commit: added TestTaskContextJSONUsesAxisOutputV1, TestTaskContextCachedJSONIncludesAge, and data.decision assertion on no-fit.
+
+Questions:
+
+- Task context leaves envelope warnings empty even when the snapshot has warnings. verified: intentional per the ok/status table (n/a; envelope warnings may be empty).
+
+- Substrate A2A blurb collapsed distinct failure modes. verified: softened to point at the A2A runbook for timeout vs 401.
+
+Kind: diff
+Reviewer: independent fresh-context subagent B (Cursor Task)
+Model: Grok (grok-4.7-xhigh)
+Base: 5a8c9015f2fb3cbe488498afe60ee163946f13f1
+Head: e16cf469f5afaaf474016b4ffbc697048c8d166a
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. Major: aged task-context JSON was fresh with no readable age. Fixed in follow-up commit: ContextOutput.age from publicationAge; machine-output and spec updated.
+
+2. Minor: JSON decode coverage short of task context and data on task place. Fixed in follow-up commit (same tests as review A).
+
+3. Minor: refreshed event catalog omitted eight live events. Fixed in follow-up commit: hooks doc lists all twenty event constants.
+
+4. Minor: daemon publication_id binding removed from machine-output.md. Fixed in follow-up commit: restored under the daemon-status row.

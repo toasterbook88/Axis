@@ -689,6 +689,7 @@ type ContextOutput struct {
 	RecentDecisions  []string       `json:"recent_decisions,omitempty"`
 	Skills           []string       `json:"skills,omitempty"`
 	Source           string         `json:"source"`
+	Age              string         `json:"age,omitempty"`
 	Task             string         `json:"task"`
 	GeneratedAt      time.Time      `json:"generated_at"`
 	Git              *git.RepoState `json:"git,omitempty"`
@@ -699,6 +700,9 @@ func buildContextJSON(snap *models.ClusterSnapshot, reqs models.TaskRequirements
 		Source:      sourceOrLive(source),
 		Task:        task,
 		GeneratedAt: time.Now().UTC(),
+	}
+	if age, ok := publicationAge(snap); ok {
+		out.Age = age.Round(time.Second).String()
 	}
 	if snap == nil || len(snap.Nodes) == 0 {
 		return out

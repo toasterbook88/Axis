@@ -109,6 +109,103 @@ func TestTaskPlaceJSONNoFitExitsThreeWithEnvelope(t *testing.T) {
 	if env.SchemaVersion != machineOutputSchemaV1 || env.Command != "task place" || env.OK {
 		t.Fatalf("envelope = %+v", env)
 	}
+	raw, _ := json.Marshal(env.Data)
+	var place taskPlaceOutput
+	if err := json.Unmarshal(raw, &place); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	if place.Decision.OK {
+		t.Fatalf("expected decision.ok false under data, got %+v", place.Decision)
+	}
+}
+
+func TestTaskContextJSONUsesAxisOutputV1(t *testing.T) {
+	restoreLive := stubTaskLiveLoader(t, func(context.Context) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{
+			Status: models.SnapshotHealthy,
+			Nodes: []models.NodeFacts{{
+				Name:   "n1",
+				Status: models.StatusComplete,
+				Resources: &models.Resources{
+					RAMTotalMB: 8192,
+					RAMFreeMB:  4096,
+					Pressure:   "none",
+				},
+				Tools: []models.ToolInfo{{Name: "go"}},
+			}},
+			Summary: models.ClusterSummary{TotalNodes: 1, ReachableNodes: 1},
+		}, "live", nil
+	})
+	defer restoreLive()
+
+	stdout, _, err := captureProcessOutput(t, func() error {
+		cmd := taskContextCmd()
+		cmd.SetArgs([]string{"--format", "json", "analyze a git repo"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("task context: %v", err)
+	}
+	var env machineOutput
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode: %v\n%s", err, stdout)
+	}
+	if env.SchemaVersion != machineOutputSchemaV1 || env.Command != "task context" || !env.OK || env.Status != "fresh" {
+		t.Fatalf("envelope = %+v", env)
+	}
+	raw, _ := json.Marshal(env.Data)
+	var ctx ContextOutput
+	if err := json.Unmarshal(raw, &ctx); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	if ctx.Task != "analyze a git repo" || ctx.Source != "live" {
+		t.Fatalf("context payload = %+v", ctx)
+	}
+}
+
+func TestTaskContextCachedJSONIncludesAge(t *testing.T) {
+	restoreFetch := stubTaskSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{
+			Status: models.SnapshotHealthy,
+			Publication: &models.PublicationEnvelope{
+				CacheAgeSec: 600,
+			},
+			Nodes: []models.NodeFacts{{
+				Name:   "n1",
+				Status: models.StatusComplete,
+				Resources: &models.Resources{
+					RAMTotalMB: 8192,
+					RAMFreeMB:  4096,
+				},
+			}},
+			Summary: models.ClusterSummary{TotalNodes: 1, ReachableNodes: 1},
+		}, "daemon-cache", nil
+	})
+	defer restoreFetch()
+
+	stdout, _, err := captureProcessOutput(t, func() error {
+		cmd := taskContextCmd()
+		cmd.SetArgs([]string{"--cached", "--format", "json", "analyze a git repo"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("task context cached: %v", err)
+	}
+	var env machineOutput
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode: %v\n%s", err, stdout)
+	}
+	if env.Status != "fresh" || !env.OK {
+		t.Fatalf("aged cached context should stay fresh/ok, got %+v", env)
+	}
+	raw, _ := json.Marshal(env.Data)
+	var ctx ContextOutput
+	if err := json.Unmarshal(raw, &ctx); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	if ctx.Source != "daemon-cache" || ctx.Age == "" {
+		t.Fatalf("expected daemon-cache source and age, got %+v", ctx)
+	}
 }
 
 func TestEnvelopeDispositionTable(t *testing.T) {

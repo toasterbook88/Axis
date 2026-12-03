@@ -31,7 +31,7 @@ The v1 envelope is:
 
 | Command | `--format json` | Notes |
 | --- | --- | --- |
-| `axis daemon status` | `axis.output/v1`; `data` = daemon metadata | Pre-existing |
+| `axis daemon status` | `axis.output/v1`; `data` = daemon metadata | Pre-existing. Daemon metadata inside `data` includes `publication_id` whenever the cache is ready; it identifies the snapshot publication and matches `publication.id` from `/snapshot`. |
 | `axis status` | `axis.output/v1`; `data` = prior `{source,age,snapshot}` | YAML stays unwrapped |
 | `axis task place` | `axis.output/v1`; `data` = prior `{source,age,decision}` | No-fit: envelope written then exit **3** (breaking vs prior JSON exit 0) |
 | `axis task context` | `axis.output/v1`; `data` = prior `ContextOutput` | Prefer `--cached` when the daemon is up |
