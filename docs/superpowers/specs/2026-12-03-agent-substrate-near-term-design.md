@@ -235,18 +235,18 @@ Verdict: approve-with-changes
 
 Findings resolved in this revision:
 
-- F1 fixed in `<commit>`: replaced contradictory ok/status bullets with the
+- F1 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: replaced contradictory ok/status bullets with the
   source-keyed table and explicit task-context / live-fallback rules.
-- F2 fixed in `<commit>`: `LoadReadOnly`; stale/expired returned, not reclaimed;
+- F2 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: `LoadReadOnly`; stale/expired returned, not reclaimed;
   stale-on-disk test required.
-- F3 fixed in `<commit>`: JSON no-fit exit 3 called out as an explicit breaking
+- F3 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: JSON no-fit exit 3 called out as an explicit breaking
   change; body written before non-zero exit.
-- F4 fixed in `<commit>`: register read tools only outside `triangle.go`.
-- F5 fixed in `<commit>`: required runbook sentences for task-context cache
+- F4 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: register read tools only outside `triangle.go`.
+- F5 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: required runbook sentences for task-context cache
   footgun; recipe uses `--cached`.
-- F6 fixed in `<commit>`: README link target + stdio/HTTP claims in README,
+- F6 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: README link target + stdio/HTTP claims in README,
   architecture, STRUCTURE; runbook counts by hand.
-- F7 fixed in `<commit>`: expanded test list (node filter, three DestructiveHint
+- F7 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: expanded test list (node filter, three DestructiveHint
   values, yaml unwrap, nearest-directory preference).
 - Q1 closed: empty `AXIS_AGENT.md` falls through to same-dir `AGENTS.md`.
 - Q2 closed: dropping `Node` on mapped warnings is intentional.
