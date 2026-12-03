@@ -376,7 +376,7 @@ func agentCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&useConsole, "console", false, "Force the transcript console (deprecated: the console is now the default on an interactive terminal; use --plain for the legacy REPL). Approvals: y yes, n no; Enter does not approve")
 	cmd.Flags().BoolVar(&plain, "plain", false, "Run the legacy line-at-a-time REPL instead of the transcript console (takes precedence over --console)")
 	cmd.Flags().BoolVarP(&printMode, "print", "p", false, "One-shot piped execution: assistant text on stdout, tool badges and summary on stderr, no banner. Exit codes: 0 answered, 8 stopped at --max-turns (also without -p), 9 needs an approval -p cannot give, 4 failed")
-	cmd.Flags().StringVar(&format, "format", "text", "Output format for -p: text, or json (one axis.output/v1 document on stdout with outcome, turns, final_text, pending_approvals and exit_code; the streamed text goes to stderr)")
+	cmd.Flags().StringVar(&format, "format", "text", "Output format for -p: text, or json (one axis.output/v1 document on stdout with outcome, state, reason, turns, final_text, pending_approvals and exit_code; the streamed text goes to stderr)")
 	cmd.Flags().StringVar(&deskLeasePath, "desk-lease", "", "Private job: read a seat lease file and send one completion only when that lease is usable")
 	cmd.Flags().BoolVar(&live, "live", false, "Perform a live cluster discovery sweep instead of reading cached state")
 	// A flag Cobra cannot parse fails before RunE, so the -p --format json
