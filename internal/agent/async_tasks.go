@@ -177,6 +177,9 @@ type backgroundTaskStore struct {
 	mu    sync.Mutex
 	tasks map[string]*backgroundTask
 	seq   int
+	// closed is set by closeRunning in the same locked step that takes the
+	// running list, so a task is either in that list or refused by add.
+	closed bool
 }
 
 func newBackgroundTaskStore() *backgroundTaskStore {
@@ -190,10 +193,17 @@ func (s *backgroundTaskStore) nextID() string {
 	return fmt.Sprintf("bg-%d", s.seq)
 }
 
-func (s *backgroundTaskStore) add(t *backgroundTask) {
+// add stores t and reports true, or reports false and stores nothing once
+// the store is closed. A caller that gets false must cancel t's context and
+// return errSessionClosed.
+func (s *backgroundTaskStore) add(t *backgroundTask) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	s.tasks[t.id] = t
+	return true
 }
 
 func (s *backgroundTaskStore) get(id string) (*backgroundTask, bool) {
@@ -207,6 +217,39 @@ func (s *backgroundTaskStore) get(id string) (*backgroundTask, bool) {
 func (s *backgroundTaskStore) snapshot() []*backgroundTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.sortedLocked()
+}
+
+// closeRunning closes the store and returns its running tasks in creation
+// order, in one locked step, so every task is either in the list or refused
+// by add.
+func (s *backgroundTaskStore) closeRunning() []*backgroundTask {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	var running []*backgroundTask
+	for _, t := range s.sortedLocked() {
+		if t.currentState() == bgTaskRunning {
+			running = append(running, t)
+		}
+	}
+	return running
+}
+
+// runningSubAgents counts the store's running sub-agent tasks.
+func (s *backgroundTaskStore) runningSubAgents() int {
+	n := 0
+	for _, t := range s.snapshot() {
+		t.mu.Lock()
+		if t.state == bgTaskRunning && t.agent != nil {
+			n++
+		}
+		t.mu.Unlock()
+	}
+	return n
+}
+
+func (s *backgroundTaskStore) sortedLocked() []*backgroundTask {
 	out := make([]*backgroundTask, 0, len(s.tasks))
 	for _, t := range s.tasks {
 		out = append(out, t)
@@ -259,7 +302,10 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 		done:      make(chan struct{}),
 	}
 	task.id = a.backgroundTasks.nextID()
-	a.backgroundTasks.add(task)
+	if !a.backgroundTasks.add(task) {
+		cancel()
+		return "", errSessionClosed
+	}
 
 	go func() {
 		defer close(task.done)

@@ -18,15 +18,21 @@ import (
 // maxParallelTools so one round can still fan out fully.
 const maxRunningSubAgents = maxParallelTools
 
-// subAgentLimitText is the refusal for a spawn at the running cap while at
-// least one running sub-agent is async, which check_task can watch. Both
-// refusals tell the model not to retry, so a loop does not spin on the cap.
+// subAgentLimitText is the refusal for a spawn at the running cap while the
+// caller's own store holds a running background sub-agent, which its
+// check_task can watch. Every refusal tells the model not to retry, so a loop
+// does not spin on the cap.
 const subAgentLimitText = "sub-agent limit reached (6 running); wait for a running background one to end, using check_task, before spawning again; do not retry this spawn now"
 
 // subAgentSyncLimitText is the refusal at the cap when every running
 // sub-agent is sync: they belong to the current round and return with it,
 // so check_task has nothing to watch.
 const subAgentSyncLimitText = "sub-agent limit reached (6 running, all waiting in this round); they return with it, so finish this round before spawning again; do not retry this spawn now"
+
+// subAgentOthersLimitText is the refusal at the cap when background
+// sub-agents run but none is in the caller's own store, so check_task
+// cannot see them.
+const subAgentOthersLimitText = "sub-agent limit reached (6 running, none of them background sub-agents you started); they end on their own, so continue without spawning for now; do not retry this spawn now"
 
 // closeWait bounds how long Close and a child's fold of its own async tasks
 // wait for task goroutines after cancelling them. It matches the console's
@@ -184,14 +190,24 @@ func (a *Agent) loweredScopeError(name string) error {
 // acquireSubAgent counts one more running sub-agent on the root, or refuses
 // at the cap with the text that fits what is running.
 func (a *Agent) acquireSubAgent(async bool) error {
+	// check_task reads only the caller's own store, so the refusal names it
+	// only when that store holds a running background sub-agent.
+	own := 0
+	if a.backgroundTasks != nil {
+		own = a.backgroundTasks.runningSubAgents()
+	}
 	root := a.top()
 	root.subMu.Lock()
 	defer root.subMu.Unlock()
 	if root.runningSubAgents >= maxRunningSubAgents {
-		if root.runningAsyncSubAgents == 0 {
+		switch {
+		case own > 0:
+			return fmt.Errorf("%s", subAgentLimitText)
+		case root.runningAsyncSubAgents == 0:
 			return fmt.Errorf("%s", subAgentSyncLimitText)
+		default:
+			return fmt.Errorf("%s", subAgentOthersLimitText)
 		}
-		return fmt.Errorf("%s", subAgentLimitText)
 	}
 	root.runningSubAgents++
 	if async {
@@ -278,10 +294,11 @@ func (r CloseReport) Lines() []string {
 	return out
 }
 
-// Close ends the session's sub-agents. It marks the session closed, cancels
-// the session context and every running task, and waits up to closeWait for
-// task goroutines to return. A task that returns after Close changes nothing:
-// no state, no result, no session-log event. A second call returns an empty
+// Close ends the session's sub-agents. It marks the session closed, closes
+// the task store so no task can be added, cancels the session context and
+// every task that was running, and waits up to closeWait for task
+// goroutines to return. A task that returns after Close changes nothing: no
+// state, no result, no session-log event. A second call returns an empty
 // report. Close on a sub-agent closes nothing.
 func (a *Agent) Close() CloseReport {
 	if a == nil || a.root != nil {
@@ -290,27 +307,32 @@ func (a *Agent) Close() CloseReport {
 	if !a.closed.CompareAndSwap(false, true) {
 		return CloseReport{}
 	}
+	// Take the running list before the session cancel, so a task that ends
+	// because of that cancel is still reported.
+	var running []*backgroundTask
+	if a.backgroundTasks != nil {
+		running = a.backgroundTasks.closeRunning()
+	}
 	if a.sessionCancel != nil {
 		a.sessionCancel()
 	}
-	if a.backgroundTasks == nil {
-		return CloseReport{}
-	}
-	cancelled, stopping := a.backgroundTasks.cancelAndWait(closeWait)
+	cancelled, stopping := cancelAndWaitTasks(running, closeWait)
 	return CloseReport{Cancelled: cancelled, Stopping: stopping}
 }
 
-// cancelAndWait cancels every running task in s, waits up to wait for their
-// goroutines to return and drops the ones that did not. It returns the ids
-// that ended cancelled and the ids still stopping, in creation order.
+// cancelAndWait closes s, so add refuses any later task, and cancels and
+// waits for the tasks that were running, as cancelAndWaitTasks does.
 func (s *backgroundTaskStore) cancelAndWait(wait time.Duration) (cancelled, stopping []string) {
-	var running []*backgroundTask
-	for _, t := range s.snapshot() {
-		if t.currentState() == bgTaskRunning {
-			running = append(running, t)
-			if t.cancel != nil {
-				t.cancel()
-			}
+	return cancelAndWaitTasks(s.closeRunning(), wait)
+}
+
+// cancelAndWaitTasks cancels each task in running, waits up to wait for
+// their goroutines to return and drops the ones that did not. It returns the
+// ids that ended cancelled and the ids still stopping, in the order given.
+func cancelAndWaitTasks(running []*backgroundTask, wait time.Duration) (cancelled, stopping []string) {
+	for _, t := range running {
+		if t.cancel != nil {
+			t.cancel()
 		}
 	}
 	deadline := time.NewTimer(wait)

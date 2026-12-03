@@ -149,7 +149,14 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 		spec.TaskID = task.id
 		child := a.buildChildAgent(spec)
 		task.agent = child
-		a.backgroundTasks.add(task)
+		if !a.backgroundTasks.add(task) {
+			// Close took the store's running list after this spawn's
+			// session check; the task never starts.
+			cancel()
+			child.sessionCancel()
+			a.releaseSubAgent(true)
+			return "", errSessionClosed
+		}
 		receipt := subAgentReceipt(child.spawnID, task.id, true, target, scope, child.subAgentDepth, maxTurns, nil)
 
 		go func() {
