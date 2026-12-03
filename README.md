@@ -266,7 +266,7 @@ On an interactive terminal, bare `axis` opens `axis agent`; piped or scripted, i
 
 | Command | Purpose |
 | --- | --- |
-| `axis mcp serve` | MCP server over stdio (default) or Streamable HTTP (`--transport http`, requires `--token-env`); 20 read-only diagnostics + 3 advisory lease primitives. External-agent recipe: `docs/runbooks/external-agent-substrate.md` |
+| `axis mcp serve` | MCP server over stdio (default) or Streamable HTTP (`--transport http`, requires `--token-env`); 21 read-only diagnostics + 3 advisory lease primitives. External-agent recipe: `docs/runbooks/external-agent-substrate.md` |
 | `axis mcp client` | MCP client (`list`, `tools`, `call`, …) |
 | `axis ai` / `axis cortex` | Inference routing and vector-memory helpers |
 

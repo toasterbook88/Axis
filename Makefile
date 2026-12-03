@@ -72,6 +72,7 @@ test:
 	./hack/hermetic-go-test-tests.sh
 	./hack/release-preflight-tests.sh
 	python3 -B -m unittest discover -s docs/superpowers/tools -p '*_test.py'
+	python3 -B hack/network-guard-vm-tests.py
 
 test-race:
 	@./hack/hermetic-go-test.sh -race ./... -count=1 -timeout 180s
@@ -82,6 +83,11 @@ test-race:
 # that variable is unset.
 test-fleet:
 	@./hack/hermetic-go-test.sh -tags=fleet -count=1 -timeout 120s -v ./internal/fleettest/
+
+# Explicit opt-in disposable QEMU/systemd fixture; see the network guard runbook.
+.PHONY: test-network-guard-vm
+test-network-guard-vm:
+	@python3 hack/network-guard-vm.py --fault-injection
 
 lint:
 	@unformatted=$$(gofmt -l .) || exit $$?; \
