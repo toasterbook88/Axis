@@ -1,11 +1,12 @@
 # `axis agent`: one set of state words for how every run ended
 
-Date: 2026-11-28. Status: implemented on `feat/agent-run-outcome-states`, on top of PR #687; two
-diff reviews approved with changes, findings resolved (see Review). Builds on the approved `-p`
-exit-code change (`RunStop`, `LastRunOutcome()`, exit codes 8 and 9, `axis agent -p --format json`),
-which is PR #687 and not on `main` yet. Linear DEA-31. Line references marked "main" are at `ab2adcc` (v0.29.0). Lines marked
-"patch" are at `b997e3a`, the head of PR #687 (`feat/agent-p-exit-outcomes`) after the outcome redaction and library corrections were independently reviewed; later
-commits on #687 may shift them. The implementation merges after its prerequisite.
+Date: 2026-11-28. Status: merged in #695 (`9e014f3`) after two diff reviews approved with changes,
+findings resolved (see Review). The delegate and approve `canceled` mapping in section 5 is a
+follow-up with its own diff review. Builds on the `-p` exit-code change (`RunStop`,
+`LastRunOutcome()`, exit codes 8 and 9, `axis agent -p --format json`), merged in #687 (`6b1204f`).
+Linear DEA-31. Line references marked "main" are at `ab2adcc` (v0.29.0). Lines marked "patch" are
+at `b997e3a`, the head of PR #687 (`feat/agent-p-exit-outcomes`) after the outcome redaction and
+library corrections were independently reviewed; later commits on #687 may shift them.
 
 ## Problem
 
@@ -253,7 +254,7 @@ ended without an answer. When `Reason` is empty the line leaves it out:
   request is the one whose context ended, so its response never arrives.
 - Delegate and approve still map a `canceled` response to exit 4, with "task <id> was canceled:
   <status message>" in json and text, so a later path that does return it can't read as success.
-  Added after the first merge, from a local review of the merged code.
+  Added after #695 merged, from a local review of the merged code.
 - When an agent-backed skill exists, it maps `SubAgentError.State` or `RunOutcome.State()` to A2A
   as: `completed` to `completed`, `failed` to `failed` with the reason in the status message,
   `cancelled` to `canceled`. Not built now: nothing would call it, and `hack/verify-deadcode.sh`
@@ -435,6 +436,27 @@ Questions:
 - Should the `--format` help name `state` and `reason`? Became a change: the help names them in
   c53da5b.
 - Should `-p`'s reason tell a timeout from a backend error? open: left to the maintainer.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code, general-purpose agent given only review-prompt.md)
+Model: Anthropic Claude (same family as the author; fresh-context session)
+Base: 9e014f3
+Head: 55d6058
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. [minor] Approve's `canceled` error named the task from the response, while its failed and
+   rejected errors use the ID the operator passed. Fixed in cf533c9: the error takes the ID, and
+   the test passes approve a request ID that differs from the response's.
+2. [minor] The status line still said the spec was unmerged, against the new section 5 sentence.
+   Fixed in the commit that adds this block.
+
+Questions:
+- Should a user-facing doc list that `axis task status`, `delegate` and `approve` exit 4 on
+  `canceled`? open: no user doc lists exit codes for the `axis task` commands today, so adding one
+  is a docs change of its own, outside this follow-up.
+
+Note: this review covers only the delegate and approve `canceled` follow-up.
 
 ## Citation refresh (2026-11-28)
 
