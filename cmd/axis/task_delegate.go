@@ -204,7 +204,7 @@ func taskDelegateCmd() *cobra.Command {
 					return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s failed: %s", task.ID, errText)}
 				}
 				if task.Status.State == a2a.TaskStateCanceled {
-					return taskCanceledError(task)
+					return taskCanceledError(task.ID, task)
 				}
 				return nil
 			}
@@ -252,7 +252,7 @@ func taskDelegateCmd() *cobra.Command {
 			case a2a.TaskStateCanceled:
 				fmt.Fprintf(&b, "%s Task %s on %s was canceled: %s\n", ui.Red("✗"), ui.Bold(task.ID), targetNode, taskStatusText(task))
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
-				return taskCanceledError(task)
+				return taskCanceledError(task.ID, task)
 			default:
 				fmt.Fprintf(&b, "%s Task %s on %s: %s\n", ui.Cyan("•"), ui.Bold(task.ID), targetNode, task.Status.State)
 			}
@@ -432,7 +432,7 @@ func taskApproveCmd() *cobra.Command {
 					return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was rejected: %s", taskID, reason)}
 				}
 				if task.Status.State == a2a.TaskStateCanceled {
-					return taskCanceledError(task)
+					return taskCanceledError(taskID, task)
 				}
 				return nil
 			}
@@ -466,7 +466,7 @@ func taskApproveCmd() *cobra.Command {
 			case a2a.TaskStateCanceled:
 				fmt.Fprintf(&b, "%s Task %s was canceled: %s\n", ui.Red("✗"), ui.Bold(taskID), taskStatusText(task))
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
-				return taskCanceledError(task)
+				return taskCanceledError(taskID, task)
 			default:
 				fmt.Fprintf(&b, "%s Task %s approved: %s\n", ui.Cyan("•"), ui.Bold(taskID), task.Status.State)
 			}
@@ -546,8 +546,8 @@ func taskStatusFailed(st a2a.TaskState) bool {
 
 // taskCanceledError is the exit-4 error delegate and approve return for a
 // canceled task, matching `axis task status`.
-func taskCanceledError(task *a2a.Task) error {
-	return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was canceled: %s", task.ID, taskStatusText(task))}
+func taskCanceledError(id string, task *a2a.Task) error {
+	return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was canceled: %s", id, taskStatusText(task))}
 }
 
 // taskStatusText returns the task's status message text, or "" when it has none.

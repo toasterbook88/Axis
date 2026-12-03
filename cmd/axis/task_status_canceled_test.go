@@ -62,13 +62,16 @@ func TestTaskDelegateAndApproveCanceledExitFour(t *testing.T) {
 	}))
 	defer ts.Close()
 
+	// Approve names the task by the ID the operator passed, like its failed
+	// and rejected errors; delegate names the task the server returned.
 	cases := []struct {
 		name string
 		cmd  func() *cobra.Command
 		args []string
+		id   string
 	}{
-		{"delegate", taskDelegateCmd, []string{"lab-2", "uptime", "--addr", ts.URL}},
-		{"approve", taskApproveCmd, []string{"lab-2", "task-cx-1", "--confirm", "YES", "--addr", ts.URL}},
+		{"delegate", taskDelegateCmd, []string{"lab-2", "uptime", "--addr", ts.URL}, "task-cx-1"},
+		{"approve", taskApproveCmd, []string{"lab-2", "task-req-7", "--confirm", "YES", "--addr", ts.URL}, "task-req-7"},
 	}
 	for _, tc := range cases {
 		for _, format := range []string{"json", "text"} {
@@ -81,7 +84,7 @@ func TestTaskDelegateAndApproveCanceledExitFour(t *testing.T) {
 				if got := ExitCode(err); got != ExitErrCommandFail {
 					t.Fatalf("exit code = %d (%v), want %d", got, err, ExitErrCommandFail)
 				}
-				if want := "task task-cx-1 was canceled: " + msg; err.Error() != want {
+				if want := "task " + tc.id + " was canceled: " + msg; err.Error() != want {
 					t.Fatalf("error = %q, want %q", err.Error(), want)
 				}
 				if !strings.Contains(ui.StripANSIAndControls(out.String()), "canceled") {
