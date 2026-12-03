@@ -162,11 +162,12 @@ Two side effects read `decided`, never the context again:
   notice and the outcome disagree.
 - `sessionLog.finishTurn` takes `decided` and maps it to the log's existing words:
   `answered` to `answer`, `turn_ceiling` to `max_turns`, `cancelled` to `canceled`, `failed` to
-  `timeout` when `ctx.Err()` or `err` is a deadline and `error` otherwise. Today it decides from
-  `runErr` and the ceiling flag (`sessionlog.go:127-139`, main). The words and the runbook don't
-  change; the log and `LastRunOutcome()` now agree on every run. When `Run` returned nil but the
-  decided stop is not `answered` (a last-round cancel or deadline), the record's error text is the
-  context's error text, so a `canceled` or `timeout` record is never blank.
+  `timeout` when the captured `ctxErr` or `err` is a deadline and `error` otherwise. Today it
+  decides from `runErr` and the ceiling flag (`sessionlog.go:127-139`, main). The words and the
+  runbook don't change; the log and `LastRunOutcome()` now agree on every run. When `Run`
+  returned nil and the captured `ctxErr` decided `cancelled` or `failed` (a last-round cancel or
+  deadline), the record's error text is `ctxErr`'s text, so a `canceled` or `timeout` record is
+  never blank. A `turn_ceiling` stop has no context error and keeps a blank error text.
 
 ### 3. `-p` keeps its values; the JSON gains `state` and `reason`
 
