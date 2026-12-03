@@ -47,6 +47,8 @@ run's outcome, and `ok` is true only for `answered`.
   "status": "turn_ceiling",
   "data": {
     "outcome": "turn_ceiling",
+    "state": "failed",
+    "reason": "turn_ceiling",
     "exit_code": 8,
     "turns": 2,
     "max_turns": 2,
@@ -64,8 +66,20 @@ run's outcome, and `ok` is true only for `answered`.
 | `answered` | 0 | the model ended a round with no tool calls |
 | `turn_ceiling` | 8 | the loop used every `--max-turns` round without a final answer |
 | `needs_input` | 9 | at least one step needed an approval a piped run cannot give, or a tool the `--autonomy` mode hides |
-| `failed` | 4 | the run returned an error, or the deadline or a signal cut its last round short; `data.error` says which |
+| `failed` | 4 | the run returned an error, or the deadline or a signal ended it before an answer, including during its last round's tools; `data.error` says which |
 | `failed` | 1 or 2 | the agent never started (bad flags, unknown role, config or backend startup); `turns` is 0 |
+
+- `state` is the shared run-state word, the A2A and MCP terminal task state
+  in MCP's spelling: `completed`, `failed` or `cancelled`. Every value is
+  terminal. `reason` keeps what `state` alone loses and is absent otherwise.
+  `outcome`, `status`, `ok` and the exit code are unchanged.
+
+  | `outcome` | `state` | `reason` |
+  |---|---|---|
+  | `answered` | `completed` | absent |
+  | `turn_ceiling` | `failed` | `turn_ceiling` |
+  | `needs_input` | `failed` | `needs_input` |
+  | `failed` | `failed`, or `cancelled` when the run's context was cancelled (a signal) | absent |
 
 - An error wins over the other outcomes, and `needs_input` wins over
   `turn_ceiling` and `answered`: the model may have answered around the denied

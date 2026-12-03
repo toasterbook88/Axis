@@ -235,7 +235,7 @@ const (
 // model went on to answer or ran out of turns. Then the turn ceiling.
 func classifyPipedRun(runErr error, stop agent.RunStop, pending int) (string, int) {
 	switch {
-	case runErr != nil || stop == agent.RunStopFailed:
+	case runErr != nil || stop == agent.RunStopFailed || stop == agent.RunStopCancelled:
 		return pipedOutcomeFailed, ExitErrCommandFail
 	case pending > 0:
 		return pipedOutcomeNeedsInput, ExitErrAgentNeedsInput
@@ -246,9 +246,41 @@ func classifyPipedRun(runErr error, stop agent.RunStop, pending int) (string, in
 	}
 }
 
+// pipedRunState maps a -p outcome to the shared run-state word and its
+// reason (agent.RunState). The outcome values and exit codes stay as they
+// are; state and reason are added beside them. needs_input is decided here,
+// from the recorded denials, so its reason is too.
+func pipedRunState(outcome string, stop agent.RunStop) (state, reason string) {
+	switch outcome {
+	case pipedOutcomeAnswered:
+		return string(agent.RunStateCompleted), ""
+	case pipedOutcomeTurnCeiling:
+		return string(agent.RunStateFailed), pipedOutcomeTurnCeiling
+	case pipedOutcomeNeedsInput:
+		return string(agent.RunStateFailed), pipedOutcomeNeedsInput
+	default:
+		if stop == agent.RunStopCancelled {
+			return string(agent.RunStateCancelled), ""
+		}
+		return string(agent.RunStateFailed), ""
+	}
+}
+
+// stopErr returns the run's context error when Run returned nil but the run
+// was decided cancelled or failed: the last round's tools absorbed a cancel
+// or deadline. The caller then takes its existing error path.
+func stopErr(runErr error, stop agent.RunStop, ctx context.Context) error {
+	if runErr == nil && (stop == agent.RunStopFailed || stop == agent.RunStopCancelled) {
+		return ctx.Err()
+	}
+	return runErr
+}
+
 // pipedRunResult is the data payload of `axis agent -p --format json`.
 type pipedRunResult struct {
 	Outcome          string            `json:"outcome"`
+	State            string            `json:"state"`
+	Reason           string            `json:"reason,omitempty"`
 	ExitCode         int               `json:"exit_code"`
 	Turns            int               `json:"turns"`
 	MaxTurns         int               `json:"max_turns"`
@@ -303,11 +335,9 @@ func runOneShotPiped(ctx context.Context, a *agent.Agent, instruction string, op
 	start := time.Now()
 	runErr := a.Run(ctx2, instruction)
 	ro := a.LastRunOutcome()
-	if runErr == nil && ro.Stop == agent.RunStopTurnCeiling && ctx2.Err() != nil {
-		// The deadline or a signal cut the last round's tools short; that
-		// is a failed run, not one that used its turns.
-		runErr = ctx2.Err()
-	}
+	// The deadline or a signal cut the last round's tools short; that is a
+	// failed run, not one that used its turns.
+	runErr = stopErr(runErr, ro.Stop, ctx2)
 	if runErr != nil {
 		fmt.Fprintf(errW, "error: Agent failed: %v\n", runErr)
 	}
@@ -336,8 +366,11 @@ func runOneShotPiped(ctx context.Context, a *agent.Agent, instruction string, op
 	}
 
 	if opts.Format == "json" {
+		state, reason := pipedRunState(outcome, ro.Stop)
 		res := pipedRunResult{
 			Outcome:          outcome,
+			State:            state,
+			Reason:           reason,
 			ExitCode:         code,
 			Turns:            ro.Turns,
 			MaxTurns:         ro.MaxTurns,
@@ -380,6 +413,7 @@ func writePipedStartupFailure(out io.Writer, err error, maxTurns int) {
 	code := ExitCode(err)
 	res := pipedRunResult{
 		Outcome:          pipedOutcomeFailed,
+		State:            string(agent.RunStateFailed),
 		ExitCode:         code,
 		MaxTurns:         maxTurns,
 		PendingApprovals: []pendingApproval{},
