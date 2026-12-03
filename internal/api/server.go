@@ -739,7 +739,8 @@ func rejectA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler) {
 }
 
 // persistA2ARun stores the run's result on the task. The result decides
-// first: an OK result is completed whatever happened to the request. A
+// first: an OK result is completed whatever happened to the request, and a
+// guard block is failed, because the run decided it on its own. Any other
 // non-OK result whose request context was cancelled (reqErr) is canceled;
 // every other result is failed.
 func persistA2ARun(w http.ResponseWriter, h *a2a.Handler, task *a2a.Task, res execution.GuardedExecutionResult, emitResult func(execution.GuardedExecutionResult) error, streamed bool, reqErr error) {
@@ -756,7 +757,7 @@ func persistA2ARun(w http.ResponseWriter, h *a2a.Handler, task *a2a.Task, res ex
 			msg = "guarded execution failed"
 		}
 		state := a2a.TaskStateFailed
-		if errors.Is(reqErr, context.Canceled) {
+		if !res.Blocked && errors.Is(reqErr, context.Canceled) {
 			state = a2a.TaskStateCanceled
 			msg = "request ended before the run finished: " + msg
 		}

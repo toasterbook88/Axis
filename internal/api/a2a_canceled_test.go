@@ -68,6 +68,10 @@ func TestApproveA2ATaskStoresCanceled(t *testing.T) {
 			a2a.TaskStateCompleted, ""},
 		{"a normal failure", execution.GuardedExecutionResult{}, errors.New("exit status 2"), false,
 			a2a.TaskStateFailed, "exit status 2"},
+		// The guard blocked the run on its own; the disconnect did not end it.
+		{"request ended after a guard block", execution.GuardedExecutionResult{
+			Blocked: true, BlockReason: "denied by rule", Error: "denied by rule",
+		}, nil, true, a2a.TaskStateFailed, "denied by rule"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := approveWithRun(t, tc.res, tc.runErr, tc.cancel)
