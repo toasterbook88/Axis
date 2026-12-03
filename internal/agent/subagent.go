@@ -162,6 +162,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 			// The child's session ends with its task.
 			stop := context.AfterFunc(taskCtx, child.sessionCancel)
 			defer stop()
+			defer child.sessionCancel()
 			runErr := child.Run(taskCtx, sa.Prompt)
 			answer, outcome := subAgentResult(taskCtx, child, runErr)
 			nested := a.foldNestedTasks(taskCtx, child, task.id)
@@ -209,6 +210,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 	// The child's session ends with the turn that runs it.
 	stop := context.AfterFunc(ctx, child.sessionCancel)
 	defer stop()
+	defer child.sessionCancel()
 	runErr := child.Run(ctx, sa.Prompt)
 	answer, outcome := subAgentResult(ctx, child, runErr)
 	nested := a.foldNestedTasks(ctx, child, syncTaskID)

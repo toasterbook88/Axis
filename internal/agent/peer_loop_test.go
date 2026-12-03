@@ -204,6 +204,7 @@ func TestSubAgentTargetRules(t *testing.T) {
 		{name: "two names", view: loaded, args: map[string]any{"prompt": "compare worker and builder"}, reason: "none (not set by parent)"},
 		{name: "name only in boundary", view: loaded, args: map[string]any{"prompt": "summarize the notes", "boundary": "never touch worker"}, reason: "none (not set by parent)"},
 		{name: "placement ranks", view: loaded, reload: reloadTo(viewWith(targetNodes(), buildFacts("builder"))), args: map[string]any{"prompt": "run go build ./... and report"}, node: "builder", reason: "placement suggests for "},
+		{name: "named node beats placement", view: loaded, reload: reloadTo(viewWith(targetNodes(), buildFacts("builder"))), args: map[string]any{"prompt": "run go build ./... on worker and report"}, node: "worker", reason: "named in brief"},
 		{name: "snapshot node missing from config", view: loaded, reload: reloadTo(viewWith(targetNodes(), buildFacts("stray"))), args: map[string]any{"prompt": "run go build ./... and report"}, reason: "placement: no eligible node (0 excluded)"},
 		{name: "no reload", view: loaded, args: map[string]any{"prompt": "run go build ./... and report"}, reason: "none (cluster view unavailable)"},
 		{name: "failing reload", view: loaded, reload: failing, args: map[string]any{"prompt": "run go build ./... and report"}, reason: "none (cluster view unavailable)"},
@@ -762,4 +763,108 @@ func TestAutonomyChangeDuringAsyncChildren(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// D6: a finished child's session ends with it, so a long session does not
+// keep one live session context per spawn until Close.
+func TestFinishedChildSessionEnds(t *testing.T) {
+	release := make(chan struct{})
+	be := &depthBackend{}
+	be.step[1] = func(context.Context, int) (chat.Message, error) {
+		<-release
+		return answer("child done"), nil
+	}
+	a := peerRoot(t, be, AutonomyDefault)
+	if _, err := a.dispatchSubagent(context.Background(), spawnArgs(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	task, ok := a.backgroundTasks.get("bg-1")
+	if !ok {
+		t.Fatal("no task bg-1")
+	}
+	task.mu.Lock()
+	child := task.agent
+	task.mu.Unlock()
+	close(release)
+	<-task.done
+	if st := task.currentState(); st != bgTaskSucceeded {
+		t.Fatalf("state %v", st)
+	}
+	if child.sessionCtx.Err() == nil {
+		t.Fatal("finished async child's session context is still live")
+	}
+	task.mu.Lock()
+	kept := task.agent
+	task.mu.Unlock()
+	if kept != nil {
+		t.Fatal("finished task still holds its sub-agent")
+	}
+	if a.sessionCtx.Err() != nil {
+		t.Fatal("root session ended with the child")
+	}
+}
+
+// D2: an edit child's writes share the root's checkpoints, so the root's
+// undo_last restores them; a child's todo list is its own.
+func TestChildSharesCheckpointsNotTodo(t *testing.T) {
+	t.Chdir(t.TempDir())
+	a := peerRoot(t, &hookBackend{}, AutonomyEdit)
+	ctx := context.Background()
+	if _, _, err := a.timedDispatch(ctx, toolCall("r1", "todo", `{"op":"init","items":[{"content":"root step"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	child := a.buildChildAgent(childSpec{MaxTurns: 1, TaskID: syncTaskID})
+	if _, _, err := child.timedDispatch(ctx, toolCall("c1", "write_file", `{"path":"out.txt","content":"child"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := child.timedDispatch(ctx, toolCall("c2", "todo", `{"op":"init","items":[{"content":"child step"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := a.timedDispatch(ctx, toolCall("r2", "undo_last", `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat("out.txt"); !os.IsNotExist(statErr) {
+		t.Fatalf("root undo_last left the child's file (%v): %s", statErr, out)
+	}
+	view, _, err := a.timedDispatch(ctx, toolCall("r3", "todo", `{"op":"view"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view, "root step") || strings.Contains(view, "child step") {
+		t.Fatalf("root todo list changed:\n%s", view)
+	}
+}
+
+// D2: an external MCP tool outside auto_approve_tools prompts once from a
+// sync child and is refused with no prompt from an async child.
+func TestChildMCPToolPromptsOnlyWhenAttended(t *testing.T) {
+	var asked atomic.Int64
+	client := &recordingMCPClient{}
+	a := New(Config{
+		Backend: &hookBackend{}, MaxTurns: 1, MaxTokens: 100000, Output: io.Discard,
+		MCPRegistry: fakeApprovalRegistry(client),
+		Confirm:     func(string, string, int) ConfirmResult { asked.Add(1); return ConfirmYes },
+		ToolContext: NewToolContext(&RuntimeView{}, nil),
+	})
+	a.SetAutonomy(AutonomyDefault)
+	t.Cleanup(func() { a.Close() })
+	call := toolCall("c1", "mcp_gadget_forget_memory", `{}`)
+
+	syncChild := a.buildChildAgent(childSpec{MaxTurns: 1, TaskID: syncTaskID})
+	if _, _, err := syncChild.timedDispatch(context.Background(), call); err != nil {
+		t.Fatalf("sync child: %v", err)
+	}
+	if asked.Load() != 1 || len(client.called) != 1 {
+		t.Fatalf("sync child: prompts %d, server calls %v", asked.Load(), client.called)
+	}
+
+	asyncChild := a.buildChildAgent(childSpec{MaxTurns: 1, Async: true, TaskID: "bg-1"})
+	_, _, err := asyncChild.timedDispatch(context.Background(), call)
+	if err == nil || !strings.Contains(err.Error(), unattendedRefusalHint) {
+		t.Fatalf("async child err = %v, want the unattended hint", err)
+	}
+	if asked.Load() != 1 || len(client.called) != 1 {
+		t.Fatalf("async child reached the operator or server: prompts %d, server calls %v", asked.Load(), client.called)
+	}
 }

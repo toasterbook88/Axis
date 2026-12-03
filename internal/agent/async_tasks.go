@@ -138,6 +138,9 @@ func (t *backgroundTask) settle(to bgTaskState, output []byte, outcome *SubAgent
 	t.output.Write(output)
 	t.state = to
 	t.outcome = outcome
+	// A finished task keeps its result, not its sub-agent's conversation
+	// and registry.
+	t.agent = nil
 	return true
 }
 

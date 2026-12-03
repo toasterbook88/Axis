@@ -494,6 +494,12 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 	}()
 
 	for turn := 0; turn < a.maxTurns; turn++ {
+		// A non-standard caller ctx reaches the derived ctx asynchronously,
+		// so a round could start after the caller's ctx ended. Stop as the
+		// stream would have.
+		if err := outer.Err(); err != nil {
+			return fmt.Errorf("chat stream (turn %d): %w", turn, err)
+		}
 		if err := a.runSessionErr(outer); err != nil {
 			return err
 		}
