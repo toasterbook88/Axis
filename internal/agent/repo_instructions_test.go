@@ -35,6 +35,59 @@ func TestLoadRepoInstructionsNearestWins(t *testing.T) {
 	}
 }
 
+func TestLoadRepoInstructionsPrefersAXISAgent(t *testing.T) {
+	dir := tempRepoRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("contributor rules"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "AXIS_AGENT.md"), []byte("runtime rules"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path, content, ok := loadRepoInstructions(dir)
+	if !ok || content != "runtime rules" {
+		t.Fatalf("ok=%v content=%q path=%q", ok, content, path)
+	}
+	if filepath.Base(path) != "AXIS_AGENT.md" {
+		t.Fatalf("path = %q", path)
+	}
+}
+
+func TestLoadRepoInstructionsEmptyRuntimeFallsThrough(t *testing.T) {
+	dir := tempRepoRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "AXIS_AGENT.md"), []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("fallback rules"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, content, ok := loadRepoInstructions(dir)
+	if !ok || content != "fallback rules" {
+		t.Fatalf("ok=%v content=%q", ok, content)
+	}
+}
+
+func TestLoadRepoInstructionsNearestAgentsBeatsParentRuntime(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "proj")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "AXIS_AGENT.md"), []byte("parent runtime"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(child, "AGENTS.md"), []byte("child contrib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Child has go.mod sentinel so walk stops there after reading child AGENTS.md.
+	if err := os.WriteFile(filepath.Join(child, "go.mod"), []byte("module child\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, content, ok := loadRepoInstructions(child)
+	if !ok || content != "child contrib" {
+		t.Fatalf("ok=%v content=%q", ok, content)
+	}
+}
+
 func TestLoadRepoInstructionsWalksUp(t *testing.T) {
 	root := t.TempDir()
 	deep := filepath.Join(root, "a", "b")

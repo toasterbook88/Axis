@@ -1,5 +1,11 @@
 # AXIS Improvement Package — v0.10.0 Proposal
 
+> **Historical.** This document describes a scaffolding proposal from the v0.10
+> era. Mesh, reservation ledger, structured safety, and most `/v2` routes are
+> **live** in current trees. Trust `docs/current-state.md` and live code over the
+> stub tables below. The sole remaining v2 stub observed today is
+> `GET /v2/history` → 501.
+
 ## Overview
 
 This package contains **5 new capabilities** for AXIS, designed to integrate
@@ -101,12 +107,13 @@ active read surfaces and explicit stubs.
 | `/v2/cluster` | GET | Active |
 | `/v2/nodes` | GET | Active |
 | `/v2/nodes/:name` | GET | Active |
-| `/v2/reservations` | GET/POST/DELETE | Stub (`501`) |
-| `/v2/mesh` | GET | Stub (`501`) |
-| `/v2/placement/dry-run` | GET/POST | Stub (`501`) |
+| `/v2/reservations` | GET/POST/DELETE | **Live** (was stub in this proposal) |
+| `/v2/mesh` | GET | **Live** (was stub in this proposal) |
+| `/v2/placement/dry-run` | GET/POST | **Live** (was stub in this proposal) |
 | `/v2/metrics` | GET | Active |
-| `/v2/batch/place` | POST | Stub (`501`) |
+| `/v2/batch/place` | POST | **Live** (was stub in this proposal; advisory overlay) |
 | `/v2/doctor` | GET | Active |
+| `/v2/history` | GET | Still stub (`501`) as of current-state |
 
 **Design decisions:**
 - **Versioned under /v2/** — non-breaking addition to existing routes

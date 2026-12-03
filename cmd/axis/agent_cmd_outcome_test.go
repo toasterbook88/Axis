@@ -79,7 +79,7 @@ func TestAgentCmdJSONStartupFailureWritesDocument(t *testing.T) {
 	if doc.OK || doc.Status != "failed" || d.ExitCode != ExitErrConfigLoad || d.Turns != 0 || !strings.Contains(d.Error, "no ready model") {
 		t.Fatalf("doc = %+v", doc)
 	}
-	if !strings.Contains(stdout, `"pending_approvals":[]`) {
+	if !strings.Contains(stdout, `"pending_approvals": []`) && !strings.Contains(stdout, `"pending_approvals":[]`) {
 		t.Fatalf("pending_approvals not []: %s", stdout)
 	}
 }

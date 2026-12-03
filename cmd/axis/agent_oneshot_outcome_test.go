@@ -227,7 +227,7 @@ func TestPipedRunTurnCeilingJSON(t *testing.T) {
 	if d.PendingApprovals == nil || len(d.PendingApprovals) != 0 {
 		t.Fatalf("pending_approvals must be an empty array, got %#v", d.PendingApprovals)
 	}
-	if !strings.Contains(r.stdout, `"pending_approvals":[]`) {
+	if !strings.Contains(r.stdout, `"pending_approvals": []`) && !strings.Contains(r.stdout, `"pending_approvals":[]`) {
 		t.Fatalf("pending_approvals not serialized as []: %s", r.stdout)
 	}
 }

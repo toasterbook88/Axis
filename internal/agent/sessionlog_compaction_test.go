@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,6 +25,11 @@ func (b *compactionThenFailureBackend) ChatStream(_ context.Context, _ []chat.Me
 }
 
 func TestFailedTurnAfterCompactionRemovesPromptAndKeepsLogEvidence(t *testing.T) {
+	dir := tempRepoRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), agentsMDFixture(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 	log, err := OpenDailySessionLog(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

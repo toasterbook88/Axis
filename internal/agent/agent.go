@@ -164,8 +164,10 @@ func New(cfg Config) *Agent {
 		gitContext = formatGitContext(repoState)
 	}
 
-	// Inject nearest AGENTS.md (project rules) when present — truthful workspace
-	// context for the operator's repo, subordinate to the Truth Rule.
+	// Inject nearest AXIS_AGENT.md (preferred) or AGENTS.md when present —
+	// truthful workspace context for the operator's repo, subordinate to the
+	// Truth Rule. AXIS_AGENT.md is the short runtime profile; AGENTS.md remains
+	// the contributor guide for coding agents.
 	if path, content, ok := loadRepoInstructions("."); ok {
 		sysPrompt += formatRepoInstructionsBlock(path, content)
 	}

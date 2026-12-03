@@ -123,13 +123,29 @@ func statusCmd() *cobra.Command {
 				return err
 			}
 
+			payload := statusOutput{
+				Source:   read.source,
+				Age:      read.age,
+				Snapshot: read.snap,
+			}
 			switch format {
-			case "json", "yaml":
-				return printOutput(cmd.OutOrStdout(), statusOutput{
-					Source:   read.source,
-					Age:      read.age,
-					Snapshot: read.snap,
-				}, format)
+			case "json":
+				warnCount := 0
+				if read.snap != nil {
+					warnCount = len(read.snap.Warnings)
+				}
+				status, ok := envelopeDisposition(read.source, warnCount)
+				return writeMachineOutput(
+					cmd.OutOrStdout(),
+					"status",
+					status,
+					ok,
+					payload,
+					machineWarningsFromSnapshot(read.snap),
+				)
+			case "yaml":
+				// YAML stays the unwrapped statusOutput (no axis.output/v1 envelope).
+				return printOutput(cmd.OutOrStdout(), payload, format)
 			default:
 				return printStatusText(cmd, read.snap, read.source, read.age)
 			}

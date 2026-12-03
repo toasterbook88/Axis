@@ -94,19 +94,39 @@ func TestClusterSnapshotResourceError(t *testing.T) {
 }
 
 func TestAxisToolsTool(t *testing.T) {
-	result, err := axisToolsTool(context.Background(), toolRequest(nil))
+	s := NewServer(false, "", nil)
+	result, err := axisToolsTool(context.Background(), toolRequest(nil), s)
 	if err != nil {
 		t.Fatalf("axisToolsTool: %v", err)
 	}
 	if result.IsError {
 		t.Fatal("expected success")
 	}
-	resp, ok := result.StructuredContent.(daemon.ToolsResponse)
-	if !ok {
-		t.Fatalf("expected ToolsResponse, got %T", result.StructuredContent)
+	payload, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(resp.Tools) == 0 {
-		t.Fatal("expected non-empty tools list")
+	var resp struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal(payload, &resp); err != nil {
+		t.Fatalf("decode: %v body=%s", err, payload)
+	}
+	if resp.Count == 0 || len(resp.Tools) == 0 {
+		t.Fatal("expected non-empty MCP tools list")
+	}
+	names := map[string]bool{}
+	for _, tool := range resp.Tools {
+		names[tool.Name] = true
+	}
+	if !names["list_reservations"] || !names["cluster_snapshot"] {
+		t.Fatalf("expected MCP tools in catalog, got %v", names)
+	}
+	if names["axis_execute"] {
+		t.Fatal("axis_tools must not return the HTTP-only axis_execute catalog entry")
 	}
 }
 

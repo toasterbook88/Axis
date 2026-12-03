@@ -7,16 +7,24 @@ import (
 	"strings"
 )
 
-// maxRepoInstructionsBytes caps injected AGENTS.md content so a huge file
-// cannot blow the system prompt / context budget.
+// maxRepoInstructionsBytes caps injected AGENTS.md / AXIS_AGENT.md content so a
+// huge file cannot blow the system prompt / context budget.
 const maxRepoInstructionsBytes = 32 * 1024
 
-// loadRepoInstructions looks for AGENTS.md starting at startDir and walking
-// toward the filesystem root. The nearest file wins (project overrides parent).
-// The walk stops at the first repository sentinel (.git or go.mod) so a stray
-// AGENTS.md in a parent of the workspace (e.g. the operator's home directory)
-// cannot leak into the agent system prompt, and never ascends above the user's
-// home directory unless startDir already is home.
+const (
+	runtimeAgentInstructionsName = "AXIS_AGENT.md"
+	contribAgentInstructionsName = "AGENTS.md"
+)
+
+// loadRepoInstructions looks for AXIS_AGENT.md (preferred) or AGENTS.md starting
+// at startDir and walking toward the filesystem root. The nearest directory
+// wins. Within a directory, a non-empty AXIS_AGENT.md wins over AGENTS.md; an
+// empty/whitespace AXIS_AGENT.md falls through to AGENTS.md in that same
+// directory before the walk continues. The walk stops at the first repository
+// sentinel (.git or go.mod) so a stray instructions file in a parent of the
+// workspace (e.g. the operator's home directory) cannot leak into the agent
+// system prompt, and never ascends above the user's home directory unless
+// startDir already is home.
 // Returns path, content, true when a usable file is found.
 func loadRepoInstructions(startDir string) (path, content string, ok bool) {
 	dir, err := filepath.Abs(startDir)
@@ -25,18 +33,11 @@ func loadRepoInstructions(startDir string) (path, content string, ok bool) {
 	}
 	home, _ := os.UserHomeDir()
 	for {
-		candidate := filepath.Join(dir, "AGENTS.md")
-		data, err := os.ReadFile(candidate)
-		if err == nil {
-			text := strings.TrimSpace(string(data))
-			if text != "" {
-				if len(text) > maxRepoInstructionsBytes {
-					text = truncateUTF8(text, maxRepoInstructionsBytes) +
-						fmt.Sprintf("\n\n… [truncated: AGENTS.md exceeds %d bytes]", maxRepoInstructionsBytes)
-				}
-				return candidate, text, true
-			}
-			// Empty (or whitespace-only) file is not useful; keep walking.
+		if p, text, found := readInstructionsFile(dir, runtimeAgentInstructionsName); found {
+			return p, text, true
+		}
+		if p, text, found := readInstructionsFile(dir, contribAgentInstructionsName); found {
+			return p, text, true
 		}
 		// Repository sentinel: stop before leaving this tree.
 		for _, marker := range []string{".git", "go.mod"} {
@@ -54,6 +55,23 @@ func loadRepoInstructions(startDir string) (path, content string, ok bool) {
 		dir = parent
 	}
 	return "", "", false
+}
+
+func readInstructionsFile(dir, name string) (path, content string, ok bool) {
+	candidate := filepath.Join(dir, name)
+	data, err := os.ReadFile(candidate)
+	if err != nil {
+		return "", "", false
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		return "", "", false
+	}
+	if len(text) > maxRepoInstructionsBytes {
+		text = truncateUTF8(text, maxRepoInstructionsBytes) +
+			fmt.Sprintf("\n\n… [truncated: %s exceeds %d bytes]", name, maxRepoInstructionsBytes)
+	}
+	return candidate, text, true
 }
 
 // formatRepoInstructionsBlock builds the system-prompt section for repo rules.
