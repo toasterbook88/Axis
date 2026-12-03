@@ -23,7 +23,10 @@ type pipedToolObserver struct {
 	verbose bool
 }
 
-var _ agent.Observer = (*pipedToolObserver)(nil)
+var (
+	_ agent.Observer     = (*pipedToolObserver)(nil)
+	_ agent.NoteObserver = (*pipedToolObserver)(nil)
+)
 
 // clipLine truncates to n runes, appending "…" when it bites.
 func clipLine(s string, n int) string {
@@ -37,8 +40,17 @@ func clipLine(s string, n int) string {
 	return string(runes[:n-1]) + "…"
 }
 
+// depthTag marks a badge from a sync sub-agent with its depth, read from the
+// "sync/" or "bg-N/" segments in front of the call id. A root call has none.
+func depthTag(id string) string {
+	if d := agent.SubAgentCallDepth(id); d > 0 {
+		return fmt.Sprintf("[depth %d] ", d)
+	}
+	return ""
+}
+
 func (o *pipedToolObserver) ToolCalled(id, name, args string) {
-	line := "→ " + name
+	line := depthTag(id) + "→ " + name
 	if first := strings.SplitN(strings.TrimSpace(args), "\n", 2)[0]; first != "" {
 		line += " " + clipLine(first, 80)
 	}
@@ -46,15 +58,15 @@ func (o *pipedToolObserver) ToolCalled(id, name, args string) {
 }
 
 func (o *pipedToolObserver) ToolSkipped(id, name, reason string) {
-	fmt.Fprintf(o.w, "  [dry-run] %s skipped: %s\n", name, reason)
+	fmt.Fprintf(o.w, "  %s[dry-run] %s skipped: %s\n", depthTag(id), name, reason)
 }
 
 func (o *pipedToolObserver) ToolSucceeded(id, name, summary string, resultLen int, elapsed time.Duration) {
-	fmt.Fprintf(o.w, "✓ %s (%s, %d bytes)\n", name, elapsed.Truncate(time.Millisecond), resultLen)
+	fmt.Fprintf(o.w, "%s✓ %s (%s, %d bytes)\n", depthTag(id), name, elapsed.Truncate(time.Millisecond), resultLen)
 }
 
 func (o *pipedToolObserver) ToolFailed(id, name string, err error, elapsed time.Duration) {
-	fmt.Fprintf(o.w, "✗ %s (%s, %s elapsed)\n", name, err.Error(), elapsed.Truncate(time.Millisecond))
+	fmt.Fprintf(o.w, "%s✗ %s (%s, %s elapsed)\n", depthTag(id), name, err.Error(), elapsed.Truncate(time.Millisecond))
 }
 
 func (o *pipedToolObserver) ShellExecuting(id, node, cwd, command string) {
@@ -65,7 +77,24 @@ func (o *pipedToolObserver) ShellExecuting(id, node, cwd, command string) {
 	case cwd != "":
 		target = cwd
 	}
-	fmt.Fprintf(o.w, "  ▶ %s: %s\n", target, command)
+	fmt.Fprintf(o.w, "  %s▶ %s: %s\n", depthTag(id), target, command)
+}
+
+// Note writes a one-line note, such as a sub-agent's spawn receipt under
+// --verbose, to stderr so it never mixes with the answer on stdout.
+func (o *pipedToolObserver) Note(text string) {
+	fmt.Fprintf(o.w, "⤷ %s\n", text)
+}
+
+// closeAgentSession ends a's sub-agents and prints what Close reports, one
+// line per list, on errW. A session with no running sub-agent prints nothing.
+func closeAgentSession(a *agent.Agent, errW io.Writer) {
+	if a == nil {
+		return
+	}
+	for _, line := range a.Close().Lines() {
+		fmt.Fprintln(errW, line)
+	}
 }
 
 func (o *pipedToolObserver) TurnStarted(turn, max int) {

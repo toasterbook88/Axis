@@ -119,6 +119,9 @@ func agentCmd() *cobra.Command {
 				if a == nil {
 					return
 				}
+				// Sub-agents end with the session: -p, a one-shot prompt, the
+				// REPL and the console all close here.
+				closeAgentSession(a, cmd.ErrOrStderr())
 				stats := a.Stats()
 				usageIn, usageOut, usageTurns := a.UsageStats()
 				if usageTurns > 0 {
