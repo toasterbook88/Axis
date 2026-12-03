@@ -41,14 +41,15 @@ func decodeOneDocument(t *testing.T, stdout string) map[string]any {
 
 func TestRootAgentFlagErrorsWriteFailedDocument(t *testing.T) {
 	cases := map[string][]string{
-		"malformed typed value":  {"agent", "-p", "--format", "json", "--max-turns", "nope", "check"},
-		"unknown flag":           {"agent", "-p", "--format", "json", "--bogus-flag", "check"},
-		"unknown flag before -p": {"agent", "--bogus-flag", "-p", "--format=json", "check"},
-		"shorthand cluster -sp":  {"agent", "-sp", "--format", "json", "--max-turns", "nope", "check"},
-		"root flag before agent": {"--no-color", "agent", "--print", "--format", "json", "--bogus", "check"},
-		"format in capitals":     {"agent", "-p", "--format", "JSON", "--max-turns", "nope", "check"},
-		"format with spaces":     {"agent", "-p", "--format", " json", "--bogus", "check"},
-		"unknown shorthand -xp":  {"agent", "-xp", "--format", "json", "check"},
+		"malformed typed value":           {"agent", "-p", "--format", "json", "--max-turns", "nope", "check"},
+		"unknown flag":                    {"agent", "-p", "--format", "json", "--bogus-flag", "check"},
+		"unknown flag before -p":          {"agent", "--bogus-flag", "-p", "--format=json", "check"},
+		"shorthand cluster -sp":           {"agent", "-sp", "--format", "json", "--max-turns", "nope", "check"},
+		"root flag before agent":          {"--no-color", "agent", "--print", "--format", "json", "--bogus", "check"},
+		"format in capitals":              {"agent", "-p", "--format", "JSON", "--max-turns", "nope", "check"},
+		"format with spaces":              {"agent", "-p", "--format", " json", "--bogus", "check"},
+		"unknown shorthand -xp":           {"agent", "-xp", "--format", "json", "check"},
+		"bool shorthand value -s=p=false": {"agent", "-p", "--format", "json", "-s=p=false", "check"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {

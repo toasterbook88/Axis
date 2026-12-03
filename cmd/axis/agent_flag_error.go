@@ -109,11 +109,16 @@ func pipedJSONRequested(cmd *cobra.Command, args []string) bool {
 				}
 				break
 			}
-			if f.Name == "print" {
-				if rest := sh[j+1:]; strings.HasPrefix(rest, "=") {
+			// pflag gives "=..." after a boolean shorthand to that flag as
+			// its value (-s=p=false sets select to "p=false"), so the rest
+			// of the cluster is a value, never more flags.
+			if rest := sh[j+1:]; strings.HasPrefix(rest, "=") {
+				if f.Name == "print" {
 					printMode = isTrue(rest[1:])
-					break
 				}
+				break
+			}
+			if f.Name == "print" {
 				printMode = true
 			}
 		}
