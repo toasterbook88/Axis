@@ -251,6 +251,9 @@ ended without an answer. When `Reason` is empty the line leaves it out:
   exits 0. Delegate and approve can't receive it: delegate's send never runs a guarded command
   (exec-shaped skills queue as pending, `internal/a2a/handler.go:119-129`, main), and approve's own
   request is the one whose context ended, so its response never arrives.
+- Delegate and approve still map a `canceled` response to exit 4, with "task <id> was canceled:
+  <status message>" in json and text, so a later path that does return it can't read as success.
+  Added after the first merge, from a local review of the merged code.
 - When an agent-backed skill exists, it maps `SubAgentError.State` or `RunOutcome.State()` to A2A
   as: `completed` to `completed`, `failed` to `failed` with the reason in the status message,
   `cancelled` to `canceled`. Not built now: nothing would call it, and `hack/verify-deadcode.sh`
@@ -301,8 +304,9 @@ patch) change to say the positional form exits 8 at the ceiling too.
   `canceled`; one whose context is cancelled after an OK result stores `completed`; one whose context
   is cancelled after a guard block stores `failed`; a normal failure stores `failed`.
   `terminal_actor_test.go`: a client report of `canceled` is refused.
-- `cmd/axis`: `axis task status` exits 4 on `canceled` in json and text; the positional one-shot
-  exits 8 at the ceiling, 4 on a last-round cancel and on a last-round deadline, 0 on answer.
+- `cmd/axis`: `axis task status`, `axis task delegate` and `axis task approve` exit 4 on `canceled` in
+  json and text; the positional one-shot exits 8 at the ceiling, 4 on a last-round cancel and on a
+  last-round deadline, 0 on answer.
 - `go run hack/verify-specs.go`, `./hack/verify-specs-tests.sh`, `hack/verify-deadcode.sh`, `hack/verify-doc-facts.sh`, import tiers.
 
 ## Alternatives
