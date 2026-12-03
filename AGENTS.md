@@ -1,10 +1,13 @@
 # AGENTS.md
 
-Canonical instructions for AI agents working in this repository (Codex, Copilot,
-OpenCode, Antigravity, Hermes, OMP, grok CLI, Gemini and Claude Code via their
-`GEMINI.md` / `CLAUDE.md` pointers, and `axis agent`,
-which injects this file into its system prompt — keep it short).
+Canonical instructions for AI agents **contributing to this repository** (Codex,
+Copilot, OpenCode, Antigravity, Hermes, OMP, grok CLI, Gemini and Claude Code via
+their `GEMINI.md` / `CLAUDE.md` pointers).
 `.github/copilot-instructions.md`, `CLAUDE.md` and `GEMINI.md` only point here.
+
+`axis agent` prefers repo-root `AXIS_AGENT.md` (short runtime/operator profile)
+when present, and falls back to this file otherwise — keep both Truth-Rule-first
+and short enough for prompt injection.
 
 ## 1. Truth Rule (read first)
 
@@ -12,9 +15,10 @@ No generated output may present itself as cluster truth unless it is backed by
 a real snapshot or live probe.
 
 - Operator truth surfaces: `axis facts`, `axis status`, `axis task place`, `axis task context`.
-- `axis agent`, MCP, HTTP and execution surfaces are advisory. They must never weaken the fact plane.
+- `axis agent` is the front door (bare `axis` opens it). The agent, MCP, HTTP and execution surfaces are advisory. They must never weaken the fact plane.
 - Lifecycle events (`internal/events`) are observational only; subscribers get no control authority.
 - When unsure, report "not observed" — never a guessed value.
+- External bots / MCP clients: see `docs/runbooks/external-agent-substrate.md`.
 
 ## 2. Hard rules
 
@@ -67,6 +71,7 @@ make install-user          # ~/.local/bin (workstation development)
 ## 4. Architecture
 
 Five trust tiers. Higher tiers consume lower-tier authority; advisory surfaces never override facts.
+Tiers rank trust. `internal/agent` sits in Layer 5 and is also the product's front door.
 
 ```text
 Layer 5  Advisory    internal/chat internal/agent internal/console internal/mcp internal/api
@@ -86,7 +91,7 @@ Support              internal/config internal/models internal/buildinfo internal
 
 `cmd/axis/` — Cobra CLI, one file per subcommand (31 commands).
 `internal/transport` is SSH; host-key verification must stay on.
-`internal/mcp`: 22 tools (19 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
+`internal/mcp`: 24 tools (21 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
 
 **Live wiring (do not describe as scaffolding):** `internal/mesh` runs from `axis serve` via the daemon
 (`WatchMesh`) and is exposed by `axis mesh` and HTTP handlers. `internal/reservation` backs the daemon
@@ -143,7 +148,8 @@ effective headroom → TurboQuant → unified memory → pressure → model warm
 | `axis tui` | Full-screen workspace: embedded agent console, cluster sidebar, dashboard (`--dashboard` alone) |
 
 Exit codes (`cmd/axis/exit.go`): 0 `ExitOK` · 1 `ExitErrGeneric` · 2 `ExitErrConfigLoad` ·
-3 `ExitErrNoNodesFit` · 4 `ExitErrCommandFail` · 5 `ExitErrContextWrite` · 6 `ExitErrIO` · 7 `ExitErrModelUnlisted`.
+3 `ExitErrNoNodesFit` · 4 `ExitErrCommandFail` · 5 `ExitErrContextWrite` · 6 `ExitErrIO` · 7 `ExitErrModelUnlisted` ·
+8 `ExitErrAgentTurnCeiling` (`axis agent` one-shot) · 9 `ExitErrAgentNeedsInput` (`axis agent -p` only).
 
 ## 6. Configuration and state
 

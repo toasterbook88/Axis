@@ -141,17 +141,24 @@ func taskPlaceCmd() *cobra.Command {
 			// --cached matches the default cache-first read and does not override --live.
 			_ = cached
 
-			explanation, source, age, err := planTaskExplanation(
+			read, err := loadCommandSnapshot(
 				ctx,
-				desc,
-				!live,
+				live,
 				cachedOnly,
 				func(ctx context.Context) (*models.ClusterSnapshot, string, error) {
 					return fetchTaskSnapshot(ctx, cacheAddr)
 				},
 				loadTaskLiveSnapshot,
-				labelReq,
-				obj,
+			)
+			if err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "error: %v\n", err)
+				return err
+			}
+			explanation, source, age, err := explainPlacementFromSnapshot(
+				ctx, desc, labelReq, obj, read.snap, read.source, read.age,
 			)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -172,11 +179,32 @@ func taskPlaceCmd() *cobra.Command {
 			}
 
 			if format == "json" {
-				return printOutput(cmd.OutOrStdout(), taskPlaceOutput{
-					Source:   source,
-					Age:      age,
-					Decision: decision,
-				}, "json")
+				warnCount := 0
+				if read.snap != nil {
+					warnCount = len(read.snap.Warnings)
+				}
+				status, ok := envelopeDisposition(source, warnCount)
+				if !decision.OK {
+					ok = false
+				}
+				if writeErr := writeMachineOutput(
+					cmd.OutOrStdout(),
+					"task place",
+					status,
+					ok,
+					taskPlaceOutput{
+						Source:   source,
+						Age:      age,
+						Decision: decision,
+					},
+					machineWarningsFromSnapshot(read.snap),
+				); writeErr != nil {
+					return writeErr
+				}
+				if !decision.OK {
+					return ExitCodeError{Code: ExitErrNoNodesFit, Message: "no suitable node found"}
+				}
+				return nil
 			}
 
 			// Human-readable output
@@ -623,7 +651,15 @@ func taskContextCmd() *cobra.Command {
 
 			if format == "json" {
 				out := buildContextJSON(snap, reqs, desc, source, st, skillStore)
-				return printOutput(cmd.OutOrStdout(), out, "json")
+				status, ok := taskContextEnvelopeDisposition(source)
+				return writeMachineOutput(
+					cmd.OutOrStdout(),
+					"task context",
+					status,
+					ok,
+					out,
+					nil,
+				)
 			}
 			return printContextBlock(cmd.OutOrStdout(), snap, reqs, desc, source, st, skillStore)
 		},
@@ -653,6 +689,7 @@ type ContextOutput struct {
 	RecentDecisions  []string       `json:"recent_decisions,omitempty"`
 	Skills           []string       `json:"skills,omitempty"`
 	Source           string         `json:"source"`
+	Age              string         `json:"age,omitempty"`
 	Task             string         `json:"task"`
 	GeneratedAt      time.Time      `json:"generated_at"`
 	Git              *git.RepoState `json:"git,omitempty"`
@@ -663,6 +700,9 @@ func buildContextJSON(snap *models.ClusterSnapshot, reqs models.TaskRequirements
 		Source:      sourceOrLive(source),
 		Task:        task,
 		GeneratedAt: time.Now().UTC(),
+	}
+	if age, ok := publicationAge(snap); ok {
+		out.Age = age.Round(time.Second).String()
 	}
 	if snap == nil || len(snap.Nodes) == 0 {
 		return out

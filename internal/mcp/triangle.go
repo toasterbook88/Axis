@@ -16,7 +16,8 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	s.AddTool(
 		mcpproto.NewTool(
 			"triangle_request_lease",
-			mcpproto.WithDescription("Request an advisory resource lease on a specific node (advisory only)"),
+			mcpproto.WithDescription("Request a resource lease on a specific node. Policy is advisory, but the write is real local ledger state (not an execution bypass)."),
+			mcpproto.WithDestructiveHintAnnotation(true),
 			mcpproto.WithString(
 				"node",
 				mcpproto.Required(),
@@ -62,7 +63,8 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	s.AddTool(
 		mcpproto.NewTool(
 			"triangle_release_lease",
-			mcpproto.WithDescription("Release an active advisory resource lease (advisory only)"),
+			mcpproto.WithDescription("Release an active resource lease. Policy is advisory, but the write removes real local ledger state."),
+			mcpproto.WithDestructiveHintAnnotation(true),
 			mcpproto.WithString(
 				"id",
 				mcpproto.Required(),
@@ -77,7 +79,8 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	s.AddTool(
 		mcpproto.NewTool(
 			"triangle_heartbeat_lease",
-			mcpproto.WithDescription("Send a heartbeat for an active advisory resource lease (advisory only)"),
+			mcpproto.WithDescription("Send a heartbeat for an active resource lease (extends TTL only; loads the ledger without reclaiming stale/expired siblings)."),
+			mcpproto.WithDestructiveHintAnnotation(false),
 			mcpproto.WithString(
 				"id",
 				mcpproto.Required(),
@@ -221,7 +224,9 @@ func triangleHeartbeatLeaseTool(ctx context.Context, req mcpproto.CallToolReques
 	}
 	defer ledger.UnlockFile()
 
-	if err := ledger.Load(); err != nil {
+	// LoadReadOnly: do not reclaim unrelated stale/expired entries before the
+	// heartbeat write. Matches destructiveHint=false (TTL refresh only).
+	if err := ledger.LoadReadOnly(); err != nil {
 		return mcpproto.NewToolResultError(fmt.Sprintf("failed to load ledger: %v", err)), nil
 	}
 

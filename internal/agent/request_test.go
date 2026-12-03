@@ -7,12 +7,54 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/chat"
 )
+
+var (
+	agentsMDFixtureOnce sync.Once
+	agentsMDFixtureData []byte
+	agentsMDFixtureErr  error
+)
+
+func agentsMDFixture(t *testing.T) []byte {
+	t.Helper()
+	agentsMDFixtureOnce.Do(func() {
+		dir, err := os.Getwd()
+		if err != nil {
+			agentsMDFixtureErr = err
+			return
+		}
+		// go test starts with cwd = the package dir; walk up once before any
+		// test chdirs into a temp tree.
+		for {
+			candidate := filepath.Join(dir, "AGENTS.md")
+			if data, err := os.ReadFile(candidate); err == nil {
+				agentsMDFixtureData = data
+				return
+			}
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				agentsMDFixtureErr = fmt.Errorf("AGENTS.md not found above %s", dir)
+				return
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				agentsMDFixtureErr = fmt.Errorf("AGENTS.md not found from %s", dir)
+				return
+			}
+			dir = parent
+		}
+	})
+	if agentsMDFixtureErr != nil {
+		t.Fatalf("read AGENTS.md fixture: %v", agentsMDFixtureErr)
+	}
+	return agentsMDFixtureData
+}
 
 // budgetBackend records each chat request's uncorrected size and scripts
 // failures. Summarizer calls (no tools) are counted apart from chat calls.
@@ -46,7 +88,16 @@ func (b *budgetBackend) ChatStream(_ context.Context, msgs []chat.Message, tools
 	return chat.Message{Role: chat.RoleAssistant, Content: "ok"}, nil
 }
 
-func newRoundAgent(maxTokens int, mode AutonomyMode, backend ChatBackend, out io.Writer) *Agent {
+func newRoundAgent(t *testing.T, maxTokens int, mode AutonomyMode, backend ChatBackend, out io.Writer) *Agent {
+	t.Helper()
+	// Budget tests were calibrated against the large contributor AGENTS.md.
+	// Prefer that fixture in an isolated cwd so AXIS_AGENT.md at module root
+	// cannot shrink the fixed prompt and thrash compaction thresholds.
+	dir := tempRepoRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), agentsMDFixture(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 	a := New(Config{
 		Backend:     backend,
 		MaxTurns:    1,
@@ -72,8 +123,8 @@ var errSummarizer = errors.New("summarizer down")
 // The estimate counts what is sent: the tool definitions of the scope and
 // the turn context, not only the conversation.
 func TestEstimateCountsToolDefsAndTurnContext(t *testing.T) {
-	cluster := newRoundAgent(32768, AutonomyCluster, noopChatBackend{}, io.Discard)
-	exec := newRoundAgent(32768, AutonomyFull, noopChatBackend{}, io.Discard)
+	cluster := newRoundAgent(t, 32768, AutonomyCluster, noopChatBackend{}, io.Discard)
+	exec := newRoundAgent(t, 32768, AutonomyFull, noopChatBackend{}, io.Discard)
 	for _, a := range []*Agent{cluster, exec} {
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "hi"})
 	}
@@ -106,7 +157,7 @@ func TestEstimateCountsToolDefsAndTurnContext(t *testing.T) {
 // definitions and turn context were sent on top.
 func TestNoRequestExceedsBudgetAtDefault(t *testing.T) {
 	b := &budgetBackend{sumErr: errSummarizer}
-	a := newRoundAgent(32768, AutonomyFull, b, io.Discard)
+	a := newRoundAgent(t, 32768, AutonomyFull, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "search everything"})
 	turnCtx := []string{strings.Repeat("c", 20000)}
 	_, u := a.budget()
@@ -138,8 +189,9 @@ func alwaysOverflow(int) error { return errors.New(loggedOverflow) }
 
 // recoveryAgent holds about 30,000 raw tokens, consistent with the logged
 // error's 34,870, under --max-tokens 65536 so nothing is cut before sending.
-func recoveryAgent(b *budgetBackend, out io.Writer) *Agent {
-	a := newRoundAgent(65536, AutonomyDefault, b, out)
+func recoveryAgent(t *testing.T, b *budgetBackend, out io.Writer) *Agent {
+	t.Helper()
+	a := newRoundAgent(t, 65536, AutonomyDefault, b, out)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	for a.estimate(a.buildRequest("go", nil)) < 30000 {
 		addRound(a, "t", 6000)
@@ -150,7 +202,7 @@ func recoveryAgent(b *budgetBackend, out io.Writer) *Agent {
 func TestOverflowRecovery(t *testing.T) {
 	t.Run("one overflow then success", func(t *testing.T) {
 		b := &budgetBackend{summary: "summary of earlier work", fail: loggedOverflowOnce}
-		a := recoveryAgent(b, io.Discard)
+		a := recoveryAgent(t, b, io.Discard)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +218,7 @@ func TestOverflowRecovery(t *testing.T) {
 	})
 	t.Run("truncation alone makes it fit", func(t *testing.T) {
 		b := &budgetBackend{sumErr: errSummarizer, fail: loggedOverflowOnce}
-		a := recoveryAgent(b, io.Discard)
+		a := recoveryAgent(t, b, io.Discard)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -177,14 +229,14 @@ func TestOverflowRecovery(t *testing.T) {
 	})
 	t.Run("two overflows", func(t *testing.T) {
 		b := &budgetBackend{summary: "s", fail: alwaysOverflow}
-		a := recoveryAgent(b, io.Discard)
+		a := recoveryAgent(t, b, io.Discard)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err == nil || b.chatCalls != 2 {
 			t.Fatalf("err %v after %d chat calls; want the overflow after exactly 2", err, b.chatCalls)
 		}
 	})
 	t.Run("cannot shrink", func(t *testing.T) {
 		b := &budgetBackend{summary: "s", fail: alwaysOverflow}
-		a := newRoundAgent(65536, AutonomyDefault, b, io.Discard)
+		a := newRoundAgent(t, 65536, AutonomyDefault, b, io.Discard)
 		// About 30,000 raw tokens with the system prompt and definitions,
 		// consistent with the error's 34,870.
 		big := strings.Repeat("u", 100000)
@@ -199,7 +251,7 @@ func TestOverflowRecovery(t *testing.T) {
 	})
 	t.Run("other 400", func(t *testing.T) {
 		b := &budgetBackend{fail: func(int) error { return errors.New(`http status 400: {"error":"bad tool schema"}`) }}
-		a := recoveryAgent(b, io.Discard)
+		a := recoveryAgent(t, b, io.Discard)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err == nil || b.chatCalls != 1 || a.bud.learnedWindow != 0 {
 			t.Fatalf("err %v, chat %d, learned %d; want the error after 1 call and nothing learned", err, b.chatCalls, a.bud.learnedWindow)
 		}
@@ -207,7 +259,7 @@ func TestOverflowRecovery(t *testing.T) {
 	t.Run("absurd ratio not learned", func(t *testing.T) {
 		var out bytes.Buffer
 		b := &budgetBackend{summary: "s", fail: loggedOverflowOnce}
-		a := newRoundAgent(65536, AutonomyDefault, b, &out)
+		a := newRoundAgent(t, 65536, AutonomyDefault, b, &out)
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "short"})
 		_, _ = a.sendRound(context.Background(), b, curBudget(a), "short", nil)
 		if a.estimateFactor() != 1 || a.bud.learnedWindow != 32768 || !strings.Contains(out.String(), "not learned") {
@@ -234,7 +286,7 @@ func (s *switchingBackend) ChatStream(context.Context, []chat.Message, []chat.To
 }
 
 func TestOverflowFromSwitchedBackendIsNotLearned(t *testing.T) {
-	a := newRoundAgent(65536, AutonomyDefault, noopChatBackend{}, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, noopChatBackend{}, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	s := &switchingBackend{a: a}
 	if _, err := a.sendRound(context.Background(), s, curBudget(a), "go", nil); err == nil {
@@ -249,7 +301,7 @@ func TestOverflowFromSwitchedBackendIsNotLearned(t *testing.T) {
 // context is built) must not teach the old backend's window to the new one.
 func TestOverflowAfterSwitchBeforeSendIsNotLearned(t *testing.T) {
 	old := &budgetBackend{fail: alwaysOverflow}
-	a := newRoundAgent(65536, AutonomyDefault, old, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, old, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	backend, _, bud := a.backendState()
 	a.SetBackend(noopChatBackend{}, BackendLocal, 0)
@@ -265,7 +317,7 @@ func TestOverflowAfterSwitchBeforeSendIsNotLearned(t *testing.T) {
 // installed while its turn context was built.
 func TestRoundUsesCapturedBackendBudget(t *testing.T) {
 	old := &budgetBackend{}
-	a := newRoundAgent(65536, AutonomyDefault, old, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, old, io.Discard)
 	a.SetBackend(old, BackendRemote, 16384)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	// About 15,000 tokens of results plus the fixed prompt: over 16K, under
@@ -287,7 +339,7 @@ func TestRoundUsesCapturedBackendBudget(t *testing.T) {
 // block the pair-safe cut keeps is not counted as freeable, so a lone earlier
 // summary in front of it does not trigger a summary that frees nothing.
 func TestCompactionCountsOnlyWhatItReplaces(t *testing.T) {
-	a := newRoundAgent(65536, AutonomyDefault, noopChatBackend{}, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, noopChatBackend{}, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: compactedSummaryPrefix + "earlier work"})
 	var calls []chat.ToolCall
 	for i := 0; i < 4; i++ {
@@ -312,7 +364,7 @@ func TestCompactionCountsOnlyWhatItReplaces(t *testing.T) {
 // a retry is never an equal-size resend.
 func TestForcedCompactionSkipsLoneSummary(t *testing.T) {
 	b := &budgetBackend{summary: "s"}
-	a := newRoundAgent(65536, AutonomyDefault, b, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: compactedSummaryPrefix + "earlier work"})
 	for i := 0; i < 4; i++ {
 		addRound(a, fmt.Sprintf("t%d", i), 100)
@@ -331,9 +383,9 @@ func TestForcedCompactionSkipsLoneSummary(t *testing.T) {
 func TestNoCompactionThrashAtSmallBudget(t *testing.T) {
 	var out bytes.Buffer
 	b := &budgetBackend{summary: strings.Repeat("s", 3000)}
-	a := newRoundAgent(8192, AutonomyFull, b, &out)
+	a := newRoundAgent(t, 8256, AutonomyFull, b, &out)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	// The fixed part (about 6,500 tokens) is over 70% of U (7,168), so the
+	// The fixed part (about 6,500 tokens) is over 70% of U, so the
 	// trigger is true every round. Compaction first runs at round 17, once
 	// enough is freeable; its 750-token summary alone passes the 10% guard,
 	// so counting it would compact again on every later round.
@@ -356,7 +408,7 @@ func TestNoCompactionThrashAtSmallBudget(t *testing.T) {
 func TestNoCompactionWhenFixedPartExceedsBudget(t *testing.T) {
 	var out bytes.Buffer
 	b := &budgetBackend{summary: "s"}
-	a := newRoundAgent(1000, AutonomyFull, b, &out)
+	a := newRoundAgent(t, 1000, AutonomyFull, b, &out)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	for i := 0; i < 10; i++ {
 		addRound(a, "t", 300)
@@ -403,7 +455,7 @@ func requirePairedToolResults(t *testing.T, msgs []chat.Message) {
 // orphaned tool result, which strict servers reject.
 func TestCompactionKeepsToolCallWithResults(t *testing.T) {
 	b := &budgetBackend{summary: "s"}
-	a := newRoundAgent(65536, AutonomyDefault, b, io.Discard)
+	a := newRoundAgent(t, 65536, AutonomyDefault, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	for i := 0; i < 5; i++ {
 		addRound(a, fmt.Sprintf("old%d", i), 100)
@@ -428,7 +480,7 @@ func TestCompactionKeepsToolCallWithResults(t *testing.T) {
 // /context and the footer read the cached size of the last request.
 func TestContextTokensReportsLastRequest(t *testing.T) {
 	b := &budgetBackend{}
-	a := newRoundAgent(32768, AutonomyFull, b, io.Discard)
+	a := newRoundAgent(t, 32768, AutonomyFull, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	convOnly := a.ContextTokens()
 	if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {

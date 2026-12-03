@@ -55,12 +55,18 @@ type Agent struct {
 	observer    Observer
 	sessionLog  *DailySessionLog
 	runMu       sync.Mutex
-	maxTurns    int
-	maxTokens   int
-	verbose     bool
-	dryRun      bool
-	toolContext *ToolContext
-	model       string
+	// outcomeMu guards lastOutcome, which records how the most recent run
+	// ended (run_outcome.go). It is separate from runMu so a caller can read
+	// the outcome without waiting on a run in progress.
+	outcomeMu    sync.Mutex
+	lastOutcome  RunOutcome
+	scopeRefused []string
+	maxTurns     int
+	maxTokens    int
+	verbose      bool
+	dryRun       bool
+	toolContext  *ToolContext
+	model        string
 	// sessionSummary is the cluster summary taken when the agent was built.
 	// It is sent with each user message, not in the system prompt.
 	sessionSummary string
@@ -158,8 +164,10 @@ func New(cfg Config) *Agent {
 		gitContext = formatGitContext(repoState)
 	}
 
-	// Inject nearest AGENTS.md (project rules) when present — truthful workspace
-	// context for the operator's repo, subordinate to the Truth Rule.
+	// Inject nearest AXIS_AGENT.md (preferred) or AGENTS.md when present —
+	// truthful workspace context for the operator's repo, subordinate to the
+	// Truth Rule. AXIS_AGENT.md is the short runtime profile; AGENTS.md remains
+	// the contributor guide for coding agents.
 	if path, content, ok := loadRepoInstructions("."); ok {
 		sysPrompt += formatRepoInstructionsBlock(path, content)
 	}
@@ -395,14 +403,32 @@ func (a *Agent) dropLatestPrompt(prompt string) {
 }
 
 func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
+	// stop is RunStopAnswered once the model answers. decided is set once,
+	// by decideStop from one ctx.Err() read (ctxErr), and everything after
+	// the decision reads it: the outcome, the session log and the ceiling
+	// notice cannot disagree even if a cancel lands after it.
+	var (
+		stop    RunStop
+		decided RunStop
+		ctxErr  error
+		rounds  int
+	)
+	a.resetScopeRefused()
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: userPrompt})
 	startIn, startOut, startUsageTurns := a.UsageStats()
 	if a.sessionLog != nil {
 		a.sessionLog.beginTurn(a, userPrompt)
-		defer func() {
-			a.sessionLog.finishTurn(a, userPrompt, err, startIn, startOut, startUsageTurns)
-		}()
 	}
+	defer func() {
+		if decided == RunStopNone {
+			ctxErr = ctx.Err()
+			decided = decideStop(ctxErr, stop, err)
+		}
+		a.setRunOutcome(RunOutcome{Stop: decided, Turns: rounds, MaxTurns: a.maxTurns})
+		if a.sessionLog != nil {
+			a.sessionLog.finishTurn(a, userPrompt, err, ctxErr, decided, startIn, startOut, startUsageTurns)
+		}
+	}()
 
 	for turn := 0; turn < a.maxTurns; turn++ {
 		if a.verbose {
@@ -431,12 +457,14 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 			return fmt.Errorf("chat stream (turn %d): %w", turn, err)
 		}
 
+		rounds = turn + 1
 		a.sessionLog.noteResponse(resp)
 		a.accumulateUsage(resp.UsageTokensIn, resp.UsageTokensOut)
 		a.conv.Append(resp)
 
 		// If no tool calls, the model produced a final text answer — done.
 		if len(resp.ToolCalls) == 0 {
+			stop = RunStopAnswered
 			return nil
 		}
 
@@ -514,7 +542,17 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		}
 	}
 
-	a.emitMaxTurnsReached(a.maxTurns)
+	// The loop used every turn without a final answer. Run still returns
+	// nil, as it always has, so interactive surfaces keep the conversation
+	// going; LastRunOutcome reports RunStopTurnCeiling for callers that
+	// must tell this apart from an answer. A cancel or deadline that the
+	// last round's tools absorbed is decided here too, so it neither prints
+	// the ceiling notice nor reports the ceiling.
+	ctxErr = ctx.Err()
+	decided = decideStop(ctxErr, RunStopNone, nil)
+	if decided == RunStopTurnCeiling {
+		a.emitMaxTurnsReached(a.maxTurns)
+	}
 	return nil
 }
 

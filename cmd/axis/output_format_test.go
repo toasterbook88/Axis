@@ -104,10 +104,10 @@ func TestWriteMachineOutputNilWarningsSerializesAsEmptySlice(t *testing.T) {
 	}
 
 	raw := buf.String()
-	if !strings.Contains(raw, `"warnings":[]`) {
-		t.Fatalf("expected '\"warnings\":[]' in json output, got: %s", raw)
+	if !strings.Contains(raw, `"warnings": []`) && !strings.Contains(raw, `"warnings":[]`) {
+		t.Fatalf("expected empty warnings array in json output, got: %s", raw)
 	}
-	if strings.Contains(raw, `"warnings":null`) {
+	if strings.Contains(raw, `"warnings": null`) || strings.Contains(raw, `"warnings":null`) {
 		t.Fatalf("unexpected '\"warnings\":null' in json output: %s", raw)
 	}
 }
