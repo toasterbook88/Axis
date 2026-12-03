@@ -64,7 +64,7 @@ func TestDailySessionLogQuotaRotationAgeAndMidnight(t *testing.T) {
 	a := newSessionLogAgent(t, l, nil, &scriptedBackend{})
 	l.beginTurn(a, "cross-midnight")
 	now = now.Add(2 * time.Minute)
-	l.finishTurn(a, "cross-midnight", nil, 0, 0, 0)
+	l.finishTurn(a, "cross-midnight", nil, nil, RunStopAnswered, 0, 0, 0)
 	records, _, _ := readSessionSegments(t, dir)
 	finished := finishedRecords(t, records)
 	if len(finished) != 1 || finished[0].Day != "2026-10-21" {
@@ -240,8 +240,12 @@ func TestDailySessionLogLockTimeoutAndCancellation(t *testing.T) {
 	if err = lock.Unlock(); err != nil {
 		t.Fatal(err)
 	}
-	a := newSessionLogAgent(t, l, nil, &sessionCanceledBackend{})
-	if err = a.Run(context.Background(), "cancel"); !errors.Is(err, context.Canceled) {
+	// The caller's own context is cancelled during the round: the log
+	// decides a cancel from the run's context, not from the returned error.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := newSessionLogAgent(t, l, nil, &sessionCanceledBackend{cancel: cancel})
+	if err = a.Run(ctx, "cancel"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation changed: %v", err)
 	}
 	raw, _, _ := readSessionSegments(t, dir)
@@ -251,9 +255,10 @@ func TestDailySessionLogLockTimeoutAndCancellation(t *testing.T) {
 	}
 }
 
-type sessionCanceledBackend struct{}
+type sessionCanceledBackend struct{ cancel context.CancelFunc }
 
-func (*sessionCanceledBackend) ChatStream(context.Context, []chat.Message, []chat.ToolDef, io.Writer) (chat.Message, error) {
+func (b *sessionCanceledBackend) ChatStream(context.Context, []chat.Message, []chat.ToolDef, io.Writer) (chat.Message, error) {
+	b.cancel()
 	return chat.Message{}, context.Canceled
 }
 
@@ -322,7 +327,7 @@ func TestDailySessionLogTrajectorySurvivesConversationRemoval(t *testing.T) {
 	// Compaction or the backend error rollback can remove every original message.
 	a.conv.ReplaceRange(0, a.conv.Len(), nil)
 	l.noteResponse(chat.Message{Role: chat.RoleAssistant, Content: "one-copy-answer"})
-	l.finishTurn(a, "one-copy-prompt", nil, 0, 0, 0)
+	l.finishTurn(a, "one-copy-prompt", nil, nil, RunStopAnswered, 0, 0, 0)
 	raw, _, _ := readSessionSegments(t, l.dir)
 	for _, s := range []string{"one-copy-prompt", "one-copy-tool-output", "one-copy-answer", "intermediate explanation"} {
 		if count := bytes.Count(raw, []byte(s)); count != 1 {
