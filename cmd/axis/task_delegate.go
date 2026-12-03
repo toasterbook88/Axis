@@ -298,7 +298,7 @@ func taskStatusCmd() *cobra.Command {
 				if writeErr := printOutput(cmd.OutOrStdout(), task, "json"); writeErr != nil {
 					return writeErr
 				}
-				if task.Status.State == a2a.TaskStateFailed || task.Status.State == a2a.TaskStateRejected {
+				if taskStatusFailed(task.Status.State) {
 					return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s is %s", task.ID, task.Status.State)}
 				}
 				return nil
@@ -311,7 +311,7 @@ func taskStatusCmd() *cobra.Command {
 				stateColor = ui.Green(string(task.Status.State))
 			case a2a.TaskStatePending:
 				stateColor = ui.Yellow(string(task.Status.State))
-			case a2a.TaskStateFailed, a2a.TaskStateRejected:
+			case a2a.TaskStateFailed, a2a.TaskStateRejected, a2a.TaskStateCanceled:
 				stateColor = ui.Red(string(task.Status.State))
 			}
 
@@ -347,7 +347,7 @@ func taskStatusCmd() *cobra.Command {
 				return err
 			}
 
-			if task.Status.State == a2a.TaskStateFailed || task.Status.State == a2a.TaskStateRejected {
+			if taskStatusFailed(task.Status.State) {
 				return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s is %s", task.ID, task.Status.State)}
 			}
 			return nil
@@ -523,4 +523,9 @@ func taskRejectCmd() *cobra.Command {
 	cmd.Flags().StringVar(&addr, "addr", "", "Override target daemon address (unix socket or loopback). Off-box TCP requires AXIS_ALLOW_OFFBOX_BEARER=1")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Request timeout")
 	return cmd
+}
+
+// taskStatusFailed reports the stored states `axis task status` exits 4 on.
+func taskStatusFailed(st a2a.TaskState) bool {
+	return st == a2a.TaskStateFailed || st == a2a.TaskStateRejected || st == a2a.TaskStateCanceled
 }

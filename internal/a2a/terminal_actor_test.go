@@ -104,3 +104,12 @@ func storeCount(s *Store) int {
 	defer s.mu.RUnlock()
 	return len(s.byID)
 }
+
+func TestAllowTerminalReportRefusesClientCanceled(t *testing.T) {
+	if err := AllowTerminalReport(ActorClient, TaskStateCanceled); err == nil {
+		t.Fatal("a client report of canceled was allowed")
+	}
+	if err := AllowTerminalReport(ActorAssignee, TaskStateCanceled); err != nil {
+		t.Fatalf("assignee report of canceled refused: %v", err)
+	}
+}

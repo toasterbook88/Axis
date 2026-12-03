@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -662,7 +663,7 @@ func approveA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler, cach
 		text = strings.TrimSpace(a2a.TextFromMessage(task.History[0]))
 	}
 	if text == "" {
-		persistA2ARun(w, h, task, execution.GuardedExecutionResult{OK: false, Error: "description is required"}, nil, false)
+		persistA2ARun(w, h, task, execution.GuardedExecutionResult{OK: false, Error: "description is required"}, nil, false, nil)
 		return
 	}
 
@@ -680,14 +681,14 @@ func approveA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler, cach
 	}
 	emitResult, streamed, err := daemon.WireRunStreamResponse(w, r, &guardedReq)
 	if err != nil {
-		persistA2ARun(w, h, task, execution.GuardedExecutionResult{OK: false, Error: err.Error()}, nil, false)
+		persistA2ARun(w, h, task, execution.GuardedExecutionResult{OK: false, Error: err.Error()}, nil, false, nil)
 		return
 	}
 
 	rc, rcErr := loadRunnerContext(r.Context())
 	if rcErr != nil {
 		res := execution.GuardedExecutionResult{OK: false, Description: text, Mode: mode, Error: rcErr.Error()}
-		persistA2ARun(w, h, task, res, emitResult, streamed)
+		persistA2ARun(w, h, task, res, emitResult, streamed, nil)
 		return
 	}
 	rtCtx := &runtimectx.Context{
@@ -699,7 +700,7 @@ func approveA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler, cach
 	}
 	res, runErr := runLiveGuarded(r.Context(), rtCtx, guardedReq)
 	res = daemon.NormalizeRunResult(res, runErr)
-	persistA2ARun(w, h, task, res, emitResult, streamed)
+	persistA2ARun(w, h, task, res, emitResult, streamed, r.Context().Err())
 }
 
 func rejectA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler) {
@@ -737,7 +738,11 @@ func rejectA2ATask(w http.ResponseWriter, r *http.Request, h *a2a.Handler) {
 	writePublicA2ATask(w, http.StatusOK, task)
 }
 
-func persistA2ARun(w http.ResponseWriter, h *a2a.Handler, task *a2a.Task, res execution.GuardedExecutionResult, emitResult func(execution.GuardedExecutionResult) error, streamed bool) {
+// persistA2ARun stores the run's result on the task. The result decides
+// first: an OK result is completed whatever happened to the request. A
+// non-OK result whose request context was cancelled (reqErr) is canceled;
+// every other result is failed.
+func persistA2ARun(w http.ResponseWriter, h *a2a.Handler, task *a2a.Task, res execution.GuardedExecutionResult, emitResult func(execution.GuardedExecutionResult) error, streamed bool, reqErr error) {
 	cp := *task
 	now := time.Now()
 	if res.OK && res.Error == "" {
@@ -750,8 +755,13 @@ func persistA2ARun(w http.ResponseWriter, h *a2a.Handler, task *a2a.Task, res ex
 		if msg == "" {
 			msg = "guarded execution failed"
 		}
+		state := a2a.TaskStateFailed
+		if errors.Is(reqErr, context.Canceled) {
+			state = a2a.TaskStateCanceled
+			msg = "request ended before the run finished: " + msg
+		}
 		cp.Status = a2a.TaskStatus{
-			State:     a2a.TaskStateFailed,
+			State:     state,
 			Timestamp: now,
 			Message:   &a2a.Message{Role: "agent", Parts: []a2a.Part{{Type: "text", Text: msg}}},
 		}

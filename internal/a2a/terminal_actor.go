@@ -24,7 +24,7 @@ func AllowTerminalReport(actor TerminalActor, state TaskState) error {
 		return nil
 	}
 	switch state {
-	case TaskStateCompleted, TaskStateFailed, TaskStateRejected, TaskStateApproved:
+	case TaskStateCompleted, TaskStateFailed, TaskStateRejected, TaskStateApproved, TaskStateCanceled:
 		return fmt.Errorf("client cannot report task state %q; only the assignee can", state)
 	default:
 		return nil

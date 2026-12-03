@@ -18,6 +18,9 @@ const (
 	TaskStateRejected      TaskState = "rejected"
 	TaskStateFailed        TaskState = "failed"
 	TaskStateInputRequired TaskState = "input-required"
+	// TaskStateCanceled: the run was cut off before it finished. Pre-1.0
+	// spelling, as in A2A v0.3.0's TaskState enum. Only the assignee sets it.
+	TaskStateCanceled TaskState = "canceled"
 )
 
 // OwnerSurfaceA2ATask is the audit/safety surface label for mesh-delegated
