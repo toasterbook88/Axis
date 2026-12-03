@@ -24,6 +24,11 @@ child applies to the whole session and "never" blocks the root too. An async
 child cannot ask and refuses a call that would need the operator. Depth is
 capped at 2, and at most six sub-agents run at once per session.
 
+The bounded remote reads `remote_read_file`, `remote_grep` and `remote_list`
+were hidden in every mode too. They are now deferred tools in observe, edit and
+exec and stay hidden in cluster, so an observe session can read files on any
+node listed in `nodes.yaml`.
+
 ### Every spawn returns a receipt line
 
 A `spawn_subagent` result starts with one line such as
@@ -34,7 +39,7 @@ child's scope, named in the brief, suggested by placement for a brief that
 matches a workload profile, or none. A `target_node` that is not in the cluster
 config is refused. Under `--verbose` the plain REPL and one-shot runs also print
 the receipt when a child starts (on stderr under `-p`, where a sync child's tool
-badges carry `[depth N]`); the console shows it in the tool result only.
+badges carry `[depth N]`); the console shows it as a transcript notice.
 
 ### Background tasks can end `cancelled`
 
