@@ -38,7 +38,7 @@ axis/                           STATUS    NOTES
 │   ├── failures/               ✅         Failure classification
 │   ├── knowledge/              ✅         Cluster knowledge base
 │   ├── llmrouter/              ✅         LLM routing layer
-│   ├── mcp/                    ✅         MCP server (stdio)
+│   ├── mcp/                    ✅         MCP server (stdio default; Streamable HTTP optional)
 │   ├── mesh/                   🆕 NEW    Gossip peer discovery
 │   ├── models/                 ✅         Shared types
 │   ├── persist/                ✅         File persistence

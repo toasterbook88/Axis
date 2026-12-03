@@ -1,18 +1,22 @@
 # MCP Network Tools Runbook
 
-AXIS exposes a read-only MCP surface over stdio so external MCP clients can inspect cluster state without adding a daemon.
+AXIS exposes a read-only diagnostics + advisory lease MCP surface so external MCP
+clients can inspect cluster state without adding execution authority. Default
+transport is stdio; Streamable HTTP is also supported.
 
 ## Start
 
 ```bash
 go run ./cmd/axis mcp serve
+# or Streamable HTTP (token required even on loopback):
+# go run ./cmd/axis mcp serve --transport http --token-env AXIS_API_TOKEN
 ```
 
 ## Available surfaces
 
 - Resource: `cluster://snapshot`
 
-**Read-only diagnostic tools (18, all carry `readOnlyHint: true`):**
+**Read-only diagnostic tools (20, all carry `readOnlyHint: true`):**
 
 - Tool: `cluster_snapshot`
 - Tool: `placement_decision`
@@ -21,7 +25,9 @@ go run ./cmd/axis mcp serve
 - Tool: `inference_route_explain`
 - Tool: `model_catalog`: every observed model per node (loaded/installed, on-node/cloud-proxy, capabilities) plus the nodes that could not be observed; the same document as `axis model catalog` and `GET /v2/models`
 - Tool: `axis_health`
-- Tool: `axis_tools`
+- Tool: `axis_tools` (this MCP server’s catalog — not the HTTP `/tools` list)
+- Tool: `list_reservations`
+- Tool: `inspect_reservation`
 - Tool: `ip_addr`
 - Tool: `tailscale_status`
 - Tool: `tailscale_ping`
@@ -31,26 +37,28 @@ go run ./cmd/axis mcp serve
 - Tool: `git_status`
 - Tool: `list_lifecycle_events`
 - Tool: `get_recent_events`
-- Tool: `register_event_interest`
+- Tool: `register_event_interest` (in-process interest registry; bidirectional callbacks not wired)
 
-**Advisory lease tools (3, not marked read-only — they write to the local reservation ledger):**
+**Advisory lease tools (3, not marked read-only — they write to the local reservation ledger; request/release carry `destructiveHint: true`, heartbeat `false`):**
 
 - Tool: `triangle_request_lease`
 - Tool: `triangle_release_lease`
 - Tool: `triangle_heartbeat_lease`
 
-Registrations live in `internal/mcp/server.go` (`registerTools`, 16), `internal/mcp/inference_route.go` (1), `internal/mcp/model_catalog.go` (`registerModelTools`, 1 plus the inference route), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
+Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/reservations.go` (2 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
+
+External-agent recipe: `docs/runbooks/external-agent-substrate.md`.
 
 ## Verify
 
 ```bash
 go test ./...
-go run ./cmd/axis task context "set up wireguard between two nodes"
+go run ./cmd/axis task context --cached "set up wireguard between two nodes"
 go run ./cmd/axis mcp serve --transport stdio
 ```
 
 ## Safety
 
-- 18 of 21 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
-- No secrets are exposed.
+- 20 of 23 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
+- No MCP execution bypass; no secrets are exposed.
 - AXIS still uses the same discovery, snapshot, placement, and SSH transport code paths.

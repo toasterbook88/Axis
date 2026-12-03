@@ -1,10 +1,13 @@
 # AGENTS.md
 
-Canonical instructions for AI agents working in this repository (Codex, Copilot,
-OpenCode, Antigravity, Hermes, OMP, grok CLI, Gemini and Claude Code via their
-`GEMINI.md` / `CLAUDE.md` pointers, and `axis agent`,
-which injects this file into its system prompt — keep it short).
+Canonical instructions for AI agents **contributing to this repository** (Codex,
+Copilot, OpenCode, Antigravity, Hermes, OMP, grok CLI, Gemini and Claude Code via
+their `GEMINI.md` / `CLAUDE.md` pointers).
 `.github/copilot-instructions.md`, `CLAUDE.md` and `GEMINI.md` only point here.
+
+`axis agent` prefers repo-root `AXIS_AGENT.md` (short runtime/operator profile)
+when present, and falls back to this file otherwise — keep both Truth-Rule-first
+and short enough for prompt injection.
 
 ## 1. Truth Rule (read first)
 
@@ -15,6 +18,7 @@ a real snapshot or live probe.
 - `axis agent` is the front door (bare `axis` opens it). The agent, MCP, HTTP and execution surfaces are advisory. They must never weaken the fact plane.
 - Lifecycle events (`internal/events`) are observational only; subscribers get no control authority.
 - When unsure, report "not observed" — never a guessed value.
+- External bots / MCP clients: see `docs/runbooks/external-agent-substrate.md`.
 
 ## 2. Hard rules
 
@@ -87,7 +91,7 @@ Support              internal/config internal/models internal/buildinfo internal
 
 `cmd/axis/` — Cobra CLI, one file per subcommand (30 commands).
 `internal/transport` is SSH; host-key verification must stay on.
-`internal/mcp`: 21 tools (18 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
+`internal/mcp`: 23 tools (20 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
 
 **Live wiring (do not describe as scaffolding):** `internal/mesh` runs from `axis serve` via the daemon
 (`WatchMesh`) and is exposed by `axis mesh` and HTTP handlers. `internal/reservation` backs the daemon

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -216,10 +217,6 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 				"objective",
 				mcpproto.Description("Placement ranking objective: capacity (default) or spread"),
 			),
-			mcpproto.WithBoolean(
-				"cached",
-				mcpproto.Description("Use the local daemon snapshot cache when available (default true)"),
-			),
 		),
 		func(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
 			return simulateWorkloadPlanTool(ctx, req, cache)
@@ -242,10 +239,12 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 	s.AddTool(
 		mcpproto.NewTool(
 			"axis_tools",
-			mcpproto.WithDescription("Return the same AXIS tool catalog exposed by the local HTTP control surface"),
+			mcpproto.WithDescription("Return this MCP server's tool catalog (names, descriptions, annotations) — not the HTTP /tools catalog"),
 			mcpproto.WithReadOnlyHintAnnotation(true),
 		),
-		axisToolsTool,
+		func(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
+			return axisToolsTool(ctx, req, s)
+		},
 	)
 
 	s.AddTool(
@@ -371,6 +370,7 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 	)
 
 	registerTriangleTools(s, cache.useCache, cache.cacheAddr)
+	registerReservationReadTools(s)
 }
 
 func ServeStdio(cached bool, cacheAddr string) error {
@@ -558,10 +558,42 @@ func axisHealthTool(ctx context.Context, req mcpproto.CallToolRequest, cache *Se
 	return mcpproto.NewToolResultJSON(payload)
 }
 
-func axisToolsTool(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
+func axisToolsTool(ctx context.Context, req mcpproto.CallToolRequest, s *mcpserver.MCPServer) (*mcpproto.CallToolResult, error) {
 	_ = ctx
 	_ = req
-	return mcpproto.NewToolResultJSON(daemon.ToolsResponse{Tools: daemon.ToolDefinitions()})
+	tools := s.ListTools()
+	type toolInfo struct {
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+		ReadOnly    *bool  `json:"read_only_hint,omitempty"`
+		Destructive *bool  `json:"destructive_hint,omitempty"`
+	}
+	names := make([]string, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]toolInfo, 0, len(names))
+	for _, name := range names {
+		st := tools[name]
+		info := toolInfo{
+			Name:        st.Tool.Name,
+			Description: st.Tool.Description,
+		}
+		if st.Tool.Annotations.ReadOnlyHint != nil {
+			v := *st.Tool.Annotations.ReadOnlyHint
+			info.ReadOnly = &v
+		}
+		if st.Tool.Annotations.DestructiveHint != nil {
+			v := *st.Tool.Annotations.DestructiveHint
+			info.Destructive = &v
+		}
+		out = append(out, info)
+	}
+	return mcpproto.NewToolResultJSON(map[string]any{
+		"tools": out,
+		"count": len(out),
+	})
 }
 
 func ipAddrTool(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {

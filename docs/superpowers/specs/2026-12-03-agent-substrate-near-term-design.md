@@ -221,32 +221,30 @@ rules once. Update golden/unit tests that decode these JSON shapes.
 
 ## Review
 
-### Spec review 1
-
-```text
 Kind: spec
 Reviewer: fresh-context subagent (Cursor Task)
-Model: Grok (grok-4.7-high); Claude Opus 5.5 and GPT-5.6 Sol unavailable on this run’s weekly usage
+Model: Grok (grok-4.7-high); Claude Opus 5.5 and GPT-5.6 Sol unavailable on this run's weekly usage
 Base: 34b6389a206fd278ac2b2a354abd41dd0f74433e
 Head: 9042bd332fadaadc2d0e161b4c77313e0cb2412f
 Date: 2026-12-03
 Verdict: approve-with-changes
-```
 
-Findings resolved in this revision:
+1. Major: envelope status rules contradicted each other on successful reads. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: replaced contradictory ok/status bullets with the source-keyed table and explicit task-context / live-fallback rules.
 
-- F1 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: replaced contradictory ok/status bullets with the
-  source-keyed table and explicit task-context / live-fallback rules.
-- F2 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: `LoadReadOnly`; stale/expired returned, not reclaimed;
-  stale-on-disk test required.
-- F3 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: JSON no-fit exit 3 called out as an explicit breaking
-  change; body written before non-zero exit.
-- F4 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: register read tools only outside `triangle.go`.
-- F5 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: required runbook sentences for task-context cache
-  footgun; recipe uses `--cached`.
-- F6 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: README link target + stdio/HTTP claims in README,
-  architecture, STRUCTURE; runbook counts by hand.
-- F7 fixed in `07c74aa214ea96a8b267e520d2e5880aec55c20f`: expanded test list (node filter, three DestructiveHint
-  values, yaml unwrap, nearest-directory preference).
-- Q1 closed: empty `AXIS_AGENT.md` falls through to same-dir `AGENTS.md`.
-- Q2 closed: dropping `Node` on mapped warnings is intentional.
+2. Major: read-only reservation tools specified Ledger.Load, which deletes stale leases. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: LoadReadOnly; stale/expired returned, not reclaimed; stale-on-disk test required.
+
+3. Major: "keep exit code 3" was not the current JSON no-fit behavior. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: JSON no-fit exit 3 called out as an explicit breaking change; body written before non-zero exit.
+
+4. Major: registering read tools in triangle.go cannot satisfy 23/20/3. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: register read tools only outside triangle.go.
+
+5. Major: preferred task-context recipe did not match that command's cache behavior. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: required runbook sentences for the task-context cache footgun; recipe uses --cached.
+
+6. Minor: doc edits named a README section that is not there and left other stdio-only claims. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: README link target plus stdio/HTTP claims in README, architecture, STRUCTURE; runbook counts by hand.
+
+7. Minor: listed tests stayed green if several specified behaviors were wrong. Fixed in 07c74aa214ea96a8b267e520d2e5880aec55c20f: expanded test list (node filter, three DestructiveHint values, yaml unwrap, nearest-directory preference).
+
+Questions:
+
+- If AXIS_AGENT.md in a directory is empty or whitespace, does loadRepoInstructions fall through to AGENTS.md in that same directory? verified: empty AXIS_AGENT.md falls through to same-dir AGENTS.md.
+
+- When mapping snapshot warnings into machineWarning, is dropping Node intentional? verified: dropping Node on mapped warnings is intentional.

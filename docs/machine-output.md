@@ -1,8 +1,8 @@
 # Machine Output Contract
 
-`axis daemon status` writes exactly one JSON document to stdout on a successful
-daemon query. Human prose is never appended after the document. Diagnostics for
-a failed query go to stderr and the process exits non-zero.
+Successful automation JSON for the commands below writes exactly one JSON
+document to stdout. Human prose is never appended after the document.
+Diagnostics for a failed query go to stderr and the process exits non-zero.
 
 The v1 envelope is:
 
@@ -20,16 +20,21 @@ The v1 envelope is:
 - `schema_version` identifies the outer contract independently of the AXIS
   release version.
 - `command` identifies the producing command.
-- `ok` reports whether the daemon and cache are healthy enough for normal use.
+- `ok` reports whether the result is healthy enough for normal automation use.
 - `status` is one of `fresh`, `stale`, `degraded`, `unavailable`, or
   `incompatible`.
-- `data` is the complete daemon metadata payload.
+- `data` is the command-specific payload (see migration matrix).
 - `warnings` is always an array of `{kind,message}` objects, including when it
-  is empty.
+  is empty. Snapshot `Node` fields are dropped when mapped into the envelope.
 
-The daemon metadata inside `data` includes `publication_id` whenever the cache
-is ready. It identifies the exact snapshot publication described by the
-snapshot-bound metadata fields and matches `publication.id` from `/snapshot`.
+## Adopters
+
+| Command | `--format json` | Notes |
+| --- | --- | --- |
+| `axis daemon status` | `axis.output/v1`; `data` = daemon metadata | Pre-existing |
+| `axis status` | `axis.output/v1`; `data` = prior `{source,age,snapshot}` | YAML stays unwrapped |
+| `axis task place` | `axis.output/v1`; `data` = prior `{source,age,decision}` | No-fit: envelope written then exit **3** (breaking vs prior JSON exit 0) |
+| `axis task context` | `axis.output/v1`; `data` = prior `ContextOutput` | Prefer `--cached` when the daemon is up |
 
 ## `axis agent -p --format json`
 
@@ -102,3 +107,18 @@ run's outcome, and `ok` is true only for `answered`.
 Other commands with `--format json` retain their command-specific payloads.
 They must still keep stdout parseable and send diagnostic prose to stderr; they
 do not claim the `axis.output/v1` envelope until explicitly migrated.
+
+## `ok` / `status` for status and task place
+
+Keyed by the command’s `source` string and whether the snapshot has warnings
+(see `docs/superpowers/specs/2026-12-03-agent-substrate-near-term-design.md`):
+
+| `source` | Snapshot warnings | `status` | `ok` (before task-place overlay) |
+| --- | --- | --- | --- |
+| `daemon-cache` / `disk-cache` / `live` / `live-runtime` | empty | `fresh` | `true` |
+| same | non-empty | `degraded` | `false` |
+| `live-fallback` | any | `degraded` | `false` |
+
+For `task place`, if `decision.OK` is false, envelope `ok` becomes `false`
+while freshness `status` is unchanged. Text already exited 3 on no-fit; JSON
+now matches that exit code after writing the body.
