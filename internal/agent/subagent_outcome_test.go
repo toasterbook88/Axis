@@ -108,7 +108,7 @@ func TestSubAgentOutcomeTable(t *testing.T) {
 			// the error text.
 			if tc.text == "" {
 				receipt, answer, _ := strings.Cut(out, "\n")
-				if err != nil || answer != tc.answer || !strings.HasPrefix(receipt, "sub-agent sync | ") ||
+				if err != nil || answer != tc.answer || !strings.HasPrefix(receipt, "sub-agent sa-1 sync | ") ||
 					!strings.HasSuffix(receipt, " | outcome: answered 1/2") {
 					t.Fatalf("out=%q err=%v, want receipt then the answer", out, err)
 				}
@@ -128,8 +128,8 @@ func TestSubAgentOutcomeTable(t *testing.T) {
 			if text != tc.text {
 				t.Fatalf("text = %q\nwant   %q", text, tc.text)
 			}
-			if want := fmt.Sprintf(" | outcome: %s %d/%d", se.Outcome.Stop, se.Outcome.Turns, se.Outcome.MaxTurns); !strings.HasPrefix(receipt, "sub-agent sync | ") || !strings.HasSuffix(receipt, want) {
-				t.Fatalf("receipt = %q, want sub-agent sync ...%s", receipt, want)
+			if want := fmt.Sprintf(" | outcome: %s %d/%d", se.Outcome.Stop, se.Outcome.Turns, se.Outcome.MaxTurns); !strings.HasPrefix(receipt, "sub-agent sa-1 sync | ") || !strings.HasSuffix(receipt, want) {
+				t.Fatalf("receipt = %q, want sub-agent sa-1 sync ...%s", receipt, want)
 			}
 			if tc.cause != nil && !errors.Is(err, tc.cause) {
 				t.Fatalf("errors.Is(err, %v) = false", tc.cause)

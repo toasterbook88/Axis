@@ -252,12 +252,12 @@ func TestSubAgentReceiptLine(t *testing.T) {
 	for _, tc := range []struct {
 		got, want string
 	}{
-		{subAgentReceipt("bg-3", true, subAgentTarget{Node: "worker", Reason: "set by parent"}, ScopeEdit, 1, 6, o),
-			"sub-agent bg-3 async | node: worker (set by parent) | scope: edit | depth: 1 | max_turns: 6 | outcome: answered 2/6"},
-		{subAgentReceipt("sync", false, subAgentTarget{Reason: "none (not set by parent)"}, ScopeObserve, 2, 4, nil),
-			"sub-agent sync | node: none (not set by parent) | scope: observe | depth: 2 | max_turns: 4"},
-		{subAgentReceipt("sync", false, subAgentTarget{Reason: "placement: no eligible node (2 excluded)"}, ScopeObserve, 1, 4, nil),
-			"sub-agent sync | node: none (placement: no eligible node (2 excluded)) | scope: observe | depth: 1 | max_turns: 4"},
+		{subAgentReceipt("sa-4", "bg-3", true, subAgentTarget{Node: "worker", Reason: "set by parent"}, ScopeEdit, 1, 6, o),
+			"sub-agent sa-4 bg-3 async | node: worker (set by parent) | scope: edit | depth: 1 | max_turns: 6 | outcome: answered 2/6"},
+		{subAgentReceipt("sa-5", "", false, subAgentTarget{Reason: "none (not set by parent)"}, ScopeObserve, 2, 4, nil),
+			"sub-agent sa-5 sync | node: none (not set by parent) | scope: observe | depth: 2 | max_turns: 4"},
+		{subAgentReceipt("sa-1", "", false, subAgentTarget{Reason: "placement: no eligible node (2 excluded)"}, ScopeObserve, 1, 4, nil),
+			"sub-agent sa-1 sync | node: none (placement: no eligible node (2 excluded)) | scope: observe | depth: 1 | max_turns: 4"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("receipt\n got %q\nwant %q", tc.got, tc.want)
@@ -406,12 +406,29 @@ func TestAsyncChildCannotAsk(t *testing.T) {
 			t.Fatal("an async child reached the operator")
 		}
 	})
-	t.Run("sync child of an async child is unattended", func(t *testing.T) {
+	t.Run("sync child of an async child cannot ask", func(t *testing.T) {
 		a := newRoot(AutonomyDefault)
+		a.tools.SetScope(ScopeExec)
 		child := a.buildChildAgent(childSpec{MaxTurns: 1, Async: true, TaskID: "bg-1"})
 		grand := child.buildChildAgent(childSpec{MaxTurns: 1})
-		if !grand.unattended {
-			t.Fatal("a sync grandchild of an async child can ask the operator")
+		_, _, err := grand.timedDispatch(context.Background(), toolCall("c1", "run_shell", `{"command":"echo hi"}`))
+		if err == nil || !strings.Contains(err.Error(), unattendedRefusalHint) {
+			t.Fatalf("err = %v, want the unattended hint", err)
+		}
+		if asked.Load() != 0 {
+			t.Fatal("a sync grandchild of an async child reached the operator")
+		}
+	})
+	t.Run("sync child of an async child keeps mode approval", func(t *testing.T) {
+		a := newRoot(AutonomyEdit)
+		t.Chdir(t.TempDir())
+		child := a.buildChildAgent(childSpec{MaxTurns: 1, Async: true, TaskID: "bg-1"})
+		grand := child.buildChildAgent(childSpec{MaxTurns: 1})
+		if _, _, err := grand.timedDispatch(context.Background(), toolCall("c1", "write_file", `{"path":"out.txt","content":"x"}`)); err != nil {
+			t.Fatalf("edit-mode write in a sync grandchild of an async child: %v", err)
+		}
+		if asked.Load() != 0 {
+			t.Fatal("a sync grandchild of an async child reached the operator")
 		}
 	})
 }
@@ -507,6 +524,96 @@ func TestSubAgentRunningCapAllSync(t *testing.T) {
 	}
 }
 
+// siblingBackend answers by depth: the root spawns two sync children in one
+// round, each child spawns one sync grandchild, and each grandchild lists a
+// directory. Every agent uses the same backend call id "c1", the way a
+// backend that numbers calls per conversation would.
+type siblingBackend struct{}
+
+func (siblingBackend) ChatStream(_ context.Context, msgs []chat.Message, _ []chat.ToolDef, _ io.Writer) (chat.Message, error) {
+	if last := msgs[len(msgs)-1]; last.Role == chat.RoleTool {
+		return answer("done"), nil
+	}
+	spawn := func(id string) chat.ToolCall {
+		b, _ := json.Marshal(briefArgs(map[string]any{"prompt": "look"}))
+		return chat.ToolCall{ID: id, Type: "function", Function: chat.ToolCallFunction{Name: "spawn_subagent", Arguments: b}}
+	}
+	switch agentDepth(msgs) {
+	case 0:
+		return chat.Message{Role: chat.RoleAssistant, ToolCalls: []chat.ToolCall{spawn("c1"), spawn("c2")}}, nil
+	case 1:
+		return chat.Message{Role: chat.RoleAssistant, ToolCalls: []chat.ToolCall{spawn("c1")}}, nil
+	default:
+		return chat.Message{Role: chat.RoleAssistant, ToolCalls: []chat.ToolCall{toolCall("c1", "list_directory", `{"path":"."}`)}}, nil
+	}
+}
+
+// D2, D7: concurrent sync siblings and their sync children reuse one backend
+// call id, yet every sub-agent's events and records carry a distinct id, so
+// the console, which resolves pending calls by id alone, keeps them apart.
+func TestSyncSiblingCallIDsStayDistinct(t *testing.T) {
+	dir := t.TempDir()
+	log, err := OpenDailySessionLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := &recordingObserver{}
+	a := New(Config{
+		Backend: siblingBackend{}, MaxTurns: 4, MaxTokens: 100000, Output: io.Discard,
+		Confirm:     func(string, string, int) ConfirmResult { return ConfirmYes },
+		ToolContext: NewToolContext(&RuntimeView{}, nil),
+		SessionLog:  log,
+		Observer:    obs,
+	})
+	defer a.Close()
+	if err := a.Run(context.Background(), "fan out"); err != nil {
+		t.Fatal(err)
+	}
+	called := map[string]int{}
+	for _, ev := range obs.all() {
+		rest, ok := strings.CutPrefix(ev, "called ")
+		if !ok {
+			continue
+		}
+		head, _, _ := strings.Cut(rest, " ")
+		if i := strings.LastIndex(head, "/"); i > 0 {
+			called[head[:i]]++
+		}
+	}
+	var child, grand []string
+	for id, n := range called {
+		if n != 1 {
+			t.Errorf("call id %q reached the observer %d times", id, n)
+		}
+		switch SubAgentCallDepth(id) {
+		case 1:
+			child = append(child, id)
+		case 2:
+			grand = append(grand, id)
+		}
+	}
+	if len(child) != 2 || len(grand) != 2 {
+		t.Fatalf("children %q grandchildren %q; events %q", child, grand, obs.all())
+	}
+	raw, err := readLogBytes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := map[string]bool{}
+	for _, rec := range allSessionRecords(t, raw) {
+		if rec.Tool == nil || rec.Tool.Depth == 0 || rec.Tool.Event == "approval" {
+			continue
+		}
+		tasks[rec.Tool.Task] = true
+		if !strings.HasPrefix(rec.Tool.ID, "sa-") || !strings.HasSuffix(rec.Tool.ID, "/c1") {
+			t.Errorf("record id %q", rec.Tool.ID)
+		}
+	}
+	if len(tasks) != 4 {
+		t.Fatalf("session-log task fields %v, want four distinct spawn ids\n%s", tasks, raw)
+	}
+}
+
 // D6: Close cancels every running sub-agent, nested ones included, reports
 // them once, and a second Close reports nothing.
 func TestCloseCancelsSubAgents(t *testing.T) {
@@ -543,7 +650,7 @@ func TestCloseCancelsSubAgents(t *testing.T) {
 		t.Fatalf("grandchild task: ok=%v state=%v", ok, grand.currentState())
 	}
 	_, output, _ := task.statusSnapshot()
-	if !strings.Contains(output, "nested bg-1/bg-1: cancelled") {
+	if !strings.Contains(output, "nested sa-1/bg-1: cancelled") {
 		t.Fatalf("child output lost the folded grandchild:\n%s", output)
 	}
 	if rep := a.Close(); len(rep.Cancelled)+len(rep.Stopping) != 0 {
@@ -636,10 +743,10 @@ func TestNestedTaskFoldsIntoAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt, rest, _ := strings.Cut(out, "\n")
-	if !strings.HasPrefix(receipt, "sub-agent sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 2 | outcome: answered ") {
+	if !strings.HasPrefix(receipt, "sub-agent sa-1 sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 2 | outcome: answered ") {
 		t.Fatalf("receipt = %q", receipt)
 	}
-	if !strings.HasPrefix(rest, "child done\nnested sync/bg-1: completed\nsub-agent bg-1 async | ") || !strings.HasSuffix(rest, "\ngrand done\n") {
+	if !strings.HasPrefix(rest, "child done\nnested sa-1/bg-1: completed\nsub-agent sa-2 bg-1 async | ") || !strings.HasSuffix(rest, "\ngrand done\n") {
 		t.Fatalf("folded answer:\n%s", rest)
 	}
 }
@@ -677,7 +784,7 @@ func TestNestedFoldEndsWithTurn(t *testing.T) {
 	}()
 	select {
 	case out := <-done:
-		if !strings.Contains(out, "\nnested sync/bg-1: cancelled") {
+		if !strings.Contains(out, "\nnested sa-1/bg-1: cancelled") {
 			t.Fatalf("result:\n%s", out)
 		}
 	case <-time.After(3 * time.Second):
@@ -688,7 +795,7 @@ func TestNestedFoldEndsWithTurn(t *testing.T) {
 // D7: one turn.started and one turn.finished per root turn; a child's tool
 // records carry its depth and task, and its call ids stay apart from the
 // root's even when the backend reuses them. A sync child's events reach the
-// root observer under "sync/", and nothing it streams reaches the root writer.
+// root observer under "sa-1/", and nothing it streams reaches the root writer.
 func TestChildRecordsAndEvents(t *testing.T) {
 	dir := t.TempDir()
 	log, err := OpenDailySessionLog(dir)
@@ -742,7 +849,7 @@ func TestChildRecordsAndEvents(t *testing.T) {
 		switch {
 		case rec.Tool.Name == "spawn_subagent" && rec.Tool.ID == "c1" && rec.Tool.Depth == 0 && rec.Tool.Task == "":
 			rootSpawn = true
-		case rec.Tool.Name == "list_directory" && rec.Tool.ID == "sync/c1" && rec.Tool.Depth == 1 && rec.Tool.Task == "sync":
+		case rec.Tool.Name == "list_directory" && rec.Tool.ID == "sa-1/c1" && rec.Tool.Depth == 1 && rec.Tool.Task == "sa-1":
 			childList = true
 		case rec.Tool.Depth > 0 && rec.Tool.ID == "c1":
 			t.Errorf("child record kept the root's call id: %+v", rec.Tool)
@@ -754,7 +861,7 @@ func TestChildRecordsAndEvents(t *testing.T) {
 	var sawChild bool
 	turns := 0
 	for _, ev := range obs.all() {
-		if strings.HasPrefix(ev, "called sync/c1/list_directory") {
+		if strings.HasPrefix(ev, "called sa-1/c1/list_directory") {
 			sawChild = true
 		}
 		// The child runs with max_turns 3, the root with 4.
@@ -768,7 +875,7 @@ func TestChildRecordsAndEvents(t *testing.T) {
 	if !sawChild {
 		t.Fatalf("observer events: %q", obs.all())
 	}
-	if SubAgentCallDepth("sync/c1") != 1 || SubAgentCallDepth("sync/bg-2/c1") != 2 || SubAgentCallDepth("c1") != 0 {
+	if SubAgentCallDepth("sa-1/c1") != 1 || SubAgentCallDepth("sa-1/sa-2/c1") != 2 || SubAgentCallDepth("sync/c1") != 0 || SubAgentCallDepth("c1") != 0 {
 		t.Fatal("SubAgentCallDepth misreads the prefix")
 	}
 	if strings.Contains(out.String(), "child-only text") {
@@ -867,7 +974,7 @@ func TestChildSharesCheckpointsNotTodo(t *testing.T) {
 	if _, _, err := a.timedDispatch(ctx, toolCall("r1", "todo", `{"op":"init","items":[{"content":"root step"}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	child := a.buildChildAgent(childSpec{MaxTurns: 1, TaskID: syncTaskID})
+	child := a.buildChildAgent(childSpec{MaxTurns: 1})
 	if _, _, err := child.timedDispatch(ctx, toolCall("c1", "write_file", `{"path":"out.txt","content":"child"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -905,7 +1012,7 @@ func TestChildMCPToolPromptsOnlyWhenAttended(t *testing.T) {
 	t.Cleanup(func() { a.Close() })
 	call := toolCall("c1", "mcp_gadget_forget_memory", `{}`)
 
-	syncChild := a.buildChildAgent(childSpec{MaxTurns: 1, TaskID: syncTaskID})
+	syncChild := a.buildChildAgent(childSpec{MaxTurns: 1})
 	if _, _, err := syncChild.timedDispatch(context.Background(), call); err != nil {
 		t.Fatalf("sync child: %v", err)
 	}

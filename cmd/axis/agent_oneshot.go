@@ -41,7 +41,7 @@ func clipLine(s string, n int) string {
 }
 
 // depthTag marks a badge from a sync sub-agent with its depth, read from the
-// "sync/" or "bg-N/" segments in front of the call id. A root call has none.
+// "sa-N/" segments in front of the call id. A root call has none.
 func depthTag(id string) string {
 	if d := agent.SubAgentCallDepth(id); d > 0 {
 		return fmt.Sprintf("[depth %d] ", d)

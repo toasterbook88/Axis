@@ -757,6 +757,40 @@ func TestModelPendingToolResolved(t *testing.T) {
 	}
 }
 
+// Sibling sub-agents can reuse the same backend call id ("c1"); their
+// session-unique spawn-id prefixes keep the pending cards apart, and each
+// completion retires only its own card.
+func TestModelPendingToolsSiblingSubAgents(t *testing.T) {
+	m := NewModel(Options{Submit: func(TurnID, string) tea.Cmd { return nil }})
+	m = startTurnFor(t, m)
+	ids := []struct{ id, name string }{
+		{"sa-1/c1", "tool_alpha"},
+		{"sa-2/c1", "tool_bravo"},
+		{"sa-1/sa-3/c1", "tool_charlie"},
+		{"sa-2/sa-4/c1", "tool_delta"},
+	}
+	for _, c := range ids {
+		m = apply(m, ToolPendingMsg{Turn: 1, ID: c.id, Name: c.name})
+	}
+	for _, c := range ids {
+		if got := strings.Count(m.View(), c.name); got != 1 {
+			t.Fatalf("expected one pending row for %s, got %d:\n%s", c.id, got, m.View())
+		}
+	}
+	for i, c := range ids {
+		m = apply(m, ToolResolvedMsg{Turn: 1, ID: c.id})
+		view := m.View()
+		if strings.Contains(view, c.name) {
+			t.Fatalf("resolving %s left its card:\n%s", c.id, view)
+		}
+		for _, rest := range ids[i+1:] {
+			if !strings.Contains(view, rest.name) {
+				t.Fatalf("resolving %s also retired %s:\n%s", c.id, rest.id, view)
+			}
+		}
+	}
+}
+
 func TestModelPendingToolsFlushedOnTurnDone(t *testing.T) {
 	m := NewModel(Options{Submit: func(TurnID, string) tea.Cmd { return nil }})
 	m = startTurnFor(t, m)

@@ -52,14 +52,16 @@ type DailySessionLog struct {
 	base  *DailySessionLog
 	depth int
 	task  string
+	path  string
 	quiet func() bool
 }
 
 // childView returns the log a sub-agent at depth writes through. task is the
-// child's task path ("sync", "bg-3", "sync/bg-1"); quiet reports when the
-// child's records must be dropped (after Close, or after a fold gave up on
-// it). A nil log has a nil view.
-func (l *DailySessionLog) childView(depth int, task string, quiet func() bool) *DailySessionLog {
+// child's spawn id ("sa-3") and path the spawn ids from the root down to it
+// ("sa-1/sa-3"), which prefixes its call ids; quiet reports when the child's
+// records must be dropped (after Close, or after a fold gave up on it). A nil
+// log has a nil view.
+func (l *DailySessionLog) childView(depth int, task, path string, quiet func() bool) *DailySessionLog {
 	if l == nil {
 		return nil
 	}
@@ -67,7 +69,7 @@ func (l *DailySessionLog) childView(depth int, task string, quiet func() bool) *
 	if l.base != nil {
 		base = l.base
 	}
-	return &DailySessionLog{base: base, depth: depth, task: task, quiet: quiet}
+	return &DailySessionLog{base: base, depth: depth, task: task, path: path, quiet: quiet}
 }
 
 // OpenDailySessionLog creates dir at mode 0700 and returns a logger that
@@ -269,7 +271,7 @@ func (l *DailySessionLog) noteLive(tool sessionTool) {
 		}
 		tool.Depth = l.depth
 		tool.Task = l.task
-		tool.ID = l.task + "/" + tool.ID
+		tool.ID = l.path + "/" + tool.ID
 		l.base.noteLive(tool)
 		return
 	}
@@ -436,8 +438,7 @@ type sessionTool struct {
 	Error       string `json:"error,omitempty"`
 	Args        string `json:"args,omitempty"`
 	// Depth and Task are set on a sub-agent's records: its nesting depth
-	// and its task path ("sync", "bg-3", "sync/bg-1"). Root records omit
-	// both.
+	// and its spawn id ("sa-3"). Root records omit both.
 	Depth int    `json:"depth,omitempty"`
 	Task  string `json:"task,omitempty"`
 	// Decision is set on "approval" events: approved, approved_for_session,

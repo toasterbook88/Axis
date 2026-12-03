@@ -200,6 +200,15 @@ func (a *Agent) acquireSubAgent(async bool) error {
 	return nil
 }
 
+// nextSpawnID returns a session-unique sub-agent id from the root's counter.
+func (a *Agent) nextSpawnID() string {
+	root := a.top()
+	root.subMu.Lock()
+	defer root.subMu.Unlock()
+	root.spawnSeq++
+	return fmt.Sprintf("sa-%d", root.spawnSeq)
+}
+
 func (a *Agent) releaseSubAgent(async bool) {
 	root := a.top()
 	root.subMu.Lock()
@@ -347,8 +356,9 @@ func (s *backgroundTaskStore) waitTasks(ctx context.Context) bool {
 // It waits for them on ctx, the context the child was dispatched under. When
 // ctx ends first, the child's session is cancelled and the fold waits up to
 // closeWait more; a task that has not returned by then is dropped. Each task's
-// result follows the child's answer under "nested <parent-id>/<id>: <outcome>".
-func (a *Agent) foldNestedTasks(ctx context.Context, child *Agent, parentID string) string {
+// result follows the child's answer under "nested <spawn-id>/<id>: <outcome>",
+// where spawn-id is the child's own.
+func (a *Agent) foldNestedTasks(ctx context.Context, child *Agent, spawnID string) string {
 	store := child.backgroundTasks
 	if store == nil || len(store.snapshot()) == 0 {
 		return ""
@@ -365,7 +375,7 @@ func (a *Agent) foldNestedTasks(ctx context.Context, child *Agent, parentID stri
 	}
 	var b strings.Builder
 	for _, t := range store.snapshot() {
-		fmt.Fprintf(&b, "\nnested %s/%s: ", parentID, t.id)
+		fmt.Fprintf(&b, "\nnested %s/%s: ", spawnID, t.id)
 		if stopping[t.id] {
 			b.WriteString("stopping, may still be running, results dropped\n")
 			continue
@@ -391,9 +401,9 @@ func outcomeReason(e *SubAgentError) string {
 	return string(e.State)
 }
 
-// childCallPrefix matches the task segments a sub-agent's events carry in
-// front of a backend call id: "sync/" or "bg-N/", one per depth.
-var childCallPrefix = regexp.MustCompile(`^(?:sync|bg-[0-9]+)/`)
+// childCallPrefix matches the spawn-id segments a sub-agent's events carry
+// in front of a backend call id: "sa-N/", one per depth.
+var childCallPrefix = regexp.MustCompile(`^sa-[0-9]+/`)
 
 // SubAgentCallDepth reports how many sub-agent levels below the root a tool
 // call id comes from. A root call is depth 0. A surface uses it to indent or

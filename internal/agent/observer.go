@@ -232,9 +232,9 @@ func (a *Agent) emitNote(text string) {
 }
 
 // childObserver forwards a sync sub-agent's tool events to its parent's
-// observer for the current turn. Every call id gets the child's task prefix
-// ("sync/" or "bg-N/"), so a child's id never matches a root call id and
-// SubAgentCallDepth reads its depth back. Turn-level events stay with the
+// observer for the current turn. Every call id gets the child's spawn-id
+// prefix ("sa-N/"), so a child's id never matches a root call id or a
+// sibling's, and SubAgentCallDepth reads its depth back. Turn-level events stay with the
 // child: its turn count and stop reach the parent in the receipt.
 type childObserver struct {
 	inner  Observer

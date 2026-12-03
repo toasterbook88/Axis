@@ -22,16 +22,16 @@ import (
 func TestPipedObserverDepthTagAndNote(t *testing.T) {
 	var buf bytes.Buffer
 	o := &pipedToolObserver{w: &buf}
-	o.ToolCalled("sync/c1", "read_file", `{"path":"go.mod"}`)
-	o.ToolSucceeded("sync/bg-1/c2", "list_directory", "", 10, time.Millisecond)
+	o.ToolCalled("sa-1/c1", "read_file", `{"path":"go.mod"}`)
+	o.ToolSucceeded("sa-1/sa-2/c2", "list_directory", "", 10, time.Millisecond)
 	o.ToolCalled("c3", "spawn_subagent", "")
-	o.Note("sub-agent sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 6")
+	o.Note("sub-agent sa-1 sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 6")
 	got := buf.String()
 	for _, want := range []string{
 		"[depth 1] → read_file {\"path\":\"go.mod\"}\n",
 		"[depth 2] ✓ list_directory (1ms, 10 bytes)\n",
 		"\n→ spawn_subagent\n",
-		"⤷ sub-agent sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 6\n",
+		"⤷ sub-agent sa-1 sync | node: none (not set by parent) | scope: observe | depth: 1 | max_turns: 6\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
@@ -196,11 +196,11 @@ func TestPipedSyncChildStaysOffStdout(t *testing.T) {
 	if err := runOneShotPiped(context.Background(), a, "delegate", pipedRunOptions{Out: &stdout, ErrW: &stderr, Timeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if out := stdout.String(); strings.Contains(out, "child-only text") || strings.Contains(out, "sub-agent sync") || strings.Contains(out, "list_directory") {
+	if out := stdout.String(); strings.Contains(out, "child-only text") || strings.Contains(out, "sub-agent sa-1 sync") || strings.Contains(out, "list_directory") {
 		t.Fatalf("child output reached stdout:\n%s", out)
 	}
 	errOut := stderr.String()
-	for _, want := range []string{"⤷ sub-agent sync | node: none (", "[depth 1] → list_directory", "[depth 1] ✓ list_directory"} {
+	for _, want := range []string{"⤷ sub-agent sa-1 sync | node: none (", "[depth 1] → list_directory", "[depth 1] ✓ list_directory"} {
 		if !strings.Contains(errOut, want) {
 			t.Fatalf("stderr missing %q:\n%s", want, errOut)
 		}

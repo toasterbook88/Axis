@@ -73,9 +73,6 @@ func (r *ToolRegistry) registerSubAgent() {
 	)
 }
 
-// syncTaskID names a sync sub-agent in receipts, events and the session log.
-const syncTaskID = "sync"
-
 // dispatchSubagent builds and runs a scoped child agent for a spawn_subagent
 // tool call. The child shares the parent's backend (LLM) and the root's
 // approval state, starts at the parent's scope, and gets a fresh, focused
@@ -153,7 +150,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 		child := a.buildChildAgent(spec)
 		task.agent = child
 		a.backgroundTasks.add(task)
-		receipt := subAgentReceipt(task.id, true, target, scope, child.subAgentDepth, maxTurns, nil)
+		receipt := subAgentReceipt(child.spawnID, task.id, true, target, scope, child.subAgentDepth, maxTurns, nil)
 
 		go func() {
 			defer close(task.done)
@@ -165,7 +162,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 			defer child.sessionCancel()
 			runErr := child.Run(taskCtx, sa.Prompt)
 			answer, outcome := subAgentResult(taskCtx, child, runErr)
-			nested := a.foldNestedTasks(taskCtx, child, task.id)
+			nested := a.foldNestedTasks(taskCtx, child, child.spawnID)
 			o := child.LastRunOutcome()
 			to := bgTaskSucceeded
 			if taskCtx.Err() != nil {
@@ -179,7 +176,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 				to = bgTaskFailed
 			}
 			var out strings.Builder
-			out.WriteString(subAgentReceipt(task.id, true, target, scope, child.subAgentDepth, maxTurns, &o))
+			out.WriteString(subAgentReceipt(child.spawnID, task.id, true, target, scope, child.subAgentDepth, maxTurns, &o))
 			out.WriteByte('\n')
 			if outcome != nil {
 				if strings.TrimSpace(answer) != "" && to != bgTaskCancelled {
@@ -202,10 +199,9 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 	}
 
 	defer a.releaseSubAgent(false)
-	spec.TaskID = syncTaskID
 	child := a.buildChildAgent(spec)
 	if a.verbose {
-		a.emitNote(subAgentReceipt(syncTaskID, false, target, scope, child.subAgentDepth, maxTurns, nil))
+		a.emitNote(subAgentReceipt(child.spawnID, "", false, target, scope, child.subAgentDepth, maxTurns, nil))
 	}
 	// The child's session ends with the turn that runs it.
 	stop := context.AfterFunc(ctx, child.sessionCancel)
@@ -213,9 +209,9 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 	defer child.sessionCancel()
 	runErr := child.Run(ctx, sa.Prompt)
 	answer, outcome := subAgentResult(ctx, child, runErr)
-	nested := a.foldNestedTasks(ctx, child, syncTaskID)
+	nested := a.foldNestedTasks(ctx, child, child.spawnID)
 	o := child.LastRunOutcome()
-	receipt := subAgentReceipt(syncTaskID, false, target, scope, child.subAgentDepth, maxTurns, &o)
+	receipt := subAgentReceipt(child.spawnID, "", false, target, scope, child.subAgentDepth, maxTurns, &o)
 	if outcome != nil {
 		return "", &receiptError{receipt: receipt, nested: nested, err: outcome}
 	}
@@ -249,15 +245,16 @@ type subAgentTarget struct {
 	Reason string
 }
 
-// subAgentReceipt is the one line every spawn returns first. outcome is nil
-// for a receipt written before the child ran.
-func subAgentReceipt(id string, async bool, t subAgentTarget, scope ToolScope, depth, maxTurns int, outcome *RunOutcome) string {
+// subAgentReceipt is the one line every spawn returns first: the spawn id,
+// then the bg-N task id and "async", or "sync". outcome is nil for a receipt
+// written before the child ran.
+func subAgentReceipt(spawnID, taskID string, async bool, t subAgentTarget, scope ToolScope, depth, maxTurns int, outcome *RunOutcome) string {
 	var b strings.Builder
-	b.WriteString("sub-agent ")
+	b.WriteString("sub-agent " + spawnID + " ")
 	if async {
-		b.WriteString(id + " async")
+		b.WriteString(taskID + " async")
 	} else {
-		b.WriteString(syncTaskID)
+		b.WriteString("sync")
 	}
 	b.WriteString(" | node: ")
 	switch {
@@ -483,8 +480,12 @@ type childSpec struct {
 	// Async marks a child that runs after the spawning turn: it cannot
 	// prompt and has no display observer.
 	Async bool
-	// TaskID is "sync" or the child's bg-N id in its parent's store.
+	// TaskID is an async child's bg-N id in its parent's store; empty for a
+	// sync child.
 	TaskID string
+	// SpawnID is the child's session-unique id; empty takes the next one
+	// from the root's counter.
+	SpawnID string
 }
 
 // newChildRegistry builds a sub-agent's registry the way New builds the
@@ -526,8 +527,8 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 	if childTools == nil {
 		childTools = a.newChildRegistry(spec.Scope)
 	}
-	if spec.TaskID == "" {
-		spec.TaskID = syncTaskID
+	if spec.SpawnID == "" {
+		spec.SpawnID = a.nextSpawnID()
 	}
 
 	// Snapshot parent runners under lock so child construction does not race
@@ -541,9 +542,9 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 	// child a backend with the previous backend's trust classification.
 	parentClient, parentClass, parentBud := a.backendState()
 
-	taskPath := spec.TaskID
-	if a.taskPath != "" {
-		taskPath = a.taskPath + "/" + spec.TaskID
+	spawnPath := spec.SpawnID
+	if a.spawnPath != "" {
+		spawnPath = a.spawnPath + "/" + spec.SpawnID
 	}
 	sessionCtx, sessionCancel := context.WithCancel(a.sessionContext())
 	child := &Agent{
@@ -573,14 +574,15 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 		parent:          a,
 		spawnScope:      spec.Scope,
 		unattended:      spec.Async || a.unattended,
-		taskPath:        taskPath,
+		spawnID:         spec.SpawnID,
+		spawnPath:       spawnPath,
 		sessionCtx:      sessionCtx,
 		sessionCancel:   sessionCancel,
 	}
 	if !spec.Async && a.observer != nil {
-		child.observer = &childObserver{inner: a.observer, prefix: spec.TaskID + "/", quiet: child.quiet}
+		child.observer = &childObserver{inner: a.observer, prefix: spec.SpawnID + "/", quiet: child.quiet}
 	}
-	child.sessionLog = a.sessionLog.childView(child.subAgentDepth, taskPath, child.quiet)
+	child.sessionLog = a.sessionLog.childView(child.subAgentDepth, spec.SpawnID, spawnPath, child.quiet)
 	canDelegate := childTools.Visible("spawn_subagent")
 	child.conv.Append(chat.Message{Role: chat.RoleSystem, Content: buildSubAgentSystemPrompt(spec.Target, spec.SysExtra, canDelegate)})
 	child.conv.Append(chat.Message{Role: chat.RoleSystem, Content: visibleToolsMessage(childTools)})

@@ -134,9 +134,13 @@ type Agent struct {
 	// this one; both are nil on the root. A sub-agent reads approvals, the
 	// confirm func and the sub-agent count from root (peer_loop.go).
 	root, parent *Agent
-	// taskPath names a sub-agent in the session log and the parent's
-	// events: "sync" or "bg-N", one segment per depth ("sync/bg-1").
-	taskPath string
+	// spawnID is a sub-agent's session-unique id ("sa-N"), taken from the
+	// root's counter at spawn. It tags the sub-agent's events, session-log
+	// records, receipt and folded results.
+	spawnID string
+	// spawnPath is the spawn ids from the root down to this sub-agent
+	// ("sa-1/sa-3"). It prefixes the sub-agent's call ids.
+	spawnPath string
 	// spawnScope is the scope a sub-agent was built with: its parent's scope
 	// at spawn time. The child's effective scope is the lower of this and the
 	// root's current scope.
@@ -153,10 +157,12 @@ type Agent struct {
 	// discarded is set when a wait dropped this sub-agent's task: its late
 	// events and log records are ignored.
 	discarded atomic.Bool
-	// subMu guards the running sub-agent counts on the root.
+	// subMu guards the running sub-agent counts and the spawn counter on
+	// the root.
 	subMu                 sync.Mutex
 	runningSubAgents      int
 	runningAsyncSubAgents int
+	spawnSeq              int
 }
 
 // New creates an Agent from the given configuration.
