@@ -557,6 +557,8 @@ func TestSyncSiblingCallIDsStayDistinct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// readLogBytes reads the 2026-12-03 file, so the log must use that day.
+	log.now = func() time.Time { return time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC) }
 	obs := &recordingObserver{}
 	a := New(Config{
 		Backend: siblingBackend{}, MaxTurns: 4, MaxTokens: 100000, Output: io.Discard,
