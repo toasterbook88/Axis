@@ -1,6 +1,7 @@
 # Agent peer loop: reachable, scoped, placed sub-agents
 
-Date: 2026-11-28. Linear: DEA-32. Base: `ab2adcc` (v0.29.0).
+Date: 2026-11-28. Linear: DEA-32. Base: `ab2adcc` (v0.29.0). Status: implemented on
+`feat/agent-peer-loop`, on top of PR #695 (DEA-31), which sits on PR #687; diff reviews below.
 
 This spec amends the agent scope charter. Its two decisions were settled by the
 maintainer on 2026-11-28 with the recommended option A for both.
@@ -125,10 +126,11 @@ Options for the maintainer:
   `configureRegistry(r, registryConfig{Scope, EagerTools, DisableDeferral, ResultCap, MCP})`,
   and call it from `New` and `buildChildAgent`. The child's config comes from the parent's
   registry at spawn time.
-- `buildChildAgent` sets `child.autonomy` to the parent's mode. A sync child holds no
-  confirm of its own: it prompts through the root's current `a.confirm`, which
-  `SetAutonomy` rewraps on every mode change (`agent.go:206`, `:326`), so a mode change
-  reaches running children's prompts too. An async child's confirm is below.
+- `buildChildAgent` sets `child.autonomy` to the parent's mode. A sync child with no
+  async ancestor holds no confirm of its own: it prompts through the root's current
+  `a.confirm`, which `SetAutonomy` rewraps on every mode change (`agent.go:206`, `:326`),
+  so a mode change reaches running children's prompts too. The confirm of an async child
+  and of everything under it is below.
 - The child's registry shares the root's checkpointer, which today each registry makes
   for itself (`tools.go:76`). Every executor reads `r.checkpoints` at call time
   (`tools.go:1047`, `:1127`, `:1203`; `tools_p1.go:84`, `:130-139`), so setting the field in
@@ -164,9 +166,13 @@ Options for the maintainer:
   `-p` is stdout (`cmd/axis/agent.go:264`). The child's stream writer becomes `io.Discard`,
   since its answer already comes back as the tool result or task output. A sync child's
   events also go to the parent's observer for the current turn (`agent.go:362-376` swaps
-  sinks per turn), wrapped to tag each event with depth and task id. The wrapper prefixes
-  every child call id with `<task-id>/` (`sync/` for a sync child), so a child's id can
-  never match a root call id in the console transcript. An async child has no display
+  sinks per turn), wrapped to tag each event with depth and spawn id. Every spawn, sync or
+  async, at any depth, takes a spawn id `sa-N` from one counter on the root, so ids are
+  unique across the session. An async task keeps its `bg-N` id for `check_task`; the spawn
+  id is what tags events. The wrapper prefixes every child call id with `<spawn-id>/`, so
+  a child's id never matches a root call id or a sibling's, including concurrent sync
+  siblings in one round, in the console transcript, which resolves pending calls by id
+  alone (`internal/console/model.go:644-665`). An async child has no display
   observer, because the turn that spawned it may be over.
 - **A child writes tool records to the root's session log, never turn records.** The log
   keeps one turn counter and one answer and ceiling flag (`sessionlog.go:92-139`), so a
@@ -175,12 +181,16 @@ Options for the maintainer:
   gets a `childSessionLog` wrapper around the root's log. Its turn methods are no-ops; its
   tool and approval records are written with the root's current turn number and two new
   `sessionTool` fields, `depth` and `task` (`omitempty`, so root records are unchanged),
-  and the prefixed call id. The child's own turn count and stop reach the parent through
+  where `task` is the spawn id, and the prefixed call id. The child's own turn count and stop reach the parent through
   the receipt (D8).
-- **Async children never prompt.** A sync child runs inside the parent's turn, so its
-  prompts reach the operator the way the parent's do. An async child may still be running
-  after the turn ends, when the plain REPL is reading stdin (`cmd/axis/agent_repl.go:134-157`)
-  and a prompt would race it. So an async child's confirm is
+- **Nothing in an async subtree prompts.** A sync child of the root runs inside the
+  root's turn, so its prompts reach the operator the way the root's do. An async child may
+  still be running after the turn ends, when the plain REPL is reading stdin
+  (`cmd/axis/agent_repl.go:134-157`), and a prompt would race it. The same holds for every
+  descendant of an async child, whatever its own `async` argument: a sync grandchild of an
+  async child runs inside that child, not inside a root turn. So each agent carries an
+  `unattended` flag, set when it is spawned async or its parent is unattended. An
+  unattended agent's confirm is
   `autonomyConfirm(<root's current mode>, refuse)` (`autonomy.go:70-104`), with the mode
   read on every call so a `/autonomy` change applies to the next one: the mode's own
   auto-approvals and session approvals still run, and any call that would reach the
@@ -189,7 +199,7 @@ Options for the maintainer:
   what it needs approved. `--auto-approve` adds its threshold to the root's own confirm
   only (`agent.go:198-207`); an async child does not inherit it, so it refuses some calls
   the root would approve. That is intended: the flag answers prompts the operator would
-  see, and an async child's never reach the operator. Under default autonomy an async child cannot write; under edit
+  see, and an unattended agent's never reach the operator. Under default autonomy an async child cannot write; under edit
   or full it writes and runs low-risk commands unattended, within what the operator
   granted with that mode.
 - `consult_model` stays hidden in the child (no resolver, `tools.go:181-186`); a child
@@ -200,8 +210,11 @@ Options for the maintainer:
   matches the cap the code already enforces (`subagent.go:91`) and makes the prompt agree.
 - **At most 6 sub-agents run at once per session**, counted on the root across all
   depths, sync and async. A spawn at the cap is refused with "sub-agent limit reached (6
-  running); wait for a running one to end, using check_task, before spawning again; do
-  not retry this spawn now". No tool cancels a running sub-agent; that stays out of
+  running); wait for a running background one to end, using check_task, before spawning
+  again; do not retry this spawn now" while any background sub-agent runs, and with
+  "sub-agent limit reached (6 running, all waiting in this round); they return with it,
+  so finish this round before spawning again; do not retry this spawn now" when all six
+  are sync. No tool cancels a running sub-agent; that stays out of
   scope. 6 is `maxParallelTools` (`agent.go:19`), the most calls one round runs at
   once, so one round can still fan out fully. Claude Code caps running subagents at 20
   with the same no-retry error (Research).
@@ -305,17 +318,21 @@ Options for the maintainer:
   the last turn's tool calls turns into tool errors and a nil return at the ceiling
   (`agent.go:462-518`), so the error alone cannot be trusted here.
 - `func (a *Agent) Close() CloseReport` sets the root's `closed` flag, cancels
-  `sessionCtx` and waits up to 3 seconds (the console's own shutdown wait,
+  `sessionCtx` and every running task, and waits up to 3 seconds (the console's own shutdown wait,
   `cmd/axis/agent_console_startup.go:38`) for task goroutines to reach a terminal state.
   `CloseReport` holds two id lists. `Cancelled` lists tasks that reached `cancelled`
   inside the wait, so their goroutine has returned. `Stopping` lists tasks whose goroutine
   had not returned when the wait ended: the cancel was requested but not confirmed,
   because a backend call or tool that ignores its context can outlive any wait. Close
-  never reports a `Stopping` task as cancelled. A second call returns an empty report.
+  never reports a `Stopping` task as cancelled. `closed` silences only events and
+  session-log records; it does not gate task state. A task that returns during the wait
+  still records `running` to `cancelled`, which is what puts it in `Cancelled`. When the
+  wait ends, Close drops each task still running, so its state can no longer change, and
+  returns. A second call returns an empty report.
 - **After Close, a late task changes nothing in the session.** Every child checks its
   `sessionCtx` before each model request and each tool call, so a child that gets control
-  back stops at the next boundary. A task goroutine that returns after Close sees
-  `closed`, records no state change or result, and writes no event to the session log; a
+  back stops at the next boundary. A dropped task goroutine that returns later records no
+  state change or result, and writes no event to the session log; a
   child's stream writer is already `io.Discard` (D2). A tool call already running when
   Close fires can still finish its own side effect, such as a file write approved before
   Close; Close cannot stop it, and the `Stopping` line says the task may still be running.
@@ -344,8 +361,8 @@ Options for the maintainer:
   goroutine returned in that time folds as `cancelled`. One that did not folds as
   `stopping, may still be running, results dropped`, and its late result is dropped the
   way Close drops one: no state change, no session-log event. Then each task's result is appended to
-  the child's answer under a line `nested <parent-id>/<id>: <outcome>`, where
-  `<parent-id>` is the child's own task id, or `sync` for a sync child. Folded results
+  the child's answer under a line `nested <spawn-id>/<id>: <outcome>`, where
+  `<spawn-id>` is the child's own spawn id. Folded results
   carry no `check_task` hint, because each store numbers from `bg-1`
   (`async_tasks.go:138-143`) and the parent's `check_task` reads only its own store. This is the behavior the Claude Code docs give a subagent with background
   subagents (Research). No grandchild is left in a store nobody reads, and the root store
@@ -378,6 +395,11 @@ which is not on `main` yet, and DEA-31's spec
 Every error row starts with the receipt line (D8), then a newline, then the error text, so
 the parent sees where the child ran even when it failed. The no-invented-answer rule stays.
 
+Implementation note (2026-12-03): on DEA-31's branch, the base of this implementation,
+`SubAgentError` prefixes each error with its state and reason, so the ceiling row reads
+`failed: turn_ceiling: sub-agent stopped at its N-turn ceiling without a final answer; the
+parent must not invent one`. The text after the prefix is this table's.
+
 ### D8. The spawn receipt
 
 Every spawn returns, and verbose mode prints, one receipt line before anything else.
@@ -388,8 +410,8 @@ under `-p --verbose`.
 Illustrative values:
 
 ```text
-sub-agent bg-3 async | node: builder (named in brief) | scope: observe | depth: 1 | max_turns: 6
-sub-agent sync | node: worker-1 (placement suggests for go-build: allocatable_capacity, allocatable_ram = 7168MB) | scope: edit | depth: 1 | max_turns: 6 | outcome: answered 4/6
+sub-agent sa-4 bg-3 async | node: builder (named in brief) | scope: observe | depth: 1 | max_turns: 6
+sub-agent sa-5 sync | node: worker-1 (placement suggests for go-build: allocatable_capacity, allocatable_ram = 7168MB) | scope: edit | depth: 1 | max_turns: 6 | outcome: answered 4/6
 ```
 
 An async receipt line is followed by the existing return text unchanged, "Sub-agent task
@@ -528,6 +550,14 @@ running at once. The total per root turn is bounded only by `maxSubAgentDepth`,
   ends after the turn, the root log holds exactly one `turn.started` and one
   `turn.finished` per root turn, with the root's turn number and the root's stop; every
   child tool and approval record carries `depth` and `task`.
+- Two sync siblings spawned in one round, and a sync grandchild under each, whose stub
+  backends emit the same call id: the console shows four separate pending calls, each
+  resolves only its own, and the session log's `task` fields hold four distinct spawn ids.
+- An async child spawns a sync grandchild whose tool needs approval: under default
+  autonomy the grandchild's call is refused with no prompt, while the root waits on the
+  plain REPL's stdin; under edit autonomy its `write_file` runs with no prompt.
+- A cooperative async child under `Close()` records `cancelled` inside the wait and is
+  listed under `Cancelled`.
 - A root and a child that emit the same backend call id show as two separate calls in the
   console transcript and in the session log.
 - After `Close()` returns, every task is either terminal and listed under `Cancelled`, or
@@ -541,7 +571,7 @@ running at once. The total per root turn is bounded only by `maxSubAgentDepth`,
   stub as the grandchild, the turn returns within the 3-second bound and the fold reads
   `stopping, may still be running, results dropped`; the grandchild's late result changes
   nothing. The folded text is pinned:
-  `nested sync/bg-1: ...` with no `check_task` hint.
+  `nested sa-1/bg-1: ...` with no `check_task` hint.
 - An edit child writes a file, then the root's `undo_last` restores that write. A
   child's `todo init` leaves the root's list unchanged.
 - Under default autonomy the child's scope is observe, so a sync or async child's
@@ -552,7 +582,8 @@ running at once. The total per root turn is bounded only by `maxSubAgentDepth`,
   both run with no prompt.
   A plain-REPL test confirms no prompt is read while the REPL waits for input.
 - With 6 sub-agents running across depths, a seventh spawn is refused with the no-retry
-  text; after one finishes, a spawn succeeds.
+  text; after one finishes, a spawn succeeds. With six sync sub-agents running, the
+  refusal does not name `check_task`.
 - After the root drops from edit to observe, a running child's next round shows no edit
   tools in its `Defs()` and system message. A table over mode transitions (full to edit,
   edit to default, default to edit, edit to cluster to edit) checks the child's effective
@@ -745,3 +776,99 @@ Questions:
 - Is an async child's `autonomyConfirm` mode read at spawn or per call? Became D2: per call.
 - Does an async child keep the `--auto-approve` layer? Became D2: no, by design, because that flag answers prompts the operator would see.
 - External claims (Claude Code limits, A2A and MCP spellings) were not re-read by this reviewer, which had no network. Verified: the author read those pages before the first review; see Research links.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code `general-purpose`, given only `docs/superpowers/review-prompt.md` and its five inputs)
+Model: Anthropic Claude (fresh session, same family as the author)
+Base: b508bcb676f5dc8d4f18fa7e31b09ca834dcf49c
+Head: 427299ca3e79b7e40b8bf91c773ccb1efe00ac5d
+Date: 2026-12-03
+Verdict: revise
+
+1. [major] The derived turn ctx in `runLocked` learns of a non-standard caller ctx's cancel
+   asynchronously, so `TestRunStopDeadlineIsFailed` failed 17 to 21 of 50 runs at Head and 0 at
+   Base. Fixed in d042580: each round first checks the caller's ctx and stops as the stream
+   would; 0 failures in 100 hermetic runs of that test and `TestRunStopCancelledWhereverTheCancelLands`.
+2. [minor] A finished sub-agent's session ctx stayed registered under the root until Close, and
+   an async task kept its whole child. Fixed in d042580: both paths cancel the child's session
+   when it returns, and `settle` drops `task.agent`; `TestFinishedChildSessionEnds`.
+3. [minor] The docs left out the remote reads D1 defers, and current-state still said every
+   built-in is eager. Fixed in e107e3e.
+4. [minor] The `--verbose` receipt was dropped in the console, which has no `Note`. Fixed in
+   439007e: `console.Bridge` implements `NoteObserver` and shows it as a notice;
+   `TestBridgeNoteIsANotice`.
+5. [minor] Validation cases without tests. Fixed in d042580 for undo_last, todo isolation and
+   rule 3 over placement (`TestChildSharesCheckpointsNotTodo`, `TestSubAgentTargetRules`
+   "named node beats placement"). The plain-REPL case is declined: the REPL's prompt is the
+   root confirm (`StdinConfirm`, `agent.go:229-231`), and an async child never calls it
+   (`askConfirm`, `agent.go:327-331`); `TestChildMCPToolPromptsOnlyWhenAttended` and
+   `TestAsyncChildCannotAsk` count zero confirm calls from an async child.
+
+Questions:
+
+- Should D7's ceiling text follow DEA-31's base? became a spec note in e107e3e; the error carries
+  DEA-31's `failed: turn_ceiling:` prefix before D7's text.
+- Can a root spawn racing Close add a task after Close's snapshot? open: static, root spawns
+  run only inside a root `Run`, and every surface calls Close after `Run` returns
+  (`cmd/axis/agent.go` deferred summary, `tui.go`); such a task would still start under the
+  cancelled session ctx and end `cancelled`, only missing from the report line.
+- Should the cap refusal stop suggesting `check_task` when all six are sync children? became a
+  fix after the reviews: the root also counts running background sub-agents, the refusal
+  names `check_task` only while one runs, and `TestSubAgentRunningCapAllSync` pins the
+  all-sync text.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code `general-purpose`, given only `docs/superpowers/review-prompt.md` and its five inputs)
+Model: Anthropic Claude (fresh session, same family as the author, independent of the first)
+Base: b508bcb676f5dc8d4f18fa7e31b09ca834dcf49c
+Head: 427299ca3e79b7e40b8bf91c773ccb1efe00ac5d
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. [major] `TestRunStopDeadlineIsFailed` flaky (16 of 40 at Head), as diff review 1 finding 1.
+   Fixed in d042580.
+2. [minor] The `--verbose` receipt is dropped in the console, as diff review 1 finding 4.
+   Fixed in 439007e.
+3. [minor] A child's session ctx is never cancelled after a normal return, as diff review 1
+   finding 2. Fixed in d042580.
+4. [minor] Missing Validation tests (undo_last, todo, plain REPL, MCP-stub prompting). Fixed in
+   d042580 for undo_last, todo and the MCP stub; the plain-REPL case is declined as in diff
+   review 1 finding 5.
+
+Questions:
+
+- Can Close race a concurrent root spawn? open: as in diff review 1.
+- Does coverage still meet the gate? verified: for the changed package, run directly:
+  `go test -cover ./internal/agent/` reports 84.6% at Head and 84.1% at Base; the gated
+  packages are unchanged. The full `hack/coverage-check.sh` stops here on two failures that
+  also fail at Base (a root-user `/export` test and a proxied TLS test).
+- Does `verify-repo-truth.sh` pass? open: it needs GitHub API access and returns 403 in this
+  container at Base and Head.
+
+Kind: spec
+Reviewer: GitHub Copilot code review, posted on PR #688 (review 6176626164)
+Model: GitHub Copilot (model family not disclosed)
+Base: ab2adcc5429ba1025492eebc8dcfe7f6bc001ea4
+Head: 8c2043e61e38c6ca2f2175ec04ca6118c07c85ca
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. Major: an async child's sync grandchild prompted through the root's confirm and could race the
+   REPL's stdin after the turn ended. Fixed in 82afe9a on #688 (spec text): an `unattended` flag is
+   set on async spawns and inherited by every descendant, unattended agents use
+   `autonomyConfirm(<root mode>, refuse)`, and Validation adds an async-child to sync-grandchild
+   approval case. The code on this branch already behaved this way; the commit that records this
+   review adds the two grandchild tests to `TestAsyncChildCannotAsk`.
+2. Major: concurrent sync siblings all prefixed call ids with `sync/`, so equal backend ids
+   collided in the console, which resolves pending calls by id alone (`internal/console/model.go`,
+   `addPendingTool` / `removePendingTool`). Fixed in 82afe9a on #688 (spec text) and, on this
+   branch, in the commit that records this review: every spawn takes a session-unique `sa-N` id
+   from a root counter, used for call-id prefixes, the log's `task` field, fold labels and
+   receipts, with `TestSyncSiblingCallIDsStayDistinct` and
+   `TestModelPendingToolsSiblingSubAgents`.
+3. Major: Close set `closed` before its wait and the next bullet used it to drop a returning task's
+   state change, so cooperative tasks could not record `cancelled`. Fixed in 82afe9a on #688 (spec
+   text): D6 states that `closed` silences only events and session-log records, a task returning
+   during the wait still records `cancelled`, and Close drops tasks still running when the wait
+   ends. The code on this branch already gated `settle` on `dropped`, not `closed`;
+   `TestCloseCancelsSubAgents` covers the cooperative case.
