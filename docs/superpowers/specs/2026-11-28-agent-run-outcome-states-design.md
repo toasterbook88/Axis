@@ -1,10 +1,11 @@
 # `axis agent`: one set of state words for how every run ended
 
-Date: 2026-11-28. Status: proposed. Builds on the approved `-p` exit-code change (`RunStop`,
-`LastRunOutcome()`, exit codes 8 and 9, `axis agent -p --format json`), which is PR #687 and not on
-`main` yet. Linear DEA-31. Line references marked "main" are at `ab2adcc` (v0.29.0). Lines marked
+Date: 2026-11-28. Status: implemented on `feat/agent-run-outcome-states`, on top of PR #687; two
+diff reviews approved with changes, findings resolved (see Review). Builds on the approved `-p`
+exit-code change (`RunStop`, `LastRunOutcome()`, exit codes 8 and 9, `axis agent -p --format json`),
+which is PR #687 and not on `main` yet. Linear DEA-31. Line references marked "main" are at `ab2adcc` (v0.29.0). Lines marked
 "patch" are at `b997e3a`, the head of PR #687 (`feat/agent-p-exit-outcomes`) after the outcome redaction and library corrections were independently reviewed; later
-commits on #687 may shift them. This remains a proposed design until its prerequisite merges.
+commits on #687 may shift them. The implementation merges after its prerequisite.
 
 ## Problem
 
@@ -163,7 +164,9 @@ Two side effects read `decided`, never the context again:
   `answered` to `answer`, `turn_ceiling` to `max_turns`, `cancelled` to `canceled`, `failed` to
   `timeout` when `ctx.Err()` or `err` is a deadline and `error` otherwise. Today it decides from
   `runErr` and the ceiling flag (`sessionlog.go:127-139`, main). The words and the runbook don't
-  change; the log and `LastRunOutcome()` now agree on every run.
+  change; the log and `LastRunOutcome()` now agree on every run. When `Run` returned nil but the
+  decided stop is not `answered` (a last-round cancel or deadline), the record's error text is the
+  context's error text, so a `canceled` or `timeout` record is never blank.
 
 ### 3. `-p` keeps its values; the JSON gains `state` and `reason`
 
@@ -195,7 +198,7 @@ type SubAgentError struct {
 	Outcome RunOutcome
 	State   RunState // what the parent should report; failed for an empty answer
 	Reason  string
-	Err     error // the child's Run error, if any
+	Err     error // the child's Run error, or its context error when Run returned nil
 }
 
 func (e *SubAgentError) Unwrap() error { return e.Err }
@@ -211,8 +214,11 @@ func (e *SubAgentError) Unwrap() error { return e.Err }
 
 `State` is set by the dispatcher, not read from `Outcome.State()`, because an empty answer has
 outcome `answered` but no result. The two legacy texts stay byte for byte; only the two new cases
-lead with the state. `Unwrap` keeps `errors.Is(err, context.Canceled)` true for a parent that
-checks the tool error, as the `%w` text does today.
+lead with the state. `Err` is the child's `Run` error; when `Run` returned nil but the stop is
+`cancelled` or `failed` (a last-round cancel or deadline), it is the child context's error, the same
+rule section 3 uses for `-p`. So `Unwrap` keeps `errors.Is(err, context.Canceled)` true for a parent
+that checks the tool error, as the `%w` text does today, and a `failed` child never prints a nil
+cause.
 
 The async path (`subagent.go:125-139`, main) builds the same error. `backgroundTask` gains an
 `outcome *SubAgentError` field, which `finish` takes as an argument and sets under the task's
@@ -220,7 +226,8 @@ The async path (`subagent.go:125-139`, main) builds the same error. `backgroundT
 (`async_tasks.go:30-87`, main); both labels are kept as compat surfaces and `finish` still maps
 any error to `failed`. `formatTaskStatus` (`async_tasks.go:288-310`, main) adds one line after the
 first, `Outcome: <state> (<reason>, <turns>/<max_turns> turns)`, only for sub-agent tasks that
-ended without an answer. The first line, `Task <id>: <label>`, stays as it is.
+ended without an answer. When `Reason` is empty the line leaves it out:
+`Outcome: cancelled (1/2 turns)`. The first line, `Task <id>: <label>`, stays as it is.
 
 ### 5. A2A records cancelled
 
@@ -230,9 +237,13 @@ ended without an answer. The first line, `Task <id>: <label>`, stays as it is.
   the assignee may report, so a client can't mark its own task cancelled.
 - In `approveA2ATask`, after `runLiveGuarded` returns (`internal/api/server.go:700-702`, main), the
   result decides first. `res.OK && res.Error == ""` stays `completed` whatever happened to the
-  request context: the command ran and its effects are real. A non-OK result whose `r.Context()`
-  is cancelled is stored as `canceled`, with a status message saying the request ended before the
-  run finished. Every other result keeps today's `failed` rule in `persistA2ARun`.
+  request context: the command ran and its effects are real. A guard block (`res.Blocked`) stays
+  `failed` even when `r.Context()` is cancelled: the guard decided it on its own, and `canceled`
+  means the cancel ended the run. Any other non-OK result whose `r.Context()` is cancelled is stored
+  as `canceled`, with the status message `request ended before the run finished: <run error>`, so
+  the run's own error stays readable. Every other result keeps today's `failed` rule in
+  `persistA2ARun`. An executor can't tell a command that exits non-zero on its own at the moment of
+  the disconnect from one the disconnect killed; both read `canceled`.
 - The only client that can see `canceled` is `axis task status`, which reads a stored task later.
   It exits 4 on `canceled` with "task <id> is canceled" in both branches: json
   (`cmd/axis/task_delegate.go:301`, main) and text (`:350`, main). Today an unknown state there
@@ -286,8 +297,9 @@ patch) change to say the positional form exits 8 at the ceiling too.
   that `State`, `Reason` and exact `Error()` text; the async task's `check_task` output keeps its
   first line and adds the outcome line.
 - `internal/api`: an approve whose request context is cancelled while the run fails stores
-  `canceled`; one whose context is cancelled after an OK result stores `completed`; a normal failure
-  stores `failed`. `terminal_actor_test.go`: a client report of `canceled` is refused.
+  `canceled`; one whose context is cancelled after an OK result stores `completed`; one whose context
+  is cancelled after a guard block stores `failed`; a normal failure stores `failed`.
+  `terminal_actor_test.go`: a client report of `canceled` is refused.
 - `cmd/axis`: `axis task status` exits 4 on `canceled` in json and text; the positional one-shot
   exits 8 at the ceiling, 4 on a last-round cancel and on a last-round deadline, 0 on answer.
 - `go run hack/verify-specs.go`, `./hack/verify-specs-tests.sh`, `hack/verify-deadcode.sh`, `hack/verify-doc-facts.sh`, import tiers.
@@ -381,6 +393,43 @@ Questions:
 - Is the async `outcome` field race-free? Became a design change: section 4 has `finish` take the outcome and set it under the task's `mu`, the lock `formatTaskStatus` already reads under.
 - Should `-p` tell a timeout from a backend error in `reason`? open: the session log does and `state`/`reason` don't; left to the maintainer, since no supervisor asks for it yet.
 
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code, general-purpose agent given only review-prompt.md)
+Model: Anthropic Claude (same family as the author; fresh-context session)
+Base: fa31c03
+Head: 1439dd6
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. [minor] `docs/troubleshooting.md` still said exit 8 comes only from `-p`. Fixed in c53da5b.
+2. [minor] The spec's status line still said proposed. Fixed in c53da5b.
+
+Questions:
+- Is a guarded run that fails on its own (a safety block) while the client disconnects stored
+  `canceled`? became a change after review, on the maintainer's decision: a guard block stays
+  `failed` (section 5); `TestApproveA2ATaskStoresCanceled` covers it.
+- Should `-p`'s reason tell a timeout from a backend error? open: left to the maintainer, as above.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code, general-purpose agent given only review-prompt.md)
+Model: Anthropic Claude (same family as the author; fresh-context session, independent of the first)
+Base: fa31c03
+Head: 1439dd6
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. [minor] `docs/troubleshooting.md` exit-code row, as diff review 1 finding 1. Fixed in c53da5b.
+2. [minor] The spec's status line, as diff review 1 finding 2. Fixed in c53da5b. The "nothing is
+   implemented here" sentence stays: it describes the dated citation refresh, not the spec.
+
+Questions:
+- Does any reader of `check_task` output match the async sub-agent error text, which now reads
+  `[subagent error: sub-agent failed: <err>]`? verified: `grep -rn "subagent error"` finds only
+  the writer (`internal/agent/subagent.go:135`) and a test; section 4 asks for the same error.
+- Should the `--format` help name `state` and `reason`? Became a change: the help names them in
+  c53da5b.
+- Should `-p`'s reason tell a timeout from a backend error? open: left to the maintainer.
 
 ## Citation refresh (2026-11-28)
 
