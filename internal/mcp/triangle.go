@@ -79,7 +79,7 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	s.AddTool(
 		mcpproto.NewTool(
 			"triangle_heartbeat_lease",
-			mcpproto.WithDescription("Send a heartbeat for an active resource lease (extends TTL; real ledger write, not a delete)."),
+			mcpproto.WithDescription("Send a heartbeat for an active resource lease (extends TTL only; loads the ledger without reclaiming stale/expired siblings)."),
 			mcpproto.WithDestructiveHintAnnotation(false),
 			mcpproto.WithString(
 				"id",
@@ -224,7 +224,9 @@ func triangleHeartbeatLeaseTool(ctx context.Context, req mcpproto.CallToolReques
 	}
 	defer ledger.UnlockFile()
 
-	if err := ledger.Load(); err != nil {
+	// LoadReadOnly: do not reclaim unrelated stale/expired entries before the
+	// heartbeat write. Matches destructiveHint=false (TTL refresh only).
+	if err := ledger.LoadReadOnly(); err != nil {
 		return mcpproto.NewToolResultError(fmt.Sprintf("failed to load ledger: %v", err)), nil
 	}
 

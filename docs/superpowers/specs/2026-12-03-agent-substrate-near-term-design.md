@@ -87,8 +87,10 @@ External coding agents, MCP clients, and HTTP/A2A bots already have Axis surface
   runbook.
 - `triangle_request_lease` / `triangle_release_lease`:
   `WithDestructiveHintAnnotation(true)`. `triangle_heartbeat_lease`:
-  `WithDestructiveHintAnnotation(false)` (extends TTL; not a delete). Keep
-  descriptions honest that writes are real ledger state under advisory policy.
+  `WithDestructiveHintAnnotation(false)` (extends TTL; not a delete). Load
+  with `LoadReadOnly` before `Heartbeat` so a TTL refresh does not reclaim
+  unrelated stale/expired siblings. Keep descriptions honest that writes are
+  real ledger state under advisory policy.
 - Document dual placement tools in the substrate runbook (decision vs ranked
   simulate); do not merge them here.
 
@@ -211,7 +213,8 @@ rules once. Update golden/unit tests that decode these JSON shapes.
   `axis_tools` contains MCP names including the new tools and not HTTP-only
   `axis_execute`; simulate tool schema has no `cached` property;
   `triangle_request_lease` / `triangle_release_lease` DestructiveHint true;
-  `triangle_heartbeat_lease` DestructiveHint false.
+  `triangle_heartbeat_lease` DestructiveHint false and does not reclaim a
+  stale sibling (`LoadReadOnly` then `Heartbeat`).
 - `cmd/axis`: status / task place / task context JSON decode as `axis.output/v1`
   with prior payload under `data` (including `data.decision` on task place and
   `data.age` on aged cached task context); at least one row from the ok/status

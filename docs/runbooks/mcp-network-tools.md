@@ -43,7 +43,7 @@ go run ./cmd/axis mcp serve
 
 - Tool: `triangle_request_lease`
 - Tool: `triangle_release_lease`
-- Tool: `triangle_heartbeat_lease`
+- Tool: `triangle_heartbeat_lease` (TTL refresh only: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 
 Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/reservations.go` (2 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
 

@@ -39,7 +39,9 @@ CLI/HTTP/MCP fact plane instead.
   (`triangle_*_lease`). Lease tools mutate the real local ledger under advisory
   policy; they are not an execution bypass.
 - `list_reservations` / `inspect_reservation` read the ledger with
-  `LoadReadOnly` (no reclaim).
+  `LoadReadOnly` (no reclaim). `triangle_heartbeat_lease` also loads with
+  `LoadReadOnly` before writing the heartbeat so a TTL refresh does not
+  reclaim unrelated stale/expired siblings (`destructiveHint: false`).
 - `placement_decision` returns the selected node; `simulate_workload_plan`
   returns the ranked candidate list. Cache behavior is serve-time `--cached` /
   session cache — there is no per-call `cached` argument on simulate.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -102,6 +103,70 @@ func TestTriangleTools(t *testing.T) {
 	}
 	if relResult.IsError {
 		t.Fatalf("expected release success, got error result")
+	}
+}
+
+// Heartbeat must not reclaim unrelated stale siblings: destructiveHint=false
+// means TTL refresh only, so LoadReadOnly precedes Heartbeat.
+func TestTriangleHeartbeatLease_DoesNotReclaimStaleSibling(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	axisDir := filepath.Join(home, ".axis")
+	if err := os.MkdirAll(axisDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	stale := now.Add(-10 * time.Minute)
+	raw, err := json.MarshalIndent(map[string]any{
+		"entries": []map[string]any{
+			{
+				"id":             "lease-fresh",
+				"node":           "node-a",
+				"owner_exec_id":  "sess-fresh",
+				"owner_surface":  "test",
+				"ram_mb":         256,
+				"created_at":     now,
+				"last_heartbeat": now,
+				"description":    "active",
+			},
+			{
+				"id":             "lease-stale",
+				"node":           "node-a",
+				"owner_exec_id":  "sess-stale",
+				"owner_surface":  "test",
+				"ram_mb":         256,
+				"created_at":     stale,
+				"last_heartbeat": stale,
+				"description":    "stale sibling",
+			},
+		},
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(axisDir, "ledger.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	hbReq := mcpproto.CallToolRequest{}
+	hbReq.Params.Name = "triangle_heartbeat_lease"
+	hbReq.Params.Arguments = map[string]any{"id": "lease-fresh"}
+	res, err := triangleHeartbeatLeaseTool(context.Background(), hbReq)
+	if err != nil || res.IsError {
+		t.Fatalf("heartbeat: err=%v result=%v", err, res)
+	}
+
+	data, err := os.ReadFile(filepath.Join(axisDir, "ledger.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	if !strings.Contains(body, "lease-stale") {
+		t.Fatalf("stale sibling reclaimed by heartbeat: %s", body)
+	}
+	if !strings.Contains(body, "lease-fresh") {
+		t.Fatalf("fresh lease missing after heartbeat: %s", body)
 	}
 }
 
