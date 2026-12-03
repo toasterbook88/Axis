@@ -261,7 +261,7 @@ Head: e16cf469f5afaaf474016b4ffbc697048c8d166a
 Date: 2026-12-03
 Verdict: approve-with-changes
 
-1. Minor: committed tests never decode axis task context JSON and task-place test skips data.decision. Fixed in follow-up commit: added TestTaskContextJSONUsesAxisOutputV1, TestTaskContextCachedJSONIncludesAge, and data.decision assertion on no-fit.
+1. Minor: committed tests never decode axis task context JSON and task-place test skips data.decision. Fixed in 95ba7ccdcb2bc2dc628565bfe667eec60e3d45c9: added TestTaskContextJSONUsesAxisOutputV1, TestTaskContextCachedJSONIncludesAge, and data.decision assertion on no-fit.
 
 Questions:
 
@@ -277,10 +277,10 @@ Head: e16cf469f5afaaf474016b4ffbc697048c8d166a
 Date: 2026-12-03
 Verdict: approve-with-changes
 
-1. Major: aged task-context JSON was fresh with no readable age. Fixed in follow-up commit: ContextOutput.age from publicationAge; machine-output and spec updated.
+1. Major: aged task-context JSON was fresh with no readable age. Fixed in 95ba7ccdcb2bc2dc628565bfe667eec60e3d45c9: ContextOutput.age from publicationAge; machine-output and spec updated.
 
-2. Minor: JSON decode coverage short of task context and data on task place. Fixed in follow-up commit (same tests as review A).
+2. Minor: JSON decode coverage short of task context and data on task place. Fixed in 95ba7ccdcb2bc2dc628565bfe667eec60e3d45c9 (same tests as review A).
 
-3. Minor: refreshed event catalog omitted eight live events. Fixed in follow-up commit: hooks doc lists all twenty event constants.
+3. Minor: refreshed event catalog omitted eight live events. Fixed in 95ba7ccdcb2bc2dc628565bfe667eec60e3d45c9: hooks doc lists all twenty event constants.
 
-4. Minor: daemon publication_id binding removed from machine-output.md. Fixed in follow-up commit: restored under the daemon-status row.
+4. Minor: daemon publication_id binding removed from machine-output.md. Fixed in 95ba7ccdcb2bc2dc628565bfe667eec60e3d45c9: restored under the daemon-status row.
