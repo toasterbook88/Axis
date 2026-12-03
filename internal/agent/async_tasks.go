@@ -86,12 +86,6 @@ func (s bgTaskState) listLabel() string {
 	}
 }
 
-// snapshot returns the task's current state and captured output.
-func (t *backgroundTask) snapshot() (bgTaskState, string) {
-	st, output, _ := t.statusSnapshot()
-	return st, output
-}
-
 // statusSnapshot returns the state, output and sub-agent outcome under one lock.
 func (t *backgroundTask) statusSnapshot() (bgTaskState, string, *SubAgentError) {
 	t.mu.Lock()
