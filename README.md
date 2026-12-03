@@ -337,6 +337,7 @@ For a system-wide install, remove `/usr/local/bin/axis` with `sudo` instead.
 | [`docs/architecture.md`](docs/architecture.md) | Layered architecture reference |
 | [`docs/daemon-service.md`](docs/daemon-service.md) | launchd and systemd user service |
 | [`docs/troubleshooting.md`](docs/troubleshooting.md) | Common failures and fixes |
+| [`docs/runbooks/workflows-and-grok-gate.md`](docs/runbooks/workflows-and-grok-gate.md) | PR/CI vs advisory bots (Grok gate, Copilot, Cursor) |
 | [`nodes.example.yaml`](nodes.example.yaml) | Annotated cluster config |
 | [`docs/`](docs/) | Authority contracts (`authority-*.md`: reservation, secrets, execution, …) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
