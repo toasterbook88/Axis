@@ -211,10 +211,13 @@ Options for the maintainer:
 - **At most 6 sub-agents run at once per session**, counted on the root across all
   depths, sync and async. A spawn at the cap is refused with "sub-agent limit reached (6
   running); wait for a running background one to end, using check_task, before spawning
-  again; do not retry this spawn now" while any background sub-agent runs, and with
-  "sub-agent limit reached (6 running, all waiting in this round); they return with it,
-  so finish this round before spawning again; do not retry this spawn now" when all six
-  are sync. No tool cancels a running sub-agent; that stays out of
+  again; do not retry this spawn now" while the caller's own store holds a running
+  background sub-agent, because `check_task` reads only that store. When all six are sync
+  the text is "sub-agent limit reached (6 running, all waiting in this round); they return
+  with it, so finish this round before spawning again; do not retry this spawn now", and
+  when background sub-agents run but none is the caller's it is "sub-agent limit reached
+  (6 running, none of them background sub-agents you started); they end on their own, so
+  continue without spawning for now; do not retry this spawn now". No tool cancels a running sub-agent; that stays out of
   scope. 6 is `maxParallelTools` (`agent.go:19`), the most calls one round runs at
   once, so one round can still fan out fully. Claude Code caps running subagents at 20
   with the same no-retry error (Research).
@@ -329,6 +332,13 @@ Options for the maintainer:
   still records `running` to `cancelled`, which is what puts it in `Cancelled`. When the
   wait ends, Close drops each task still running, so its state can no longer change, and
   returns. A second call returns an empty report.
+- Close closes the root's task store in the same locked step that takes its running list,
+  before it cancels the session context, and the store refuses any task added after that.
+  A task that ends because of the session cancel is therefore still in the report. A `spawn_subagent` with `async` or a
+  `run_background` call that passed its session check before Close but adds its task after
+  is refused with "session closed": it releases its sub-agent slot, cancels its context and
+  starts nothing. So every task in the store after Close is in the report. A child's fold
+  closes the child's store the same way when it gives up waiting.
 - **After Close, a late task changes nothing in the session.** Every child checks its
   `sessionCtx` before each model request and each tool call, so a child that gets control
   back stops at the next boundary. A dropped task goroutine that returns later records no
@@ -583,7 +593,12 @@ running at once. The total per root turn is bounded only by `maxSubAgentDepth`,
   A plain-REPL test confirms no prompt is read while the REPL waits for input.
 - With 6 sub-agents running across depths, a seventh spawn is refused with the no-retry
   text; after one finishes, a spawn succeeds. With six sync sub-agents running, the
-  refusal does not name `check_task`.
+  refusal does not name `check_task`. At the cap, a child with none of its own background
+  sub-agents gets a refusal that does not name `check_task`, while the root and a child
+  with one of their own get the `check_task` text.
+- An async spawn and a `run_background` call each race `Close()` 300 times under `-race`:
+  each start is either refused with "session closed" or listed in the report, no task
+  changes state after Close returns, and the sub-agent counters return to zero.
 - After the root drops from edit to observe, a running child's next round shows no edit
   tools in its `Defs()` and system message. A table over mode transitions (full to edit,
   edit to default, default to edit, edit to cluster to edit) checks the child's effective
@@ -808,10 +823,9 @@ Questions:
 
 - Should D7's ceiling text follow DEA-31's base? became a spec note in e107e3e; the error carries
   DEA-31's `failed: turn_ceiling:` prefix before D7's text.
-- Can a root spawn racing Close add a task after Close's snapshot? open: static, root spawns
-  run only inside a root `Run`, and every surface calls Close after `Run` returns
-  (`cmd/axis/agent.go` deferred summary, `tui.go`); such a task would still start under the
-  cancelled session ctx and end `cancelled`, only missing from the report line.
+- Can a root spawn racing Close add a task after Close's snapshot? became a fix: the
+  maintainer's review reproduced it under `-race`, and the store now refuses adds after
+  Close (D6).
 - Should the cap refusal stop suggesting `check_task` when all six are sync children? became a
   fix after the reviews: the root also counts running background sub-agents, the refusal
   names `check_task` only while one runs, and `TestSubAgentRunningCapAllSync` pins the
@@ -837,7 +851,8 @@ Verdict: approve-with-changes
 
 Questions:
 
-- Can Close race a concurrent root spawn? open: as in diff review 1.
+- Can Close race a concurrent root spawn? became a fix after the maintainer's diff review
+  reproduced it; see diff review 1's question.
 - Does coverage still meet the gate? verified: for the changed package, run directly:
   `go test -cover ./internal/agent/` reports 84.6% at Head and 84.1% at Base; the gated
   packages are unchanged. The full `hack/coverage-check.sh` stops here on two failures that
@@ -872,3 +887,42 @@ Verdict: approve-with-changes
    during the wait still records `cancelled`, and Close drops tasks still running when the wait
    ends. The code on this branch already gated `settle` on `dropped`, not `closed`;
    `TestCloseCancelsSubAgents` covers the cooperative case.
+
+Kind: diff
+Reviewer: the maintainer's local Claude Code session, run against PR #696
+Model: Anthropic Claude (separate session, same family as the author)
+Base: 9e014f36075efbb8a684418a1aca69a9483d3d4a
+Head: e21e9325da5344671be8b5f42f634913ad6cc2f5
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. [major] Close could miss an async task: `cancelAndWait` took one snapshot of the store and
+   `add` had no closed check, so a `spawn_subagent` with `async` or a `run_background` call
+   that passed its session check could add its task after Close's snapshot. The task then
+   ran past Close and was missing from the report; reproduced in 2 of 300 runs under `-race`.
+   Fixed in a52cb94: the store closes in the same locked step that takes its running
+   list, `add` refuses afterwards, and both add sites return "session closed", release their
+   slot and cancel their context. `TestCloseRacingAsyncSpawn` and
+   `TestCloseRacingRunBackground` fail at Head (142 and 153 of 300 runs) and pass with the
+   fix; `TestClosedStoreRefusesNewTasks` covers the refusal path directly. The race test
+   also showed, in 1 of 6000 runs, a task that the session cancel ended before Close took
+   its list, which left it out of the report; Close now takes the list first.
+2. [minor] The cap refusal named `check_task` whenever any background sub-agent ran on the
+   root, so a child whose store held none was told to use a tool that cannot see them.
+   Fixed in a52cb94: the `check_task` text goes only to a caller whose own store holds a
+   running background sub-agent, and a caller with none gets a third text without it;
+   `TestSubAgentCapTextFollowsCallersStore`.
+3. [minor] `run_background` derives its task context from the tool call rather than the
+   session, so only Close's cancel stops it once the turn has ended. Declined: a follow-up;
+   with finding 1 fixed, Close cancels every such task it reports, and changing the context
+   changes when a background command ends, which is outside this PR.
+4. [minor] `-p --format json` has no field for sub-agents cancelled at Close; the report
+   reaches stderr only. Declined: a follow-up, since it is an output-schema change that
+   needs its own spec under AGENTS.md section 8.
+
+Questions:
+
+- Do spawn ids collide across siblings and depths? verified: by the review, which found no
+  collisions in the `sa-N` counter.
+- Does the change hold with a real model, real SSH, and quitting the console mid-turn by
+  hand? open: not run by the review or here; the two-node demo covers them.
