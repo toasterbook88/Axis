@@ -26,6 +26,14 @@ type backgroundTask struct {
 	state     bgTaskState    // guarded by mu; changed only via finish
 	outcome   *SubAgentError // guarded by mu; set by finish for a sub-agent that did not answer
 	cancel    context.CancelFunc
+	// done is closed when the task's goroutine returns. Close and a
+	// sub-agent's fold wait on it.
+	done chan struct{}
+	// dropped is set, under mu, when a wait gave up on the task: its late
+	// result changes nothing.
+	dropped bool
+	// agent is the sub-agent the task runs, nil for a shell task.
+	agent *Agent
 }
 
 // bgTaskState is the explicit lifecycle of a background task. It replaces the
@@ -34,20 +42,22 @@ type backgroundTask struct {
 //
 //	running --(runner returns nil)--> succeeded
 //	running --(runner returns err)--> failed
+//	running --(task context ended)--> cancelled
 //
-// succeeded and failed are terminal.
+// succeeded, failed and cancelled are terminal.
 type bgTaskState int
 
 const (
 	bgTaskRunning bgTaskState = iota
 	bgTaskSucceeded
 	bgTaskFailed
+	bgTaskCancelled
 )
 
 // bgTaskTransitions is the single source of truth for legal state changes.
 // A state with no entry is terminal.
 var bgTaskTransitions = map[bgTaskState][]bgTaskState{
-	bgTaskRunning: {bgTaskSucceeded, bgTaskFailed},
+	bgTaskRunning: {bgTaskSucceeded, bgTaskFailed, bgTaskCancelled},
 }
 
 // canTransition reports whether from -> to is a legal lifecycle change.
@@ -69,6 +79,8 @@ func (s bgTaskState) checkLabel() string {
 		return "completed"
 	case bgTaskFailed:
 		return "failed"
+	case bgTaskCancelled:
+		return "cancelled"
 	default:
 		return "running"
 	}
@@ -81,6 +93,8 @@ func (s bgTaskState) listLabel() string {
 		return "done"
 	case bgTaskFailed:
 		return "failed"
+	case bgTaskCancelled:
+		return "cancelled"
 	default:
 		return "running"
 	}
@@ -109,20 +123,48 @@ func (t *backgroundTask) finish(runErr error, outcome *SubAgentError) bool {
 	if runErr != nil {
 		to = bgTaskFailed
 	}
+	return t.settle(to, nil, outcome)
+}
+
+// settle appends output and moves a running task to its terminal state in
+// one step. It reports false, changing nothing, when the task already
+// finished or a wait dropped it.
+func (t *backgroundTask) settle(to bgTaskState, output []byte, outcome *SubAgentError) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.state.canTransition(to) {
+	if t.dropped || !t.state.canTransition(to) {
 		return false
 	}
+	t.output.Write(output)
 	t.state = to
 	t.outcome = outcome
 	return true
 }
 
-// appendOutput appends command output under the lock.
+// dropIfRunning marks a task that is still running as dropped and reports
+// whether it did. A dropped task's goroutine may still be running; its late
+// result is ignored, and so are the records and events of its sub-agent.
+func (t *backgroundTask) dropIfRunning() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.state != bgTaskRunning {
+		return false
+	}
+	t.dropped = true
+	if t.agent != nil {
+		t.agent.discarded.Store(true)
+	}
+	return true
+}
+
+// appendOutput appends command output under the lock. A dropped task takes
+// no more output.
 func (t *backgroundTask) appendOutput(p []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.dropped {
+		return
+	}
 	t.output.Write(p)
 }
 
@@ -211,11 +253,13 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 		node:      node,
 		startedAt: time.Now(),
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 	task.id = a.backgroundTasks.nextID()
 	a.backgroundTasks.add(task)
 
 	go func() {
+		defer close(task.done)
 		defer cancel()
 		var out string
 		var runErr error
@@ -229,6 +273,11 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 		}
 		if runErr != nil {
 			task.appendOutput(fmt.Appendf(nil, "\n[error: %s]\n", runErr.Error()))
+		}
+		if taskCtx.Err() != nil && ctx.Err() == nil {
+			// Cancelled by Close, not by the end of the dispatching call.
+			task.settle(bgTaskCancelled, nil, nil)
+			return
 		}
 		task.finish(runErr, nil)
 	}()
@@ -353,12 +402,12 @@ func (a *Agent) dispatchRunBackground(ctx context.Context, args json.RawMessage)
 		return "", fmt.Errorf("runOnNode runner unavailable; Layer 4 contract violation for remote background")
 	}
 	// Session-level block.
-	a.dispatchMu.Lock()
-	if a.blockAll {
-		a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	if a.top().blockAll {
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all tool execution for this session")
 	}
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Unlock()
 	// Safety gate + confirmation (mirrors run_shell's gating).
 	allowed, reason, score := a.safety(a0.Command)
 	forceConfirm := false
@@ -368,9 +417,9 @@ func (a *Agent) dispatchRunBackground(ctx context.Context, args json.RawMessage)
 			score = 80
 		}
 	}
-	a.dispatchMu.Lock()
-	needsConfirm := !a.sessionApproved["run_background"] || forceConfirm
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	needsConfirm := !a.top().sessionApproved["run_background"] || forceConfirm
+	a.top().dispatchMu.Unlock()
 	if needsConfirm {
 		desc := a0.Command
 		if a0.Node != "" {
@@ -380,22 +429,22 @@ func (a *Agent) dispatchRunBackground(ctx context.Context, args json.RawMessage)
 			desc = fmt.Sprintf("[OVERRIDE SAFETY - BLOCKED REASON: %s] %s", reason, desc)
 		}
 		decision := a.askConfirm(ctx, "run_background", desc, score)
-		a.dispatchMu.Lock()
+		a.top().dispatchMu.Lock()
 		switch decision {
 		case ConfirmNo:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 			return "", fmt.Errorf("operator declined to run background: %s", a0.Command)
 		case ConfirmAlways:
 			if !forceConfirm {
-				a.approveForSession("run_background")
+				a.top().approveForSession("run_background")
 			}
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		case ConfirmNever:
-			a.blockAll = true
-			a.dispatchMu.Unlock()
+			a.top().blockAll = true
+			a.top().dispatchMu.Unlock()
 			return "", fmt.Errorf("operator has blocked all tool execution for this session")
 		case ConfirmYes:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		}
 	}
 	return a.runBackgroundTask(ctx, a0)
@@ -430,7 +479,7 @@ func (r *ToolRegistry) registerBackgroundTools() {
 		},
 	)
 	r.add("check_task",
-		"Check the status and captured output of a background task started by run_background. Returns running/completed/failed plus the output so far. Optional wait_for (e.g. \"30s\") blocks up to that duration for completion before reporting. Read-only.",
+		"Check the status and captured output of a background task, such as an async sub-agent started by spawn_subagent with async=true. Returns running/completed/failed/cancelled plus the output so far. Optional wait_for (e.g. \"30s\") blocks up to that duration for completion before reporting. Read-only.",
 		json.RawMessage(`{
 			"type":"object",
 			"properties":{
@@ -444,7 +493,7 @@ func (r *ToolRegistry) registerBackgroundTools() {
 		},
 	)
 	r.add("list_background_tasks",
-		"List all background tasks in this session with their status (running/done/failed), node, elapsed time, and command. Read-only.",
+		"List all background tasks in this session, including async sub-agents, with their status (running/done/failed/cancelled), node, elapsed time, and command. Use it to recover a task id. Read-only.",
 		json.RawMessage(`{"type":"object","properties":{}}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			return "", fmt.Errorf("list_background_tasks must be dispatched through the agent")

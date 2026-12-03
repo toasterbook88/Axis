@@ -29,7 +29,7 @@ func TestSetModelConcurrentWithChildBuild(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			if child := a.buildChildAgent(1, "", ""); child == nil {
+			if child := a.buildChildAgent(childSpec{MaxTurns: 1}); child == nil {
 				t.Error("nil child")
 				return
 			}

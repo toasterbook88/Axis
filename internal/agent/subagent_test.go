@@ -203,7 +203,7 @@ func TestSpawnSubagentChildHasBackgroundTaskStore(t *testing.T) {
 			return "ok", nil
 		},
 	})
-	child := parent.buildChildAgent(2, "lab-5", "extra")
+	child := parent.buildChildAgent(childSpec{MaxTurns: 2, Target: "lab-5", SysExtra: "extra"})
 	if child.backgroundTasks == nil {
 		t.Fatal("buildChildAgent left backgroundTasks nil")
 	}
@@ -231,7 +231,7 @@ func TestBuildChildAgentHidesConsultModel(t *testing.T) {
 	parent.SetConsultResolver(func(context.Context, string) (ChatBackend, string, func(), error) {
 		return &blindSeat{}, "seat-a", nil, nil
 	})
-	child := parent.buildChildAgent(1, "", "")
+	child := parent.buildChildAgent(childSpec{MaxTurns: 1})
 	if child.tools == nil {
 		t.Fatal("child has no tool registry")
 	}
@@ -249,7 +249,7 @@ func TestBuildChildAgentInheritsDryRunAndEvidenceFlags(t *testing.T) {
 		DryRun:                  true,
 		AllowRawCommandEvidence: true,
 	})
-	child := parent.buildChildAgent(2, "lab-5", "extra")
+	child := parent.buildChildAgent(childSpec{MaxTurns: 2, Target: "lab-5", SysExtra: "extra"})
 	if !child.dryRun {
 		t.Fatal("child dryRun should inherit parent --dry-run")
 	}
@@ -262,7 +262,7 @@ func TestBuildChildAgentInheritsDryRunAndEvidenceFlags(t *testing.T) {
 		Output:      io.Discard,
 		ToolContext: NewToolContext(&RuntimeView{}, nil),
 	})
-	child2 := parent2.buildChildAgent(1, "", "")
+	child2 := parent2.buildChildAgent(childSpec{MaxTurns: 1})
 	if child2.dryRun || child2.allowRawCommandEvidence {
 		t.Fatalf("child2 unexpectedly true: dryRun=%v evidence=%v", child2.dryRun, child2.allowRawCommandEvidence)
 	}
@@ -287,7 +287,7 @@ func TestFinalAssistantText(t *testing.T) {
 }
 
 func TestBuildSubAgentSystemPromptMentionsTarget(t *testing.T) {
-	s := buildSubAgentSystemPrompt("foundry", "extra context here")
+	s := buildSubAgentSystemPrompt("foundry", "extra context here", false)
 	for _, want := range []string{"extra context here", "sub-agent", `target node is "foundry"`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("prompt missing %q: %q", want, s)

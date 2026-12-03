@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -103,9 +104,13 @@ func TestSubAgentOutcomeTable(t *testing.T) {
 			defer cancel()
 			parent := subAgentParent(&roundBackend{step: tc.step(cancel)})
 			out, err := parent.dispatchSubagent(ctx, spawnArgs(t, false))
+			// Every result starts with the receipt line (D8), then the answer or
+			// the error text.
 			if tc.text == "" {
-				if err != nil || out != tc.answer {
-					t.Fatalf("out=%q err=%v, want the answer", out, err)
+				receipt, answer, _ := strings.Cut(out, "\n")
+				if err != nil || answer != tc.answer || !strings.HasPrefix(receipt, "sub-agent sync | ") ||
+					!strings.HasSuffix(receipt, " | outcome: answered 1/2") {
+					t.Fatalf("out=%q err=%v, want receipt then the answer", out, err)
 				}
 				return
 			}
@@ -119,8 +124,12 @@ func TestSubAgentOutcomeTable(t *testing.T) {
 			if se.State != tc.state || se.Reason != tc.reason {
 				t.Fatalf("state=%q reason=%q, want %q %q", se.State, se.Reason, tc.state, tc.reason)
 			}
-			if err.Error() != tc.text {
-				t.Fatalf("text = %q\nwant   %q", err.Error(), tc.text)
+			receipt, text, _ := strings.Cut(err.Error(), "\n")
+			if text != tc.text {
+				t.Fatalf("text = %q\nwant   %q", text, tc.text)
+			}
+			if want := fmt.Sprintf(" | outcome: %s %d/%d", se.Outcome.Stop, se.Outcome.Turns, se.Outcome.MaxTurns); !strings.HasPrefix(receipt, "sub-agent sync | ") || !strings.HasSuffix(receipt, want) {
+				t.Fatalf("receipt = %q, want sub-agent sync ...%s", receipt, want)
 			}
 			if tc.cause != nil && !errors.Is(err, tc.cause) {
 				t.Fatalf("errors.Is(err, %v) = false", tc.cause)
@@ -179,7 +188,8 @@ func TestSubAgentAsyncOutcomeLine(t *testing.T) {
 		task.cancel()
 		task = waitTask(t, parent, "bg-1")
 		lines := strings.Split(formatTaskStatus(task), "\n")
-		if lines[0] != "Task bg-1: failed" || !strings.HasPrefix(lines[1], "Outcome: cancelled (") {
+		// D6: a cancelled async child ends in its own terminal state.
+		if lines[0] != "Task bg-1: cancelled" || !strings.HasPrefix(lines[1], "Outcome: cancelled (") {
 			t.Fatalf("status lines: %q", lines[:2])
 		}
 	})

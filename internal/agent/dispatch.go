@@ -125,6 +125,9 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 		a.noteScopeRefused(name)
 		return "", fmt.Errorf("tool %q is not available in this mode", name)
 	}
+	if err := a.loweredScopeError(name); err != nil {
+		return "", err
+	}
 
 	// 2. Validate JSON arguments.
 	if len(args) > 0 && !json.Valid(args) {
@@ -141,9 +144,9 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 	}
 
 	if clusterTools[name] && a.toolContext != nil && a.toolContext.Reload != nil {
-		a.dispatchMu.Lock()
+		a.top().dispatchMu.Lock()
 		err := a.toolContext.ReloadCurrent(ctx)
-		a.dispatchMu.Unlock()
+		a.top().dispatchMu.Unlock()
 		if err != nil {
 			return "", fmt.Errorf("failed to refresh cluster runtime context: %w", err)
 		}
@@ -197,10 +200,10 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 	// and the sessionApproved/blockAll state are race-free. The expensive tool
 	// execution below runs unlocked so independent calls stay parallel.
 	if !a.ToolAutoApproved(name) {
-		a.dispatchMu.Lock()
-		approved := a.sessionApproved[name]
-		blocked := a.blockAll
-		a.dispatchMu.Unlock()
+		a.top().dispatchMu.Lock()
+		approved := a.top().sessionApproved[name]
+		blocked := a.top().blockAll
+		a.top().dispatchMu.Unlock()
 		// "Never" blocks the session even for a tool approved "always"
 		// earlier. Check it before the per-tool approval, as the shell, node
 		// and fleet paths do.
@@ -258,20 +261,20 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 				description = withSafetyWhy(unratedMCPWhy, description)
 			}
 			decision := a.askConfirm(ctx, name, description, 0)
-			a.dispatchMu.Lock()
+			a.top().dispatchMu.Lock()
 			switch decision {
 			case ConfirmNo:
-				a.dispatchMu.Unlock()
+				a.top().dispatchMu.Unlock()
 				return "", fmt.Errorf("operator declined to execute tool: %s", name)
 			case ConfirmAlways:
-				a.approveForSession(name)
-				a.dispatchMu.Unlock()
+				a.top().approveForSession(name)
+				a.top().dispatchMu.Unlock()
 			case ConfirmNever:
-				a.blockAll = true
-				a.dispatchMu.Unlock()
+				a.top().blockAll = true
+				a.top().dispatchMu.Unlock()
 				return "", fmt.Errorf("operator has blocked all tool execution for this session")
 			case ConfirmYes:
-				a.dispatchMu.Unlock()
+				a.top().dispatchMu.Unlock()
 			}
 		}
 	}
@@ -348,12 +351,12 @@ func (a *Agent) dispatchShell(ctx context.Context, args json.RawMessage) (string
 	}
 
 	// Session-level block.
-	a.dispatchMu.Lock()
-	if a.blockAll {
-		a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	if a.top().blockAll {
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all shell commands for this session")
 	}
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Unlock()
 
 	allowed, reason, safetyScore, cmdToRun, err := a.shellSafety(sa.Command, sa.Cwd) // command and cwd, before confirmation
 	if err != nil {
@@ -367,9 +370,9 @@ func (a *Agent) dispatchShell(ctx context.Context, args json.RawMessage) (string
 		}
 	}
 	// Confirmation (unless auto-approved or session-level always, and not safety-blocked), serialized across dispatches.
-	a.dispatchMu.Lock()
-	needsConfirm := !a.sessionApproved["run_shell"] || forceConfirm
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	needsConfirm := !a.top().sessionApproved["run_shell"] || forceConfirm
+	a.top().dispatchMu.Unlock()
 	if needsConfirm {
 		promptDesc := sa.Command
 		if sa.Cwd != "" {
@@ -379,25 +382,25 @@ func (a *Agent) dispatchShell(ctx context.Context, args json.RawMessage) (string
 			promptDesc = fmt.Sprintf("[OVERRIDE SAFETY - BLOCKED REASON: %s] %s", reason, promptDesc)
 		}
 		decision := a.askConfirm(ctx, "run_shell", withSafetyWhy(reason, promptDesc), safetyScore)
-		a.dispatchMu.Lock()
+		a.top().dispatchMu.Lock()
 		switch decision {
 		case ConfirmNo:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 			if forceConfirm {
 				return "", fmt.Errorf("operator declined to execute safety-blocked command: %s (safety block: %s)", sa.Command, reason)
 			}
 			return "", fmt.Errorf("operator declined to execute: %s", sa.Command)
 		case ConfirmAlways:
 			if !forceConfirm {
-				a.approveForSession("run_shell")
+				a.top().approveForSession("run_shell")
 			}
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		case ConfirmNever:
-			a.blockAll = true
-			a.dispatchMu.Unlock()
+			a.top().blockAll = true
+			a.top().dispatchMu.Unlock()
 			return "", fmt.Errorf("operator has blocked all shell commands for this session")
 		case ConfirmYes:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 			// proceed
 		}
 	}
@@ -435,12 +438,12 @@ func (a *Agent) dispatchRunOnNode(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("run_on_node runner not configured; node commands must use guarded execution")
 	}
 
-	a.dispatchMu.Lock()
-	if a.blockAll {
-		a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	if a.top().blockAll {
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all tool execution for this session")
 	}
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Unlock()
 
 	allowed, reason, safetyScore := a.safety(a0.Command)
 	forceConfirm := false
@@ -451,34 +454,34 @@ func (a *Agent) dispatchRunOnNode(ctx context.Context, args json.RawMessage) (st
 		}
 	}
 
-	a.dispatchMu.Lock()
-	needsConfirm := !a.sessionApproved["run_on_node"] || forceConfirm
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	needsConfirm := !a.top().sessionApproved["run_on_node"] || forceConfirm
+	a.top().dispatchMu.Unlock()
 	if needsConfirm {
 		promptDesc := fmt.Sprintf("[on %s] %s", a0.Node, a0.Command)
 		if forceConfirm {
 			promptDesc = fmt.Sprintf("[OVERRIDE SAFETY - BLOCKED REASON: %s] %s", reason, promptDesc)
 		}
 		decision := a.askConfirm(ctx, "run_on_node", withSafetyWhy(reason, promptDesc), safetyScore)
-		a.dispatchMu.Lock()
+		a.top().dispatchMu.Lock()
 		switch decision {
 		case ConfirmNo:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 			if forceConfirm {
 				return "", fmt.Errorf("operator declined to execute safety-blocked command on %s: %s (safety block: %s)", a0.Node, a0.Command, reason)
 			}
 			return "", fmt.Errorf("operator declined to execute on %s: %s", a0.Node, a0.Command)
 		case ConfirmAlways:
 			if !forceConfirm {
-				a.approveForSession("run_on_node")
+				a.top().approveForSession("run_on_node")
 			}
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		case ConfirmNever:
-			a.blockAll = true
-			a.dispatchMu.Unlock()
+			a.top().blockAll = true
+			a.top().dispatchMu.Unlock()
 			return "", fmt.Errorf("operator has blocked all tool execution for this session")
 		case ConfirmYes:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		}
 	}
 
@@ -500,12 +503,12 @@ func (a *Agent) dispatchFleetExec(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("fleet_exec runner not configured; fleet commands must use guarded execution")
 	}
 
-	a.dispatchMu.Lock()
-	if a.blockAll {
-		a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	if a.top().blockAll {
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all tool execution for this session")
 	}
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Unlock()
 
 	// Safety check on command
 	allowed, reason, safetyScore := a.safety(a0.Command)
@@ -556,34 +559,34 @@ func (a *Agent) dispatchFleetExec(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("fleet_exec: no target nodes found in snapshot or config")
 	}
 
-	a.dispatchMu.Lock()
-	needsConfirm := !a.sessionApproved["fleet_exec"] || forceConfirm
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	needsConfirm := !a.top().sessionApproved["fleet_exec"] || forceConfirm
+	a.top().dispatchMu.Unlock()
 	if needsConfirm {
 		promptDesc := fmt.Sprintf("[on %d nodes: %s] %s", len(targetNodes), strings.Join(targetNodes, ", "), a0.Command)
 		if forceConfirm {
 			promptDesc = fmt.Sprintf("[OVERRIDE SAFETY - BLOCKED REASON: %s] %s", reason, promptDesc)
 		}
 		decision := a.askConfirm(ctx, "fleet_exec", withSafetyWhy(reason, promptDesc), safetyScore)
-		a.dispatchMu.Lock()
+		a.top().dispatchMu.Lock()
 		switch decision {
 		case ConfirmNo:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 			if forceConfirm {
 				return "", fmt.Errorf("operator declined safety-blocked fleet command: %s (%s)", a0.Command, reason)
 			}
 			return "", fmt.Errorf("operator declined fleet execution: %s", a0.Command)
 		case ConfirmAlways:
 			if !forceConfirm {
-				a.approveForSession("fleet_exec")
+				a.top().approveForSession("fleet_exec")
 			}
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		case ConfirmNever:
-			a.blockAll = true
-			a.dispatchMu.Unlock()
+			a.top().blockAll = true
+			a.top().dispatchMu.Unlock()
 			return "", fmt.Errorf("operator has blocked all tool execution for this session")
 		case ConfirmYes:
-			a.dispatchMu.Unlock()
+			a.top().dispatchMu.Unlock()
 		}
 	}
 
@@ -655,12 +658,12 @@ func (a *Agent) dispatchRunTask(ctx context.Context, args json.RawMessage) (stri
 	}
 
 	// 3. Check session-level block.
-	a.dispatchMu.Lock()
-	if a.blockAll {
-		a.dispatchMu.Unlock()
+	a.top().dispatchMu.Lock()
+	if a.top().blockAll {
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all tool execution for this session")
 	}
-	a.dispatchMu.Unlock()
+	a.top().dispatchMu.Unlock()
 
 	// 4. Construct context and request for PrepareGuardedExecution.
 	view := a.toolContext.GetView()
@@ -728,17 +731,17 @@ func (a *Agent) dispatchRunTask(ctx context.Context, args json.RawMessage) (stri
 	// this turn must wait on, and Autonomy() needs the lock to paint/mutate
 	// itself while the prompt is open. Same pattern as dispatchShell.
 	decision := a.askConfirm(ctx, "axis_run_task", withSafetyWhy(prepared.Result.BlockReason, promptDesc), prepared.Result.DumbScore)
-	a.dispatchMu.Lock()
+	a.top().dispatchMu.Lock()
 	switch decision {
 	case ConfirmNo:
-		a.dispatchMu.Unlock()
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator declined to execute: %s", prepared.Command)
 	case ConfirmNever:
-		a.blockAll = true
-		a.dispatchMu.Unlock()
+		a.top().blockAll = true
+		a.top().dispatchMu.Unlock()
 		return "", fmt.Errorf("operator has blocked all tool execution for this session")
 	case ConfirmAlways, ConfirmYes:
-		a.dispatchMu.Unlock()
+		a.top().dispatchMu.Unlock()
 		// Proceed. For axis_run_task, ConfirmAlways does not bypass future run_task prompts.
 	}
 

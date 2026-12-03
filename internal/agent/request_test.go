@@ -383,9 +383,10 @@ func TestForcedCompactionSkipsLoneSummary(t *testing.T) {
 func TestNoCompactionThrashAtSmallBudget(t *testing.T) {
 	var out bytes.Buffer
 	b := &budgetBackend{summary: strings.Repeat("s", 3000)}
-	a := newRoundAgent(t, 8192, AutonomyFull, b, &out)
+	a := newRoundAgent(t, 8900, AutonomyFull, b, &out)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	// The fixed part (about 6,500 tokens) is over 70% of U (7,168), so the
+	// The fixed part (about 7,250 tokens with the deferred-tool bridge) is
+	// over 70% of U (7,787), so the
 	// trigger is true every round. Compaction first runs at round 17, once
 	// enough is freeable; its 750-token summary alone passes the 10% guard,
 	// so counting it would compact again on every later round.

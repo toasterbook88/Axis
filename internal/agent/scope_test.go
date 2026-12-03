@@ -56,13 +56,13 @@ func TestObserveDefsHideProhibitedTools(t *testing.T) {
 			t.Errorf("observe defs missing %s", want)
 		}
 	}
-	for _, hidden := range []string{"spawn_subagent", "fleet_exec", "run_on_node", "remote_write_file", "run_shell", "axis_run_task", "write_file", "run_background", "undo_last"} {
+	for _, hidden := range []string{"remote_tail_logs", "fleet_exec", "run_on_node", "remote_write_file", "run_shell", "axis_run_task", "write_file", "run_background", "undo_last"} {
 		if containsName(names, hidden) {
 			t.Errorf("observe defs advertised %s: %v", hidden, names)
 		}
 	}
 	prompt := VisibleToolPrompt(names)
-	if strings.Contains(prompt, "spawn_subagent") || strings.Contains(prompt, "fleet: 10/10") {
+	if strings.Contains(prompt, "remote_tail_logs") || strings.Contains(prompt, "fleet: 10/10") {
 		t.Fatalf("prompt leaked a hidden name or fleet fraction: %s", prompt)
 	}
 }
@@ -77,7 +77,7 @@ func TestEditScopeAddsWriteTools(t *testing.T) {
 		}
 	}
 	// Edit does NOT reveal the guarded-exec tools.
-	for _, hidden := range []string{"run_shell", "axis_run_task", "spawn_subagent"} {
+	for _, hidden := range []string{"run_shell", "axis_run_task", "remote_tail_logs"} {
 		if containsName(names, hidden) {
 			t.Fatalf("edit defs advertised a guarded-exec or never tool: %v", names)
 		}
@@ -95,7 +95,7 @@ func TestExecScopeAddsGuardedExec(t *testing.T) {
 			t.Fatalf("exec defs missing %s: %v", want, names)
 		}
 	}
-	for _, hidden := range []string{"fleet_exec", "run_on_node", "spawn_subagent"} {
+	for _, hidden := range []string{"fleet_exec", "run_on_node", "remote_tail_logs"} {
 		if containsName(names, hidden) {
 			t.Fatalf("exec defs advertised a never tool: %v", names)
 		}
@@ -138,7 +138,7 @@ func TestGuardedExecTierRevealsRejectsDirectRouteDirectly(t *testing.T) {
 // hard-denies the never set — no path reaches those executors.
 func TestNeverSetDeniedOnDirectPath(t *testing.T) {
 	r := NewToolRegistry(NewToolContext(&RuntimeView{}, nil))
-	for _, name := range []string{"spawn_subagent", "fleet_exec", "run_on_node", "remote_write_file", "run_background"} {
+	for _, name := range []string{"remote_tail_logs", "fleet_exec", "run_on_node", "remote_write_file", "run_background"} {
 		_, err := r.Execute(context.Background(), name, json.RawMessage(`{}`))
 		if err == nil || !strings.Contains(err.Error(), "not available in this mode") {
 			t.Errorf("Execute(%q) = %v, want hard-deny", name, err)
@@ -175,8 +175,8 @@ func TestUnknownNameFailsClosed(t *testing.T) {
 	}
 
 	// A grant cannot resurrect a never-set name.
-	r.allowExtra("spawn_subagent")
-	if r.Visible("spawn_subagent") {
+	r.allowExtra("fleet_exec")
+	if r.Visible("fleet_exec") {
 		t.Fatal("allowExtra must not override the never set")
 	}
 
@@ -334,7 +334,7 @@ func TestVisibleToolPromptScopeAware(t *testing.T) {
 	if !strings.Contains(obsPrompt, "/autonomy edit") || !strings.Contains(obsPrompt, "/autonomy full") {
 		t.Errorf("observe prompt missing autonomy elevation hints: %s", obsPrompt)
 	}
-	for _, never := range []string{"spawn_subagent", "fleet_exec", "run_on_node"} {
+	for _, never := range []string{"remote_tail_logs", "fleet_exec", "run_on_node"} {
 		if strings.Contains(obsPrompt, never) {
 			t.Errorf("observe prompt leaked never tool %q: %s", never, obsPrompt)
 		}
