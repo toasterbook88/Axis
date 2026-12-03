@@ -148,7 +148,7 @@ effective headroom → TurboQuant → unified memory → pressure → model warm
 
 Exit codes (`cmd/axis/exit.go`): 0 `ExitOK` · 1 `ExitErrGeneric` · 2 `ExitErrConfigLoad` ·
 3 `ExitErrNoNodesFit` · 4 `ExitErrCommandFail` · 5 `ExitErrContextWrite` · 6 `ExitErrIO` · 7 `ExitErrModelUnlisted` ·
-8 `ExitErrAgentTurnCeiling` · 9 `ExitErrAgentNeedsInput` (both `axis agent -p` only).
+8 `ExitErrAgentTurnCeiling` (`axis agent` one-shot) · 9 `ExitErrAgentNeedsInput` (`axis agent -p` only).
 
 ## 6. Configuration and state
 

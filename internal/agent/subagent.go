@@ -124,18 +124,17 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 
 		go func() {
 			defer cancel()
-			err := child.Run(taskCtx, sa.Prompt)
-			answer := finalAssistantText(child.conv)
-			if err == nil && strings.TrimSpace(answer) == "" {
-				err = subAgentNoAnswerError()
-			}
+			runErr := child.Run(taskCtx, sa.Prompt)
+			answer, outcome := subAgentResult(taskCtx, child, runErr)
 			if strings.TrimSpace(answer) != "" {
 				task.appendOutput([]byte(answer))
 			}
-			if err != nil {
+			var err error // a nil *SubAgentError must stay a nil error
+			if outcome != nil {
+				err = outcome
 				task.appendOutput(fmt.Appendf(nil, "\n[subagent error: %s]\n", err.Error()))
 			}
-			task.finish(err)
+			task.finish(err, outcome)
 		}()
 
 		if a.verbose {
@@ -151,23 +150,67 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 			ui.Cyan("⤷"), child.subAgentDepth, firstNonEmpty(sa.TargetNode, "auto"), maxTurns)
 	}
 
-	if err := child.Run(ctx, sa.Prompt); err != nil {
-		return "", fmt.Errorf("sub-agent failed: %w", err)
-	}
-
-	// Extract the child's final assistant text answer. Empty text is not
-	// completion: the parent must not invent an answer the child did not give.
-	answer := finalAssistantText(child.conv)
-	if strings.TrimSpace(answer) == "" {
-		return "", subAgentNoAnswerError()
+	answer, outcome := subAgentResult(ctx, child, child.Run(ctx, sa.Prompt))
+	if outcome != nil {
+		return "", outcome
 	}
 	return answer, nil
 }
 
-// subAgentNoAnswerError is the failure used when a child run ends with no
-// final assistant text. Callers must not replace it with a synthesized answer.
-func subAgentNoAnswerError() error {
-	return fmt.Errorf("sub-agent returned no final answer; the parent must not invent one")
+// reasonEmptyAnswer marks a child that answered with no text.
+const reasonEmptyAnswer = "empty_answer"
+
+// SubAgentError reports a child run that ended without an answer. The parent
+// reads State and Reason; it must not replace the error with an answer of its
+// own.
+type SubAgentError struct {
+	Outcome RunOutcome
+	State   RunState // what the parent should report; failed for an empty answer
+	Reason  string
+	Err     error // the child's Run error, or its context's error when Run returned nil
+}
+
+func (e *SubAgentError) Error() string {
+	switch {
+	case e.Reason == reasonEmptyAnswer:
+		return "sub-agent returned no final answer; the parent must not invent one"
+	case e.Reason == reasonTurnCeiling:
+		return fmt.Sprintf("failed: turn_ceiling: sub-agent stopped at its %d-turn ceiling without a final answer; the parent must not invent one", e.Outcome.MaxTurns)
+	case e.State == RunStateCancelled:
+		return fmt.Sprintf("cancelled: sub-agent was cancelled after %d turns", e.Outcome.Turns)
+	case e.Err == nil:
+		return "sub-agent failed"
+	default:
+		return "sub-agent failed: " + e.Err.Error()
+	}
+}
+
+func (e *SubAgentError) Unwrap() error { return e.Err }
+
+// subAgentResult reads how the child's run ended. It returns the child's
+// final text and, for every end but an answer with text, a *SubAgentError.
+// The stop comes from the child's own outcome, which reads its context, so a
+// cancel absorbed by the last round's tools is still cancelled.
+func subAgentResult(ctx context.Context, child *Agent, runErr error) (string, *SubAgentError) {
+	answer := finalAssistantText(child.conv)
+	o := child.LastRunOutcome()
+	cause := runErr
+	if cause == nil {
+		cause = ctx.Err()
+	}
+	switch {
+	case o.Stop == RunStopCancelled:
+		return answer, &SubAgentError{Outcome: o, State: RunStateCancelled, Err: cause}
+	case runErr != nil || o.Stop == RunStopFailed:
+		return answer, &SubAgentError{Outcome: o, State: RunStateFailed, Err: cause}
+	case o.Stop == RunStopTurnCeiling:
+		return answer, &SubAgentError{Outcome: o, State: RunStateFailed, Reason: reasonTurnCeiling}
+	case strings.TrimSpace(answer) == "":
+		// Empty text is not completion: the parent must not invent an answer
+		// the child did not give.
+		return answer, &SubAgentError{Outcome: o, State: RunStateFailed, Reason: reasonEmptyAnswer}
+	}
+	return answer, nil
 }
 
 // subAgentBriefError refuses a delegation that does not say what the child
