@@ -23,7 +23,8 @@ type backgroundTask struct {
 	startedAt time.Time
 	mu        sync.Mutex
 	output    bytes.Buffer
-	state     bgTaskState // guarded by mu; changed only via finish
+	state     bgTaskState    // guarded by mu; changed only via finish
+	outcome   *SubAgentError // guarded by mu; set by finish for a sub-agent that did not answer
 	cancel    context.CancelFunc
 }
 
@@ -85,11 +86,11 @@ func (s bgTaskState) listLabel() string {
 	}
 }
 
-// snapshot returns the task's current state and captured output.
-func (t *backgroundTask) snapshot() (bgTaskState, string) {
+// statusSnapshot returns the state, output and sub-agent outcome under one lock.
+func (t *backgroundTask) statusSnapshot() (bgTaskState, string, *SubAgentError) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.state, t.output.String()
+	return t.state, t.output.String(), t.outcome
 }
 
 // currentState returns the task's current state.
@@ -99,10 +100,11 @@ func (t *backgroundTask) currentState() bgTaskState {
 	return t.state
 }
 
-// finish moves a running task to its terminal state from the runner's error.
-// It reports false, leaving the state unchanged, when the task has already
+// finish moves a running task to its terminal state from the runner's error,
+// and records a sub-agent's outcome (nil for a shell task or an answer). It
+// reports false, leaving the task unchanged, when the task has already
 // finished: the first outcome wins.
-func (t *backgroundTask) finish(runErr error) bool {
+func (t *backgroundTask) finish(runErr error, outcome *SubAgentError) bool {
 	to := bgTaskSucceeded
 	if runErr != nil {
 		to = bgTaskFailed
@@ -113,6 +115,7 @@ func (t *backgroundTask) finish(runErr error) bool {
 		return false
 	}
 	t.state = to
+	t.outcome = outcome
 	return true
 }
 
@@ -227,7 +230,7 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 		if runErr != nil {
 			task.appendOutput(fmt.Appendf(nil, "\n[error: %s]\n", runErr.Error()))
 		}
-		task.finish(runErr)
+		task.finish(runErr, nil)
 	}()
 
 	// Use trimmed node for display so whitespace-only "node" reports local
@@ -286,10 +289,17 @@ func (a *Agent) checkBackgroundTask(ctx context.Context, args checkTaskArgs) (st
 }
 
 func formatTaskStatus(t *backgroundTask) string {
-	st, output := t.snapshot()
+	st, output, outcome := t.statusSnapshot()
 	state := st.checkLabel()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Task %s: %s\n", t.id, state)
+	if outcome != nil {
+		detail := fmt.Sprintf("%d/%d turns", outcome.Outcome.Turns, outcome.Outcome.MaxTurns)
+		if outcome.Reason != "" {
+			detail = outcome.Reason + ", " + detail
+		}
+		fmt.Fprintf(&b, "Outcome: %s (%s)\n", outcome.State, detail)
+	}
 	if t.node != "" {
 		fmt.Fprintf(&b, "Node: %s\n", t.node)
 	}

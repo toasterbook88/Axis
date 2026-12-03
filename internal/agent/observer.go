@@ -206,7 +206,6 @@ func (a *Agent) emitShellExecuting(id, node, cwd, command string) {
 }
 
 func (a *Agent) emitMaxTurnsReached(max int) {
-	a.sessionLog.markMaxTurns()
 	if a.observer != nil {
 		a.observer.MaxTurnsReached(max)
 		return

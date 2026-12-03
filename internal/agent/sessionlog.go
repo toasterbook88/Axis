@@ -43,7 +43,6 @@ type DailySessionLog struct {
 	policy     sessionLogPolicy
 	provenance SessionLogProvenance
 	dropped    int
-	maxTurns   bool
 	warned     bool
 }
 
@@ -100,7 +99,6 @@ func (l *DailySessionLog) beginTurn(a *Agent, prompt string) {
 	l.day = l.turnStart.Format("2006-01-02")
 	l.model = a.Model()
 	l.autonomy = string(a.Autonomy())
-	l.maxTurns = false
 	l.answer = ""
 	l.writeLocked(sessionRecord{
 		Kind:     "turn.started",
@@ -112,31 +110,26 @@ func (l *DailySessionLog) beginTurn(a *Agent, prompt string) {
 	})
 }
 
-func (l *DailySessionLog) finishTurn(a *Agent, prompt string, runErr error, startIn, startOut, startUsageTurns int) {
+func (l *DailySessionLog) finishTurn(a *Agent, prompt string, runErr, ctxErr error, decided RunStop, startIn, startOut, startUsageTurns int) {
 	if l == nil || a == nil {
 		return
 	}
 	l.mu.Lock()
 	turn := l.turn
 	started := l.turnStart
-	hitMax := l.maxTurns
 	resumed := l.resumed
 	answer := l.answer
 	l.mu.Unlock()
 
-	stop := "answer"
+	stop := sessionLogStop(decided, runErr, ctxErr)
 	errText := ""
-	if runErr != nil {
-		stop = "error"
-		if errors.Is(runErr, context.Canceled) {
-			stop = "canceled"
-		}
-		if errors.Is(runErr, context.DeadlineExceeded) {
-			stop = "timeout"
-		}
+	switch {
+	case runErr != nil:
 		errText = runErr.Error()
-	} else if hitMax {
-		stop = "max_turns"
+	case ctxErr != nil && decided != RunStopAnswered:
+		// The last round's tools absorbed a cancel or deadline and Run
+		// returned nil; record why the run stopped.
+		errText = ctxErr.Error()
 	}
 	in, out, usageTurns := a.UsageStats()
 	dIn, dOut := in-startIn, out-startOut
@@ -163,6 +156,24 @@ func (l *DailySessionLog) finishTurn(a *Agent, prompt string, runErr error, star
 		Answer:    answer,
 		Resumed:   resumed,
 	})
+}
+
+// sessionLogStop maps the run's decided stop to the log's documented stop
+// words, so the log and LastRunOutcome agree on every run.
+func sessionLogStop(decided RunStop, runErr, ctxErr error) string {
+	switch decided {
+	case RunStopAnswered:
+		return "answer"
+	case RunStopTurnCeiling:
+		return "max_turns"
+	case RunStopCancelled:
+		return "canceled"
+	default:
+		if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(runErr, context.DeadlineExceeded) {
+			return "timeout"
+		}
+		return "error"
+	}
 }
 
 func (l *DailySessionLog) noteCalled(id, name, args string) {
@@ -222,15 +233,6 @@ func (l *DailySessionLog) noteShell(id, node, cwd, command string) {
 	// This is the start of the command, not its result. ok stays false; the
 	// later succeeded or failed record carries the outcome.
 	l.noteLive(sessionTool{ID: id, Name: "shell", Event: "shell", Args: command, Summary: summary})
-}
-
-func (l *DailySessionLog) markMaxTurns() {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	l.maxTurns = true
-	l.mu.Unlock()
 }
 
 func (l *DailySessionLog) noteLive(tool sessionTool) {

@@ -150,7 +150,7 @@ func TestSpawnSubagentAsyncSilenceFailsTheTask(t *testing.T) {
 		t.Fatalf("state = %v, want failed", state)
 	}
 	task, _ := parent.backgroundTasks.get("bg-1")
-	_, output := task.snapshot()
+	_, output, _ := task.statusSnapshot()
 	if !strings.Contains(output, "no final answer") {
 		t.Fatalf("output = %q", output)
 	}

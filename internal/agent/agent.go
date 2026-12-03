@@ -401,22 +401,32 @@ func (a *Agent) dropLatestPrompt(prompt string) {
 }
 
 func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
-	stop, rounds := RunStopTurnCeiling, 0
-	defer func() {
-		if err != nil {
-			stop = RunStopFailed
-		}
-		a.setRunOutcome(RunOutcome{Stop: stop, Turns: rounds, MaxTurns: a.maxTurns})
-	}()
+	// stop is RunStopAnswered once the model answers. decided is set once,
+	// by decideStop from one ctx.Err() read (ctxErr), and everything after
+	// the decision reads it: the outcome, the session log and the ceiling
+	// notice cannot disagree even if a cancel lands after it.
+	var (
+		stop    RunStop
+		decided RunStop
+		ctxErr  error
+		rounds  int
+	)
 	a.resetScopeRefused()
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: userPrompt})
 	startIn, startOut, startUsageTurns := a.UsageStats()
 	if a.sessionLog != nil {
 		a.sessionLog.beginTurn(a, userPrompt)
-		defer func() {
-			a.sessionLog.finishTurn(a, userPrompt, err, startIn, startOut, startUsageTurns)
-		}()
 	}
+	defer func() {
+		if decided == RunStopNone {
+			ctxErr = ctx.Err()
+			decided = decideStop(ctxErr, stop, err)
+		}
+		a.setRunOutcome(RunOutcome{Stop: decided, Turns: rounds, MaxTurns: a.maxTurns})
+		if a.sessionLog != nil {
+			a.sessionLog.finishTurn(a, userPrompt, err, ctxErr, decided, startIn, startOut, startUsageTurns)
+		}
+	}()
 
 	for turn := 0; turn < a.maxTurns; turn++ {
 		if a.verbose {
@@ -533,8 +543,14 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 	// The loop used every turn without a final answer. Run still returns
 	// nil, as it always has, so interactive surfaces keep the conversation
 	// going; LastRunOutcome reports RunStopTurnCeiling for callers that
-	// must tell this apart from an answer.
-	a.emitMaxTurnsReached(a.maxTurns)
+	// must tell this apart from an answer. A cancel or deadline that the
+	// last round's tools absorbed is decided here too, so it neither prints
+	// the ceiling notice nor reports the ceiling.
+	ctxErr = ctx.Err()
+	decided = decideStop(ctxErr, RunStopNone, nil)
+	if decided == RunStopTurnCeiling {
+		a.emitMaxTurnsReached(a.maxTurns)
+	}
 	return nil
 }
 
