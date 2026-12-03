@@ -203,6 +203,9 @@ func taskDelegateCmd() *cobra.Command {
 					}
 					return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s failed: %s", task.ID, errText)}
 				}
+				if task.Status.State == a2a.TaskStateCanceled {
+					return taskCanceledError(task.ID, task)
+				}
 				return nil
 			}
 
@@ -246,6 +249,10 @@ func taskDelegateCmd() *cobra.Command {
 				fmt.Fprintf(&b, "%s Task %s on %s failed: %s\n", ui.Red("✗"), ui.Bold(task.ID), targetNode, errText)
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
 				return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s failed: %s", task.ID, errText)}
+			case a2a.TaskStateCanceled:
+				fmt.Fprintf(&b, "%s Task %s on %s was canceled: %s\n", ui.Red("✗"), ui.Bold(task.ID), targetNode, taskStatusText(task))
+				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
+				return taskCanceledError(task.ID, task)
 			default:
 				fmt.Fprintf(&b, "%s Task %s on %s: %s\n", ui.Cyan("•"), ui.Bold(task.ID), targetNode, task.Status.State)
 			}
@@ -424,6 +431,9 @@ func taskApproveCmd() *cobra.Command {
 					}
 					return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was rejected: %s", taskID, reason)}
 				}
+				if task.Status.State == a2a.TaskStateCanceled {
+					return taskCanceledError(taskID, task)
+				}
 				return nil
 			}
 
@@ -453,6 +463,10 @@ func taskApproveCmd() *cobra.Command {
 				fmt.Fprintf(&b, "%s Task %s was rejected: %s\n", ui.Red("✗"), ui.Bold(taskID), reason)
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
 				return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was rejected: %s", taskID, reason)}
+			case a2a.TaskStateCanceled:
+				fmt.Fprintf(&b, "%s Task %s was canceled: %s\n", ui.Red("✗"), ui.Bold(taskID), taskStatusText(task))
+				_, _ = fmt.Fprint(cmd.OutOrStdout(), b.String())
+				return taskCanceledError(taskID, task)
 			default:
 				fmt.Fprintf(&b, "%s Task %s approved: %s\n", ui.Cyan("•"), ui.Bold(taskID), task.Status.State)
 			}
@@ -528,4 +542,18 @@ func taskRejectCmd() *cobra.Command {
 // taskStatusFailed reports the stored states `axis task status` exits 4 on.
 func taskStatusFailed(st a2a.TaskState) bool {
 	return st == a2a.TaskStateFailed || st == a2a.TaskStateRejected || st == a2a.TaskStateCanceled
+}
+
+// taskCanceledError is the exit-4 error delegate and approve return for a
+// canceled task, matching `axis task status`.
+func taskCanceledError(id string, task *a2a.Task) error {
+	return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("task %s was canceled: %s", id, taskStatusText(task))}
+}
+
+// taskStatusText returns the task's status message text, or "" when it has none.
+func taskStatusText(task *a2a.Task) string {
+	if task.Status.Message == nil {
+		return ""
+	}
+	return a2a.TextFromMessage(*task.Status.Message)
 }
