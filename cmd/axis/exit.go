@@ -15,7 +15,7 @@ const (
 	ExitErrContextWrite     = 5
 	ExitErrIO               = 6
 	ExitErrModelUnlisted    = 7 // axis ai route: model not listed on healthy backends
-	ExitErrAgentTurnCeiling = 8 // axis agent -p: stopped at --max-turns without a final answer
+	ExitErrAgentTurnCeiling = 8 // axis agent one-shot (-p or positional): stopped at --max-turns without a final answer
 	ExitErrAgentNeedsInput  = 9 // axis agent -p: a step needed an approval a piped run cannot give
 )
 

@@ -191,3 +191,51 @@ func TestPipedStartupFailureState(t *testing.T) {
 		t.Fatalf("data = %+v", d)
 	}
 }
+
+// The positional one-shot exits 0 only for an answer: 8 at the ceiling, 4
+// on a last-round cancel or deadline.
+func TestLegacyOneShotExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		be      func(cancel context.CancelFunc) agent.ChatBackend
+		timeout time.Duration
+		code    int
+		stderr  string
+	}{
+		{"answered", func(context.CancelFunc) agent.ChatBackend {
+			return &scriptedBackend{steps: []chat.Message{answer("all healthy")}}
+		}, 5 * time.Second, ExitOK, ""},
+		{"ceiling", func(context.CancelFunc) agent.ChatBackend {
+			return &scriptedBackend{steps: []chat.Message{toolCall("c1", "cluster_status", `{}`)}}
+		}, 5 * time.Second, ExitErrAgentTurnCeiling, ""},
+		{"last-round cancel", func(cancel context.CancelFunc) agent.ChatBackend {
+			return &lastRoundStop{last: 2, cancel: cancel}
+		}, 5 * time.Second, ExitErrCommandFail, "error: Agent failed: context canceled"},
+		{"last-round deadline", func(context.CancelFunc) agent.ChatBackend {
+			return &lastRoundStop{last: 2}
+		}, 50 * time.Millisecond, ExitErrCommandFail, "error: Agent failed: context deadline exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var stdout, stderr bytes.Buffer
+			a := agent.New(agent.Config{
+				Backend: tc.be(cancel), MaxTurns: 2, MaxTokens: 100000, DryRun: true,
+				ToolContext: &agent.ToolContext{}, Output: &stdout,
+			})
+			err := runOneShotLegacy(ctx, a, "check the cluster", &stdout, &stderr, tc.timeout)
+			if got := ExitCode(err); got != tc.code {
+				t.Fatalf("exit code = %d (%v), want %d\nstderr:\n%s", got, err, tc.code, stderr.String())
+			}
+			if tc.stderr != "" && !strings.Contains(stderr.String(), tc.stderr) {
+				t.Fatalf("stderr missing %q:\n%s", tc.stderr, stderr.String())
+			}
+			if tc.code == ExitErrAgentTurnCeiling && err.Error() != "agent stopped at the 2-turn ceiling without a final answer" {
+				t.Fatalf("ceiling message = %q", err.Error())
+			}
+			if tc.code == ExitOK && stderr.Len() != 0 {
+				t.Fatalf("answered run wrote to stderr: %q", stderr.String())
+			}
+		})
+	}
+}

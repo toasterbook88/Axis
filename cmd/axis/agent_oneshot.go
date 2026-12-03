@@ -405,6 +405,28 @@ func runOneShotPiped(ctx context.Context, a *agent.Agent, instruction string, op
 	return nil
 }
 
+// runOneShotLegacy runs the positional one-shot (`axis agent "question"`
+// without -p) with its legacy output contract: banner and streamed text as
+// before, the ceiling notice from the agent. Exit 0 means answered, as for
+// -p: 8 at the turn ceiling, 4 on any error, including a cancel or deadline
+// that the last round's tools absorbed.
+func runOneShotLegacy(ctx context.Context, a *agent.Agent, instruction string, w, errW io.Writer, timeout time.Duration) error {
+	ctx2, cancel := agentRequestContext(ctx, timeout)
+	defer cancel()
+	runErr := a.Run(ctx2, instruction)
+	ro := a.LastRunOutcome()
+	if runErr = stopErr(runErr, ro.Stop, ctx2); runErr != nil {
+		fmt.Fprintf(errW, "error: Agent failed: %v\n", runErr)
+		return ExitCodeError{Code: ExitErrCommandFail, Message: fmt.Sprintf("agent failed: %v", runErr)}
+	}
+	fmt.Fprintln(w)
+	if ro.Stop == agent.RunStopTurnCeiling {
+		// main prints the message as "error: ...", the line -p prints.
+		return ExitCodeError{Code: ExitErrAgentTurnCeiling, Message: fmt.Sprintf("agent stopped at the %d-turn ceiling without a final answer", ro.MaxTurns)}
+	}
+	return nil
+}
+
 // writePipedStartupFailure writes the --format json document for a -p run
 // that failed before the agent ran (config, model or backend startup), so a
 // caller parsing stdout still gets one document. exit_code is the code the

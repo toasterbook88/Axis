@@ -98,12 +98,13 @@ func TestAgentCmdPrintRejectsZeroMaxTurns(t *testing.T) {
 	}
 }
 
-// The positional one-shot without -p keeps exit 0 at the turn ceiling.
-func TestAgentCmdPositionalCeilingKeepsExitZero(t *testing.T) {
+// The positional one-shot without -p exits 8 at the turn ceiling, as -p
+// does: exit 0 means answered for every one-shot form.
+func TestAgentCmdPositionalCeilingExitsEight(t *testing.T) {
 	be := &scriptedBackend{steps: []chat.Message{toolCall("c1", "cluster_status", `{}`)}}
 	_, stderr, err := runAgentCmd(t, be, nil, "--max-turns", "2", "--dry-run", "check")
-	if err != nil {
-		t.Fatalf("positional run at the ceiling returned %v", err)
+	if ExitCode(err) != ExitErrAgentTurnCeiling {
+		t.Fatalf("positional run at the ceiling returned %v, want exit %d", err, ExitErrAgentTurnCeiling)
 	}
 	if be.calls != 2 {
 		t.Fatalf("backend rounds = %d, want 2\nstderr:\n%s", be.calls, stderr)
