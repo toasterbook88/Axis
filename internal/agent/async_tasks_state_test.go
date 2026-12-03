@@ -46,7 +46,7 @@ func TestBgTaskFinishFirstOutcomeWins(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			task := &backgroundTask{state: tc.start}
-			if got := task.finish(tc.runErr); got != tc.wantOK {
+			if got := task.finish(tc.runErr, nil); got != tc.wantOK {
 				t.Fatalf("finish ok = %v, want %v", got, tc.wantOK)
 			}
 			if got := task.currentState(); got != tc.wantEnd {
