@@ -37,23 +37,30 @@ External coding agents, MCP clients, and HTTP/A2A bots already have Axis surface
 
 ### 1. Docs (exempt from §8 code gate; ship in the same PR)
 
-- Add `docs/runbooks/external-agent-substrate.md`: preferred surfaces
-  (`task context --format json`, `mcp serve`, unix-socket `/snapshot` + `/v2/*`),
-  exit codes, cache vs `--live`, Truth Rule / advisory banner, A2A local-only
-  until auth exists, recipe block with RFC 2606 / docs IPs only.
-- Link from README (Integrations / MCP area) and `AGENTS.md` §1 (one line, not a
-  tutorial).
+- Add `docs/runbooks/external-agent-substrate.md`: preferred surfaces, exit
+  codes, Truth Rule / advisory banner, A2A local-only until auth exists, recipe
+  block with RFC 2606 / docs IPs only.
+- **Cache footgun (required runbook sentences):** `axis status` and
+  `axis task place` are cache-first (optional `--live` / `--cached-only`).
+  `axis task context` live-sweeps unless `--cached` or `--cached-only`; it has
+  **no `--live` flag**; `--cached` does not apply the 5-minute stale gate used by
+  status/place (a stale publication can still be returned as `daemon-cache`).
+  Preferred recipe for daemon-backed context: `axis task context --format json --cached "…"`.
+- Link from README experimental-commands table (MCP row) and `AGENTS.md` §1
+  (one line, not a tutorial). There is no README “Integrations” heading.
 - Refresh `docs/integrations/agent-hooks-and-mcp.md` to live events + in-process
   interest registry + stubbed bidirectional callbacks; remove “late May 2026 /
   no formal lifecycle events”.
 - Fix `docs/runbooks/local-assist.md` (`axis agent`, not `axis chat`).
-- Correct MCP transport claims in the MCP runbook (stdio default; Streamable HTTP
-  with `--token-env`).
+- Correct MCP transport claims: stdio default **plus** Streamable HTTP
+  (`--transport http`, requires `--token-env`) in the MCP runbook, the README
+  MCP row, `docs/architecture.md`, and `STRUCTURE.md` (not runbook-only).
 - `docs/current-state.md`: sole remaining v2 stub is `GET /v2/history` → 501.
 - `IMPROVEMENTS.md`: historical banner; demote live routes marked 501.
-- Optionally note `internal/a2a` in `docs/lifecycle.md` if missing.
-- Update MCP tool counts everywhere `hack/verify-doc-facts.sh` checks (AGENTS,
-  README, architecture, current-state, lifecycle, mcp runbook).
+- Note `internal/a2a` in `docs/lifecycle.md` if missing.
+- Update MCP tool counts in every file `hack/verify-doc-facts.sh` checks
+  (AGENTS, README, architecture, current-state, lifecycle) **and** the MCP /
+  substrate runbooks by hand (the gate does not read those runbooks).
 
 ### 2. MCP reservation read tools + schema hygiene
 
@@ -61,12 +68,13 @@ External coding agents, MCP clients, and HTTP/A2A bots already have Axis surface
 
 | Tool | Args | Behavior |
 | --- | --- | --- |
-| `list_reservations` | optional `node` | Load local ledger (lock+Load); return entries (+ optional node filter) and `summary` from `Ledger.Summary()`. Does not invent capacity; ledger is local state. |
-| `inspect_reservation` | required `id` | Same load path; return the matching entry or a tool error if missing. |
+| `list_reservations` | optional `node` | `LockFile` + `LoadReadOnly` + `UnlockFile`; return entries (optional node filter via `Entries` / `EntriesForNode`) and `summary` from `Ledger.Summary()`. Stale and expired entries are **returned, not reclaimed**. Does not invent capacity; ledger is local state. |
+| `inspect_reservation` | required `id` | Same load path; return the matching entry or a tool error if missing. Stale/expired ids still return the entry when present on disk. |
 
-Register beside triangle tools in `internal/mcp/triangle.go` (or a sibling
-`reservations.go` in the same package). Counts become **23 tools (20 read-only +
-3 advisory lease)**.
+**Registration site (required):** put both tools in `internal/mcp/reservations.go`
+(or another non-`triangle.go` file). `hack/verify-doc-facts.sh` counts every
+`s.AddTool(` in `triangle.go` as an advisory lease; read tools there make
+23/20/3 impossible. Counts become **23 tools (20 read-only + 3 advisory lease)**.
 
 **Schema hygiene:**
 
@@ -77,8 +85,8 @@ Register beside triangle tools in `internal/mcp/triangle.go` (or a sibling
 - `simulate_workload_plan`: remove the unused `cached` boolean argument; cache
   behavior remains serve-time `--cached` / session cache only. Document in the
   runbook.
-- `triangle_request_lease` / `triangle_release_lease`: add
-  `WithDestructiveHintAnnotation(true)` (they mutate the ledger). Heartbeat:
+- `triangle_request_lease` / `triangle_release_lease`:
+  `WithDestructiveHintAnnotation(true)`. `triangle_heartbeat_lease`:
   `WithDestructiveHintAnnotation(false)` (extends TTL; not a delete). Keep
   descriptions honest that writes are real ledger state under advisory policy.
 - Document dual placement tools in the substrate runbook (decision vs ranked
@@ -100,24 +108,49 @@ emit `writeMachineOutput` with:
 - `command`: `status` | `task place` | `task context`
 - `data`: the previous command-specific payload (`statusOutput`,
   `taskPlaceOutput`, `ContextOutput`) unchanged inside `data`
-- `warnings`: always an array (may be empty); may include snapshot warnings
-  mapped to `{kind,message}` when present on the snapshot
-- `ok` / `status`:
-  - `status`: `ok=true`, `status=fresh` when source is daemon-cache and age is
-    within the normal cache window language already used by the command; use
-    `stale` when the rendered age/source indicates a stale cache read; use
-    `degraded` when the snapshot carries warnings but is still returned; on
-    successful live discovery use `fresh` with `ok=true`. Prefer mapping from
-    existing `source`/`age` strings rather than inventing new freshness probes.
-  - `task place`: `ok` mirrors `decision.OK`; when no node fits keep exit code 3
-    and set `ok=false`, `status` still reflecting snapshot freshness (not “no
-    fit” as a schema status — use `ok` + `data.decision` for that). Allowed
-    `status` values remain those in `docs/machine-output.md`.
-  - `task context`: `ok=true` on successful emit; freshness from `source` as above.
+- `warnings`: always an array (may be empty). When mapping snapshot warnings,
+  use `{kind,message}` only (drop `Node` — intentional; `machineWarning` has no
+  node field). `task place` has no snapshot in `data`; include snapshot warnings
+  in the envelope only when the command path still has the snapshot in hand;
+  otherwise `warnings` may be empty even if the underlying read had warnings.
+
+#### Envelope `ok` / `status` table (keyed by command `source`)
+
+Priority: apply the first matching row. Successful `status` / `task place` never
+return a stale *publication* as `daemon-cache` when the 5-minute gate trips —
+`--cached-only` errors; otherwise the loader yields `live-fallback`.
+`task context --cached` can still surface an aged `daemon-cache` (no 5-minute
+gate); that row is intentional.
+
+| Command | `source` | Snapshot warnings | Envelope `status` | Envelope `ok` (before decision overlay) |
+| --- | --- | --- | --- | --- |
+| status, task place | `daemon-cache` or `disk-cache` | empty | `fresh` | `true` |
+| status, task place | `daemon-cache` or `disk-cache` | non-empty | `degraded` | `false` |
+| status, task place | `live` or `live-runtime` | empty | `fresh` | `true` |
+| status, task place | `live` or `live-runtime` | non-empty | `degraded` | `false` |
+| status, task place | `live-fallback` | any | `degraded` | `false` |
+| task context | `daemon-cache` or `disk-cache` | n/a (ContextOutput has no snapshot warnings list) | `fresh` | `true` |
+| task context | `live` / `live-fallback` / other | n/a | `fresh` if source is `live`; else `degraded` | `true` if source is `live` or `daemon-cache`/`disk-cache`; `false` for `live-fallback` |
+
+Allowed `status` strings remain those in `docs/machine-output.md`
+(`fresh`, `stale`, `degraded`, `unavailable`, `incompatible`). These three
+commands do not emit `stale` / `unavailable` / `incompatible` on a successful
+JSON write (those dispositions error or fall back before emit, except
+`task context --cached` aged cache which stays `fresh` with `ok=true` and the
+age visible inside `data.source` — bots must read `data`, not assume 5-minute
+freshness).
+
+**`task place` decision overlay:** after the table above, if `!decision.OK`, set
+envelope `ok=false` (freshness `status` unchanged). Use `data.decision` for
+no-fit detail — do not invent a schema `status` for “no fit”.
+
+**Exit codes (breaking, explicit):** today text `task place` exits 3 on no-fit;
+`--format json` exits **0** with `"ok": false` in the old payload. This change
+makes JSON no-fit exit **3** as well, after writing the enveloped JSON body to
+stdout. Document the break in `docs/machine-output.md`.
 
 YAML for `axis status --format yaml` stays the unwrapped `statusOutput` (no
-envelope) so this PR only migrates the JSON automation path named in research.
-Text formats unchanged.
+envelope). Text formats unchanged.
 
 Update `docs/machine-output.md` with the migration matrix and stderr/stdout
 rules once. Update golden/unit tests that decode these JSON shapes.
@@ -128,12 +161,17 @@ rules once. Update golden/unit tests that decode these JSON shapes.
   prefer tools/fact plane over prose, public-boundary reminder, pointer to the
   substrate runbook). No CI/§8/merge process content.
 - Change `loadRepoInstructions` to prefer `AXIS_AGENT.md` over `AGENTS.md` in the
-  same directory walk (nearest directory still wins; if a directory has only
-  `AGENTS.md`, use it). Truncation and sentinel rules unchanged.
+  **same** directory. Walk order unchanged (nearest directory wins). If the
+  nearest directory has only `AGENTS.md`, use it. If `AXIS_AGENT.md` exists but
+  is empty/whitespace, fall through to `AGENTS.md` in that same directory before
+  walking to the parent (same empty-skip spirit as today). Truncation and
+  sentinel rules unchanged.
 - Update `formatRepoInstructionsBlock` label to name the actual file.
 - Update `AGENTS.md` intro: coding agents use `AGENTS.md`; `axis agent` prefers
   `AXIS_AGENT.md` when present.
-- Tests: prefer runtime file when both exist; fall back to `AGENTS.md`; truncation.
+- Tests: prefer runtime file when both exist; empty runtime falls through to
+  same-dir `AGENTS.md`; nearest-dir `AGENTS.md` wins over parent `AXIS_AGENT.md`;
+  truncation; injection into system prompt.
 
 ## Alternatives
 
@@ -157,21 +195,58 @@ rules once. Update golden/unit tests that decode these JSON shapes.
   `docs/machine-output.md`).
 - Path 2 / Phase B in `docs/future-roadmap.md` ranks MCP-native cluster context.
 - Measurement: success is (a) doc-facts + MCP registration counts green at 23/20/3,
-  (b) new reservation tools round-trip in package tests against a temp ledger,
-  (c) JSON golden/decode tests for the three enveloped commands, (d) agent
-  injection tests for `AXIS_AGENT.md` preference. No microbenchmark required.
+  (b) new reservation tools round-trip in package tests against a temp ledger
+  including a stale entry that remains on disk after list/inspect, (c) JSON
+  decode tests for the three enveloped commands plus the ok/status table rows,
+  (d) agent injection tests for `AXIS_AGENT.md` preference. No microbenchmark
+  required.
 
 ## Tests
 
-- `internal/mcp`: list/inspect happy path + missing id; `axis_tools` contains
-  MCP names including the new tools and not HTTP-only `axis_execute`; simulate
-  tool schema has no `cached` property; lease tools expose DestructiveHint.
+- `internal/mcp`: list/inspect happy path + missing id + optional `node` filter;
+  stale entry still present on disk after list and inspect (`LoadReadOnly`);
+  `axis_tools` contains MCP names including the new tools and not HTTP-only
+  `axis_execute`; simulate tool schema has no `cached` property;
+  `triangle_request_lease` / `triangle_release_lease` DestructiveHint true;
+  `triangle_heartbeat_lease` DestructiveHint false.
 - `cmd/axis`: status / task place / task context JSON decode as `axis.output/v1`
-  with prior payload under `data`; task place exit 3 still when `ok=false`.
-- `internal/agent`: `AXIS_AGENT.md` preferred; `AGENTS.md` fallback; injection
-  into system prompt.
+  with prior payload under `data`; at least one row from the ok/status table
+  (fresh cache, degraded with warnings, live-fallback); task place JSON no-fit
+  writes envelope then exits 3; `axis status --format yaml` remains unwrapped
+  `statusOutput` (no `schema_version`).
+- `internal/agent`: `AXIS_AGENT.md` preferred; empty runtime → same-dir
+  `AGENTS.md`; nearer `AGENTS.md` beats parent `AXIS_AGENT.md`; truncation;
+  injection into system prompt.
 - `hack/verify-doc-facts.sh` / related count strings updated.
 
 ## Review
 
-(spec and diff reviews recorded below per AGENTS.md §8)
+### Spec review 1
+
+```text
+Kind: spec
+Reviewer: fresh-context subagent (Cursor Task)
+Model: Grok (grok-4.7-high); Claude Opus 5.5 and GPT-5.6 Sol unavailable on this run’s weekly usage
+Base: 34b6389a206fd278ac2b2a354abd41dd0f74433e
+Head: 9042bd332fadaadc2d0e161b4c77313e0cb2412f
+Date: 2026-12-03
+Verdict: approve-with-changes
+```
+
+Findings resolved in this revision:
+
+- F1 fixed in `<commit>`: replaced contradictory ok/status bullets with the
+  source-keyed table and explicit task-context / live-fallback rules.
+- F2 fixed in `<commit>`: `LoadReadOnly`; stale/expired returned, not reclaimed;
+  stale-on-disk test required.
+- F3 fixed in `<commit>`: JSON no-fit exit 3 called out as an explicit breaking
+  change; body written before non-zero exit.
+- F4 fixed in `<commit>`: register read tools only outside `triangle.go`.
+- F5 fixed in `<commit>`: required runbook sentences for task-context cache
+  footgun; recipe uses `--cached`.
+- F6 fixed in `<commit>`: README link target + stdio/HTTP claims in README,
+  architecture, STRUCTURE; runbook counts by hand.
+- F7 fixed in `<commit>`: expanded test list (node filter, three DestructiveHint
+  values, yaml unwrap, nearest-directory preference).
+- Q1 closed: empty `AXIS_AGENT.md` falls through to same-dir `AGENTS.md`.
+- Q2 closed: dropping `Node` on mapped warnings is intentional.
