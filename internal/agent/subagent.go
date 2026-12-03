@@ -120,7 +120,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 	if err != nil {
 		return "", err
 	}
-	if err := a.acquireSubAgent(); err != nil {
+	if err := a.acquireSubAgent(sa.Async); err != nil {
 		return "", err
 	}
 
@@ -157,7 +157,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 
 		go func() {
 			defer close(task.done)
-			defer a.releaseSubAgent()
+			defer a.releaseSubAgent(true)
 			defer cancel()
 			// The child's session ends with its task.
 			stop := context.AfterFunc(taskCtx, child.sessionCancel)
@@ -201,7 +201,7 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 			task.id, firstNonEmpty(target.Node, "auto"), truncateRunes(sa.Prompt, 80), task.id), nil
 	}
 
-	defer a.releaseSubAgent()
+	defer a.releaseSubAgent(false)
 	spec.TaskID = syncTaskID
 	child := a.buildChildAgent(spec)
 	if a.verbose {

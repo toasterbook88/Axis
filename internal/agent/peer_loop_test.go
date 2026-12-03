@@ -453,6 +453,60 @@ func TestSubAgentRunningCap(t *testing.T) {
 	}
 }
 
+// The cap refusal points at check_task only when a background sub-agent is
+// running. When every running sub-agent is sync, they return with the
+// current round, so the refusal says to finish the round instead.
+func TestSubAgentRunningCapAllSync(t *testing.T) {
+	started := make(chan struct{}, maxRunningSubAgents)
+	release := make(chan struct{})
+	be := &depthBackend{}
+	be.step[1] = func(ctx context.Context, _ int) (chat.Message, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return answer("done"), nil
+		case <-ctx.Done():
+			return chat.Message{}, ctx.Err()
+		}
+	}
+	a := peerRoot(t, be, AutonomyDefault)
+	syncArgs := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "wait"})))
+	var wg sync.WaitGroup
+	errs := make(chan error, maxRunningSubAgents)
+	for i := 0; i < maxRunningSubAgents; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := a.dispatchSubagent(context.Background(), syncArgs); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	for i := 0; i < maxRunningSubAgents; i++ {
+		<-started
+	}
+	_, err := a.dispatchSubagent(context.Background(), syncArgs)
+	if err == nil || err.Error() != subAgentSyncLimitText {
+		t.Fatalf("seventh spawn with six sync running: err = %v", err)
+	}
+	if strings.Contains(subAgentSyncLimitText, "check_task") {
+		t.Fatalf("sync refusal names check_task: %q", subAgentSyncLimitText)
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("sync spawn: %v", err)
+	}
+	root := a.top()
+	root.subMu.Lock()
+	running, async := root.runningSubAgents, root.runningAsyncSubAgents
+	root.subMu.Unlock()
+	if running != 0 || async != 0 {
+		t.Fatalf("after the round: running=%d async=%d", running, async)
+	}
+}
+
 // D6: Close cancels every running sub-agent, nested ones included, reports
 // them once, and a second Close reports nothing.
 func TestCloseCancelsSubAgents(t *testing.T) {

@@ -18,9 +18,15 @@ import (
 // maxParallelTools so one round can still fan out fully.
 const maxRunningSubAgents = maxParallelTools
 
-// subAgentLimitText is the refusal for a spawn at the running cap. It tells
-// the model not to retry, so a loop does not spin on the cap.
-const subAgentLimitText = "sub-agent limit reached (6 running); wait for a running one to end, using check_task, before spawning again; do not retry this spawn now"
+// subAgentLimitText is the refusal for a spawn at the running cap while at
+// least one running sub-agent is async, which check_task can watch. Both
+// refusals tell the model not to retry, so a loop does not spin on the cap.
+const subAgentLimitText = "sub-agent limit reached (6 running); wait for a running background one to end, using check_task, before spawning again; do not retry this spawn now"
+
+// subAgentSyncLimitText is the refusal at the cap when every running
+// sub-agent is sync: they belong to the current round and return with it,
+// so check_task has nothing to watch.
+const subAgentSyncLimitText = "sub-agent limit reached (6 running, all waiting in this round); they return with it, so finish this round before spawning again; do not retry this spawn now"
 
 // closeWait bounds how long Close and a child's fold of its own async tasks
 // wait for task goroutines after cancelling them. It matches the console's
@@ -176,24 +182,33 @@ func (a *Agent) loweredScopeError(name string) error {
 }
 
 // acquireSubAgent counts one more running sub-agent on the root, or refuses
-// at the cap.
-func (a *Agent) acquireSubAgent() error {
+// at the cap with the text that fits what is running.
+func (a *Agent) acquireSubAgent(async bool) error {
 	root := a.top()
 	root.subMu.Lock()
 	defer root.subMu.Unlock()
 	if root.runningSubAgents >= maxRunningSubAgents {
+		if root.runningAsyncSubAgents == 0 {
+			return fmt.Errorf("%s", subAgentSyncLimitText)
+		}
 		return fmt.Errorf("%s", subAgentLimitText)
 	}
 	root.runningSubAgents++
+	if async {
+		root.runningAsyncSubAgents++
+	}
 	return nil
 }
 
-func (a *Agent) releaseSubAgent() {
+func (a *Agent) releaseSubAgent(async bool) {
 	root := a.top()
 	root.subMu.Lock()
 	defer root.subMu.Unlock()
 	if root.runningSubAgents > 0 {
 		root.runningSubAgents--
+	}
+	if async && root.runningAsyncSubAgents > 0 {
+		root.runningAsyncSubAgents--
 	}
 }
 

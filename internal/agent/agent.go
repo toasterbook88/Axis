@@ -153,9 +153,10 @@ type Agent struct {
 	// discarded is set when a wait dropped this sub-agent's task: its late
 	// events and log records are ignored.
 	discarded atomic.Bool
-	// subMu guards runningSubAgents on the root.
-	subMu            sync.Mutex
-	runningSubAgents int
+	// subMu guards the running sub-agent counts on the root.
+	subMu                 sync.Mutex
+	runningSubAgents      int
+	runningAsyncSubAgents int
 }
 
 // New creates an Agent from the given configuration.
