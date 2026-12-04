@@ -25,10 +25,10 @@ runs_file="$test_root/runs.json"
 jobs_dir="$test_root/jobs"
 mkdir -p "$jobs_dir"
 
-# run_json <id> <head_sha> <head_branch> <conclusion>
+# run_json <id> <head_sha> <head_branch> <conclusion> [event]
 run_json() {
-  printf '{"id":%s,"head_sha":"%s","head_branch":"%s","event":"workflow_dispatch","status":"completed","conclusion":"%s","path":".github/workflows/release.yml"}' \
-    "$1" "$2" "$3" "$4"
+  printf '{"id":%s,"head_sha":"%s","head_branch":"%s","event":"%s","status":"completed","conclusion":"%s","path":".github/workflows/release.yml"}' \
+    "$1" "$2" "$3" "${5:-workflow_dispatch}" "$4"
 }
 
 # write_runs <run-json>...  (newest first, as the API lists them)
@@ -79,6 +79,22 @@ expect "dry-run job skipped" false ""
 # 3. Test Gate failed in that run.
 write_jobs 101 failure skipped
 expect "Test Gate failed" false ""
+
+# 3b. Test Gate is required on its own, not only through the dry-run job:
+# a successful dry-run job with Test Gate failed, skipped or absent does not
+# qualify.
+write_jobs 101 failure success
+expect "dry run passed, Test Gate failed" false ""
+write_jobs 101 skipped success
+expect "dry run passed, Test Gate skipped" false ""
+printf '{"total_count":1,"jobs":[{"name":"Cross-platform Release Dry Run","conclusion":"success"}]}\n' >"$jobs_dir/101.json"
+expect "dry run passed, no Test Gate job" false ""
+
+# 3c. Only workflow_dispatch runs are dry runs; a push run (a tag) at the
+# same SHA on a branch reported as main does not qualify.
+write_runs "$(run_json 109 "$SHA" main success push)"
+write_jobs 109 success success
+expect "push event" false ""
 
 # 4. Same SHA, dispatched on another branch.
 write_runs "$(run_json 102 "$SHA" release-prep success)"

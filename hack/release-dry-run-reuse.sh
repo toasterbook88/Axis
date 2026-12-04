@@ -67,7 +67,7 @@ runs_json() {
   if [[ -n "${AXIS_REUSE_RUNS_FILE:-}" ]]; then
     cat "$AXIS_REUSE_RUNS_FILE" 2>/dev/null
   else
-    gh api "repos/${repo}/actions/workflows/release.yml/runs?event=workflow_dispatch&head_sha=${sha}&status=completed&per_page=20" 2>/dev/null
+    timeout 60 gh api "repos/${repo}/actions/workflows/release.yml/runs?event=workflow_dispatch&head_sha=${sha}&status=completed&per_page=20" 2>/dev/null
   fi
 }
 
@@ -75,7 +75,7 @@ jobs_json() {
   if [[ -n "${AXIS_REUSE_JOBS_DIR:-}" ]]; then
     cat "${AXIS_REUSE_JOBS_DIR}/$1.json" 2>/dev/null
   else
-    gh api "repos/${repo}/actions/runs/$1/jobs?filter=latest&per_page=100" 2>/dev/null
+    timeout 60 gh api "repos/${repo}/actions/runs/$1/jobs?filter=latest&per_page=100" 2>/dev/null
   fi
 }
 

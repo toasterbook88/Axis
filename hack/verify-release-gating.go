@@ -13,6 +13,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -177,39 +178,119 @@ func check(wf workflow) {
 		failf("dry-run-evidence does not export the script's reuse output")
 	}
 
-	// (f) Truth table of the publish condition.
+	// (f) Truth tables of the publish and dry-run conditions, with GitHub's
+	// implicit success() applied when a condition has no status function.
 	truthTable(relIf)
+	dryRunTable(cond(dry.If))
 }
 
+// statusFunc matches a status-check function. A job `if:` without one gets
+// GitHub's implicit success(): the job is skipped unless every job it needs,
+// directly or through their needs, succeeded.
+var statusFunc = regexp.MustCompile(`\b(success|failure|always|cancelled)\s*\(`)
+
+// jobRuns evaluates a job condition the way GitHub does, given the results
+// of every job the condition's job depends on, directly or transitively.
+func jobRuns(expr string, vars map[string]string, upstream ...string) (bool, error) {
+	got, err := eval(expr, vars)
+	if err != nil {
+		return false, err
+	}
+	if !statusFunc.MatchString(expr) {
+		for _, r := range upstream {
+			if r != "success" {
+				return false, nil
+			}
+		}
+	}
+	return got, nil
+}
+
+var (
+	results = []string{"success", "skipped", "failure"}
+	events  = []struct{ event, dryRun string }{{"push", ""}, {"workflow_dispatch", "false"}, {"workflow_dispatch", "true"}}
+)
+
+// lookupResults are the results dry-run-evidence can have for an event: it
+// runs only on push, and its script exits 0, but the job can still fail
+// (runner loss, timeout).
+func lookupResults(event string) []string {
+	if event == "push" {
+		return []string{"success", "failure"}
+	}
+	return []string{"skipped"}
+}
+
+// truthTable checks release.if: publish exactly when the event publishes,
+// validate-version and security succeeded, Test Gate succeeded or was
+// skipped on a push because a dry run passed it (reuse == 'true'), and, on a
+// push, Tag Checkout Gates succeeded.
 func truthTable(expr string) {
-	events := []struct{ event, dryRun string }{{"push", ""}, {"workflow_dispatch", "false"}, {"workflow_dispatch", "true"}}
-	results := []string{"success", "skipped", "failure"}
-	reuses := []string{"true", "false", ""}
 	for _, e := range events {
-		for _, tr := range results {
-			for _, ru := range reuses {
-				for _, gr := range results {
-					vars := map[string]string{
-						"github.event_name":                    e.event,
-						"inputs.dry_run":                       e.dryRun,
-						"needs.test.result":                    tr,
-						"needs.dry-run-evidence.outputs.reuse": ru,
-						"needs.tag-gates.result":               gr,
-						"needs.validate-version.result":        "success",
-						"needs.security.result":                "success",
+		for _, ev := range lookupResults(e.event) {
+			for _, tr := range results {
+				for _, ru := range []string{"true", "false", ""} {
+					for _, gr := range results {
+						for _, vr := range results {
+							for _, sr := range results {
+								vars := map[string]string{
+									"github.event_name":                    e.event,
+									"inputs.dry_run":                       e.dryRun,
+									"needs.test.result":                    tr,
+									"needs.dry-run-evidence.outputs.reuse": ru,
+									"needs.tag-gates.result":               gr,
+									"needs.validate-version.result":        vr,
+									"needs.security.result":                sr,
+								}
+								got, err := jobRuns(expr, vars, ev, tr, gr, vr, sr)
+								if err != nil {
+									failf("release.if does not evaluate: %v", err)
+									return
+								}
+								publishEvent := e.event == "push" || e.dryRun == "false"
+								testOK := tr == "success" || (e.event == "push" && tr == "skipped" && ru == "true")
+								gatesOK := e.event != "push" || gr == "success"
+								want := publishEvent && vr == "success" && sr == "success" && testOK && gatesOK
+								if got != want {
+									failf("release.if = %v, want %v for event=%s dry_run=%q lookup=%s test=%s reuse=%q tag-gates=%s validate-version=%s security=%s",
+										got, want, e.event, e.dryRun, ev, tr, ru, gr, vr, sr)
+								}
+							}
+						}
 					}
-					got, err := eval(expr, vars)
-					if err != nil {
-						failf("release.if does not evaluate: %v", err)
-						return
-					}
-					publishEvent := e.event == "push" || e.dryRun == "false"
-					testOK := tr == "success" || (e.event == "push" && tr == "skipped" && ru == "true")
-					gatesOK := e.event != "push" || gr == "success"
-					want := publishEvent && testOK && gatesOK
-					if got != want {
-						failf("release.if = %v, want %v for event=%s dry_run=%q test=%s reuse=%q tag-gates=%s",
-							got, want, e.event, e.dryRun, tr, ru, gr)
+				}
+			}
+		}
+	}
+}
+
+// dryRunTable checks dry-run.if: the cross-platform dry run happens exactly
+// on a dry_run=true dispatch whose Test Gate, validate-version and security
+// all succeeded. Its needs reach dry-run-evidence through test, and that job
+// is skipped on dispatch, so the condition needs a status function.
+func dryRunTable(expr string) {
+	for _, e := range events {
+		for _, ev := range lookupResults(e.event) {
+			for _, tr := range results {
+				for _, vr := range results {
+					for _, sr := range results {
+						vars := map[string]string{
+							"github.event_name":             e.event,
+							"inputs.dry_run":                e.dryRun,
+							"needs.test.result":             tr,
+							"needs.validate-version.result": vr,
+							"needs.security.result":         sr,
+						}
+						got, err := jobRuns(expr, vars, ev, tr, vr, sr)
+						if err != nil {
+							failf("dry-run.if does not evaluate: %v", err)
+							return
+						}
+						want := e.event == "workflow_dispatch" && e.dryRun == "true" && tr == "success" && vr == "success" && sr == "success"
+						if got != want {
+							failf("dry-run.if = %v, want %v for event=%s dry_run=%q lookup=%s test=%s validate-version=%s security=%s",
+								got, want, e.event, e.dryRun, ev, tr, vr, sr)
+						}
 					}
 				}
 			}
