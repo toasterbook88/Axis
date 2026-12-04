@@ -2,12 +2,12 @@ package facts
 
 import (
 	"context"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 func localGPUs(ctx context.Context) []models.GPUInfo {
@@ -18,7 +18,7 @@ func localGPUs(ctx context.Context) []models.GPUInfo {
 }
 
 func localGPUsDarwin(ctx context.Context) []models.GPUInfo {
-	out, err := exec.CommandContext(ctx, "system_profiler", "SPDisplaysDataType").Output()
+	out, err := procutil.CommandContext(ctx, "system_profiler", "SPDisplaysDataType").Output()
 	if err != nil {
 		return nil
 	}
@@ -199,7 +199,7 @@ func parseGPUCollectOutput(out string) []models.GPUInfo {
 
 func localGPUsNvidiaSMI(ctx context.Context) []models.GPUInfo {
 	args := localNvidiaSMIMemoryArgs()
-	out, err := exec.CommandContext(ctx, args[0], args[1:]...).Output()
+	out, err := procutil.CommandContext(ctx, args[0], args[1:]...).Output()
 	if err != nil {
 		return nil
 	}
@@ -282,7 +282,7 @@ func nvidiaSMIIndexedGPU(parts []string) (models.GPUInfo, bool) {
 }
 
 func localGPUsLspci(ctx context.Context) []models.GPUInfo {
-	out, err := exec.CommandContext(ctx, "bash", "-c", `lspci 2>/dev/null | grep -iE 'vga|3d' | sed 's/.*: //'`).Output()
+	out, err := procutil.CommandContext(ctx, "bash", "-c", `lspci 2>/dev/null | grep -iE 'vga|3d' | sed 's/.*: //'`).Output()
 	if err != nil || len(out) == 0 {
 		return nil
 	}
@@ -299,7 +299,7 @@ func localGPUsLspci(ctx context.Context) []models.GPUInfo {
 func localGPUUtilPercent(ctx context.Context) (float64, bool) {
 	switch runtime.GOOS {
 	case "darwin":
-		out, err := exec.CommandContext(ctx, "ioreg", "-r", "-c", "AGXAccelerator").Output()
+		out, err := procutil.CommandContext(ctx, "ioreg", "-r", "-c", "AGXAccelerator").Output()
 		if err != nil {
 			return 0, false
 		}
@@ -318,7 +318,7 @@ func localGPUUtilPercent(ctx context.Context) (float64, bool) {
 		}
 		return 0, false
 	case "linux":
-		out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").Output()
+		out, err := procutil.CommandContext(ctx, "nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").Output()
 		if err != nil {
 			return 0, false
 		}

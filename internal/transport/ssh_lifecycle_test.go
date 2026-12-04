@@ -14,11 +14,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 type sshCommandResponse struct {
@@ -26,6 +30,12 @@ type sshCommandResponse struct {
 	stderr     string
 	exitStatus uint32
 	delay      time.Duration
+	// holdOpen keeps the channel open after exit-status, as sshd does while
+	// a background child of the remote shell still holds stdout.
+	holdOpen bool
+	// streamUntilClose keeps writing stdout bytes while the channel is held open,
+	// exercising concurrent copy-goroutine writes on cancellation.
+	streamUntilClose bool
 }
 
 type sshTestServer struct {
@@ -151,6 +161,137 @@ func TestSSHExecutorStreamWritesOutput(t *testing.T) {
 	if stderr.String() != "warn\n" {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
 	}
+}
+
+// A remote background child holding stdout keeps the channel open after the
+// shell exits; Stream must still return when its context ends.
+func TestSSHExecutorStreamHonorsContextWhileChannelHeldOpen(t *testing.T) {
+	clientKey, clientSigner := generateTestKeyPair(t)
+	_, hostSigner := generateTestKeyPair(t)
+
+	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
+		"background": {stdout: "parent-done\n", holdOpen: true},
+	})
+	defer server.Close()
+
+	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
+	restore := stubSSHConfigEnv(t, home)
+	defer restore()
+
+	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	var stdout safeBuffer
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- exec.Stream(ctx, "background", &stdout, io.Discard) }()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("Stream returned %s after a 300ms deadline", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stream still blocked 3s after a 300ms deadline while the remote channel stayed open")
+	}
+	if !strings.Contains(stdout.String(), "parent-done") {
+		t.Fatalf("stdout = %q, want the output written before the deadline", stdout.String())
+	}
+}
+
+// lateWriter blocks its first Write for firstDelay and counts every Write that
+// starts after the test marks Stream as returned.
+type lateWriter struct {
+	firstDelay time.Duration
+	firstDone  chan struct{}
+	returned   atomic.Bool
+
+	mu    sync.Mutex
+	calls int
+	late  int
+}
+
+func (w *lateWriter) Write(p []byte) (int, error) {
+	late := w.returned.Load()
+	w.mu.Lock()
+	w.calls++
+	first := w.calls == 1
+	if late {
+		w.late++
+	}
+	w.mu.Unlock()
+	if first {
+		time.Sleep(w.firstDelay)
+		close(w.firstDone)
+	}
+	return len(p), nil
+}
+
+func (w *lateWriter) lateWrites() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.late
+}
+
+// Stream must not hand output to the caller's writer after it returns on
+// cancellation. A writer that blocks longer than procutil.WaitDelay keeps the
+// session's copy goroutine alive past Stream's bounded wait; without the writer
+// gate, that goroutine writes the remaining buffered output after Stream returns.
+func TestSSHExecutorStreamDoesNotWriteAfterReturnOnCancel(t *testing.T) {
+	clientKey, clientSigner := generateTestKeyPair(t)
+	_, hostSigner := generateTestKeyPair(t)
+
+	server := startSSHTestServer(t, clientSigner.PublicKey(), hostSigner, map[string]sshCommandResponse{
+		"noisy": {stdout: "first-chunk\n", holdOpen: true, streamUntilClose: true},
+	})
+	defer server.Close()
+
+	home := writeSSHClientEnv(t, clientKey, hostSigner, server.Host(), server.Port())
+	restore := stubSSHConfigEnv(t, home)
+	defer restore()
+
+	exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	w := &lateWriter{firstDelay: 4 * procutil.WaitDelay, firstDone: make(chan struct{})}
+	err := exec.Stream(ctx, "noisy", w, io.Discard)
+	w.returned.Store(true)
+	if err != context.DeadlineExceeded {
+		t.Fatalf("Stream = %v, want context.DeadlineExceeded", err)
+	}
+
+	select {
+	case <-w.firstDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first write never completed")
+	}
+	// Give a copy goroutine released by the slow write time to write again.
+	time.Sleep(2 * procutil.WaitDelay)
+	if n := w.lateWrites(); n > 0 {
+		t.Fatalf("caller writer received %d write(s) after Stream returned", n)
+	}
+}
+
+// safeBuffer is a bytes.Buffer safe for the session's copy goroutine and the test.
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestSSHExecutorStreamWrapsFailureWithCommandAndHost(t *testing.T) {
@@ -365,6 +506,32 @@ func serveSSHConn(conn net.Conn, config *ssh.ServerConfig, responses map[string]
 						_, _ = ch.Stderr().Write([]byte(resp.stderr))
 					}
 					_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: resp.exitStatus}))
+					if resp.holdOpen {
+						stopStream := make(chan struct{})
+						if resp.streamUntilClose {
+							go func() {
+								ticker := time.NewTicker(2 * time.Millisecond)
+								defer ticker.Stop()
+								for {
+									select {
+									case <-stopStream:
+										return
+									case <-ticker.C:
+										if _, err := ch.Write([]byte("streaming-chunk\n")); err != nil {
+											return
+										}
+										if _, err := ch.Stderr().Write([]byte("stderr-chunk\n")); err != nil {
+											return
+										}
+									}
+								}
+							}()
+						}
+						for heldReq := range in {
+							heldReq.Reply(heldReq.Type == "signal", nil)
+						}
+						close(stopStream)
+					}
 					return
 				case "signal":
 					req.Reply(true, nil)

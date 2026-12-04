@@ -4,11 +4,12 @@ import (
 	"context"
 	"net"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 type localIdentity struct {
@@ -21,7 +22,7 @@ type localIdentity struct {
 var localHostnameFn = os.Hostname
 var localStableIDReadFile = os.ReadFile
 var localStableIDCommand = func(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := procutil.CommandContext(ctx, name, args...).Output()
 	return string(out), err
 }
 var localInterfaceIPsFn = localInterfaceIPs

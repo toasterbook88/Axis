@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 func localResources(ctx context.Context) (*models.Resources, bool) {
@@ -104,7 +104,7 @@ func localPressureSignal(ctx context.Context) (source string, level string, stal
 		someAvg, fullAvg, _ := parseLinuxPSI(string(data))
 		return "linux-psi", linuxPressureLevel(stall10), stall10, someAvg, fullAvg, true
 	case "darwin":
-		out, err := exec.CommandContext(ctx, "sysctl", "-n", "kern.memorystatus_vm_pressure_level").Output()
+		out, err := procutil.CommandContext(ctx, "sysctl", "-n", "kern.memorystatus_vm_pressure_level").Output()
 		if err != nil {
 			return "", "", 0, 0, 0, false
 		}
@@ -138,20 +138,20 @@ func computePressure(totalMB, freeMB int64) string {
 
 func localCPU(ctx context.Context) (int, string, error) {
 	if runtime.GOOS == "darwin" {
-		cOut, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.ncpu").Output()
+		cOut, err := procutil.CommandContext(ctx, "sysctl", "-n", "hw.ncpu").Output()
 		if err == nil {
 			cores, _ := strconv.Atoi(strings.TrimSpace(string(cOut)))
-			mOut, _ := exec.CommandContext(ctx, "sysctl", "-n", "machdep.cpu.brand_string").Output()
+			mOut, _ := procutil.CommandContext(ctx, "sysctl", "-n", "machdep.cpu.brand_string").Output()
 			model := strings.TrimSpace(string(mOut))
 			if model == "" {
 				// Apple Silicon doesn't have machdep.cpu.brand_string
-				mOut, _ = exec.CommandContext(ctx, "sysctl", "-n", "hw.model").Output()
+				mOut, _ = procutil.CommandContext(ctx, "sysctl", "-n", "hw.model").Output()
 				model = strings.TrimSpace(string(mOut))
 			}
 			return cores, model, nil
 		}
 
-		if out, err := exec.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
+		if out, err := procutil.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
 			var cores int
 			var model string
 			for _, line := range strings.Split(string(out), "\n") {
@@ -171,7 +171,7 @@ func localCPU(ctx context.Context) (int, string, error) {
 			}
 		}
 
-		if out, err := exec.CommandContext(ctx, "hostinfo").Output(); err == nil {
+		if out, err := procutil.CommandContext(ctx, "hostinfo").Output(); err == nil {
 			for _, line := range strings.Split(string(out), "\n") {
 				trimmed := strings.TrimSpace(line)
 				if strings.Contains(trimmed, "processors are logically available.") {
@@ -189,12 +189,12 @@ func localCPU(ctx context.Context) (int, string, error) {
 		return 0, "", err
 	}
 	// Linux
-	cOut, err := exec.CommandContext(ctx, "nproc").Output()
+	cOut, err := procutil.CommandContext(ctx, "nproc").Output()
 	if err != nil {
 		return 0, "", err
 	}
 	cores, _ := strconv.Atoi(strings.TrimSpace(string(cOut)))
-	mOut, _ := exec.CommandContext(ctx, "bash", "-c", `grep -m1 'model name' /proc/cpuinfo | cut -d: -f2`).Output()
+	mOut, _ := procutil.CommandContext(ctx, "bash", "-c", `grep -m1 'model name' /proc/cpuinfo | cut -d: -f2`).Output()
 	return cores, strings.TrimSpace(string(mOut)), nil
 }
 
@@ -202,7 +202,7 @@ func localRAM(ctx context.Context) (int64, int64, error) {
 	if runtime.GOOS == "darwin" {
 		totalMB := darwinTotalRAMMB(ctx)
 
-		vmOut, err := exec.CommandContext(ctx, "vm_stat").Output()
+		vmOut, err := procutil.CommandContext(ctx, "vm_stat").Output()
 		freeMB := int64(0)
 		if err == nil {
 			freeMB = parseDarwinFreeRAM(string(vmOut))
@@ -304,7 +304,7 @@ func parseLinuxMeminfo(data string) (int64, int64, error) {
 
 func localLoadAverages(ctx context.Context) (float64, float64, float64, error) {
 	if runtime.GOOS == "darwin" {
-		out, err := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output()
+		out, err := procutil.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output()
 		if err != nil {
 			return 0, 0, 0, err
 		}
@@ -345,14 +345,14 @@ func parseLoadavgFields(data string) (float64, float64, float64, error) {
 }
 
 func darwinTotalRAMMB(ctx context.Context) int64 {
-	if out, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.memsize").Output(); err == nil {
+	if out, err := procutil.CommandContext(ctx, "sysctl", "-n", "hw.memsize").Output(); err == nil {
 		totalBytes, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 		if totalBytes > 0 {
 			return totalBytes / (1024 * 1024)
 		}
 	}
 
-	if out, err := exec.CommandContext(ctx, "hostinfo").Output(); err == nil {
+	if out, err := procutil.CommandContext(ctx, "hostinfo").Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "Primary memory available:") {
@@ -371,7 +371,7 @@ func darwinTotalRAMMB(ctx context.Context) int64 {
 		}
 	}
 
-	if out, err := exec.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
+	if out, err := procutil.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "Memory:") {
@@ -403,7 +403,7 @@ func parseKBField(line string) int64 {
 }
 
 func localDisk(ctx context.Context) (int64, int64, error) {
-	out, err := exec.CommandContext(ctx, "df", "-kP", "/").Output()
+	out, err := procutil.CommandContext(ctx, "df", "-kP", "/").Output()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -439,7 +439,7 @@ func parseDFOutput(out string) (int64, int64, error) {
 func localDiskExt(ctx context.Context) (int64, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "df", "-kP").Output()
+	out, err := procutil.CommandContext(ctx, "df", "-kP").Output()
 	if err != nil {
 		return 0, 0, err
 	}

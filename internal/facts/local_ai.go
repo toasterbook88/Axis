@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 func discoverOllamaLocal(ctx context.Context) (models.OllamaInfo, []models.ResidentModel) {
@@ -283,19 +283,19 @@ func appleFoundationModelsHelperUpToDate(helperSource, helperBinary string) (boo
 }
 
 func runLocalTurboQuantProbe(ctx context.Context, cmd string) (string, error) {
-	out, err := exec.CommandContext(ctx, "bash", "-lc", cmd).CombinedOutput()
+	out, err := procutil.CommandContext(ctx, "bash", "-lc", cmd).CombinedOutput()
 	return string(out), err
 }
 
 func localOSVersion(ctx context.Context) (string, error) {
 	if runtime.GOOS == "darwin" {
-		out, err := exec.CommandContext(ctx, "sw_vers", "-productVersion").Output()
+		out, err := procutil.CommandContext(ctx, "sw_vers", "-productVersion").Output()
 		if err != nil {
 			return "", err
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	out, err := exec.CommandContext(ctx, "uname", "-r").Output()
+	out, err := procutil.CommandContext(ctx, "uname", "-r").Output()
 	if err != nil {
 		return "", err
 	}

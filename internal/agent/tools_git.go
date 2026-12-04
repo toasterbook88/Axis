@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/git"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 type gitDiffArgs struct {
@@ -77,7 +77,7 @@ func (r *ToolRegistry) registerGitTools() {
 				gitArgs = append(gitArgs, "--cached")
 			}
 
-			cmd := exec.CommandContext(ctx, "git", gitArgs...)
+			cmd := procutil.CommandContext(ctx, "git", gitArgs...)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr
@@ -121,7 +121,7 @@ func (r *ToolRegistry) registerGitTools() {
 				count = 10
 			}
 
-			cmd := exec.CommandContext(ctx, "git", "log", "--oneline", "-n", strconv.Itoa(count))
+			cmd := procutil.CommandContext(ctx, "git", "log", "--oneline", "-n", strconv.Itoa(count))
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr

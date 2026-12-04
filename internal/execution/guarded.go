@@ -16,6 +16,7 @@ import (
 	"github.com/toasterbook88/axis/internal/git"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/safety"
 	"github.com/toasterbook88/axis/internal/skills"
@@ -289,10 +290,12 @@ func handleDirtyWorkingTree(ctx context.Context, req GuardedExecutionRequest, st
 	switch choice {
 	case "s":
 		fmt.Fprintln(stderr, "[AXIS] Stashing local changes...")
-		stashCmd := exec.CommandContext(ctx, "git", "stash", "-u")
+		stashCmd := procutil.CommandContext(ctx, "git", "stash", "-u")
 		var stashStderr bytes.Buffer
 		stashCmd.Stderr = &stashStderr
-		if err := stashCmd.Run(); err != nil {
+		// A git that exited 0 but left a child holding stderr has stashed;
+		// still register the pop below so the changes come back.
+		if err := stashCmd.Run(); err != nil && !procutil.LeftPipesOpen(err) {
 			return false, func() {}, fmt.Errorf("git stash failed: %w (details: %s)", err, stashStderr.String())
 		}
 
@@ -301,7 +304,7 @@ func handleDirtyWorkingTree(ctx context.Context, req GuardedExecutionRequest, st
 			// Use a background context so the stash is always restored, even
 			// when the execution context was cancelled or timed out — otherwise
 			// the operator's stashed uncommitted changes would be lost.
-			popCmd := exec.CommandContext(context.Background(), "git", "stash", "pop")
+			popCmd := procutil.CommandContext(context.Background(), "git", "stash", "pop")
 			if err := popCmd.Run(); err != nil {
 				fmt.Fprintf(stderr, "[AXIS] Warning: failed to restore stashed changes: %v\n", err)
 			}
