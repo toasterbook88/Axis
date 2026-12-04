@@ -229,3 +229,41 @@ Questions:
 - Does Test Gate waiting on the lookup job delay a full run? open: needs a real tag run; §5 now says the first release records the lookup job's duration.
 
 - Does "Re-run failed jobs" keep the lookup outputs and the skipped Test Gate? open: needs a real failed tag run; not probed because re-running would require a publish-capable run.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), review 1 of 2
+Model: Claude Opus 5.5 (same family as the author; a fresh session, not cross-family)
+Base: b591d98675ce4e3f7e640a536341b0a0a774a4a5
+Head: 9b8e791083091d48d28a19639547e4db77287ea0
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. Major: the gating truth table held validate-version and security at success, so removing either clause from `release.if` (or the security clause from `dry-run.if`) still passed; reviewer mutants rc=0. Fixed in 653638ab657c85f5140a623ae69a3e5ea9611854: the release table varies every need (lookup, test, reuse, tag-gates, validate-version, security) and a new table covers `dry-run.if`; the reviewer's mutants are now caught.
+
+2. Minor: the evaluator did not model GitHub's implicit success(), so dropping `!cancelled()` from `release.if` or `dry-run.if` passed although it would skip publish on the reuse path and the dry run on every dispatch. Fixed in 653638ab657c85f5140a623ae69a3e5ea9611854: a condition with no status function is false unless every upstream job succeeded; both mutants are caught.
+
+3. Minor: the reuse-script tests never isolated the Test Gate conclusion check or the event check. Fixed in 653638ab657c85f5140a623ae69a3e5ea9611854: cases for dry-run job success with Test Gate failed, skipped and absent, and for a push-event run; the reviewer's three script mutants are caught.
+
+Questions:
+
+- Does "Re-run failed jobs" keep the lookup outputs, and does filter=latest include jobs carried over from an earlier attempt? open: needs a real re-run of a release run; if the jobs list omits carried-over jobs the result is a safe reuse=false.
+
+- What happens if the lookup job times out? verified: each gh api call is now bounded by `timeout 60` (653638ab657c85f5140a623ae69a3e5ea9611854), well inside the job's 5 minutes; a failed lookup job leaves reuse empty and the gating table covers lookup=failure (Test Gate runs; publish needs its success).
+
+- Does GITHUB_TOKEN with actions: read reach the runs and jobs endpoints? open: needs a live tag run; a refusal falls back to reuse=false with reason "API error listing dry runs".
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), review 2 of 2, security and trust focus
+Model: Claude Sonnet 5.5 (same family as the author; a fresh session, not cross-family)
+Base: b591d98675ce4e3f7e640a536341b0a0a774a4a5
+Head: 9b8e791083091d48d28a19639547e4db77287ea0
+Date: 2026-12-03
+Verdict: approve
+
+Questions:
+
+- Does the Go test suite read git tags, so that a tag-time difference could escape a skipped Test Gate? verified: the only generic git helpers in tests (internal/agent/p1_test.go mustRunGit, internal/execution/guarded_test.go runCmd) run in t.TempDir() repositories; no test reads the checkout's tags or GITHUB_REF.
+
+- Does "Re-run failed jobs" on a tag run keep the lookup output and the skipped Test Gate? open: same as review 1; needs a real re-run.
+
+- Does filter=latest behave as assumed after a dry run's "re-run failed jobs"? open: same as review 1; the failure mode is a safe reuse=false.
