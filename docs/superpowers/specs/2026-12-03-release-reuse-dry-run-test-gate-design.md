@@ -10,9 +10,11 @@ times for one release commit:
    release-prep merge SHA; step 2 of the publish path in the workflow's header comment),
 3. again on the tag push, on the same commit.
 
-Run 3 checks a tree that run 2 already checked: the tag must point at that SHA
-(`validate-version` requires it on `main`, and the publish path dispatches the dry run on it).
-Only two Test Gate steps read anything that changes when the tag appears:
+When the operator tags the dry-run SHA, as the publish path says, run 3 checks a tree that run 2
+already checked. Nothing enforces that: `validate-version` only requires the tag commit to be
+reachable from `main`. v0.29.0 is a counterexample: its dry run (45780591862) ran on `13aad0ca`
+and the tag is on the next commit, `ab2adcc5` (#684). Under this design such a tag finds no
+qualifying run and runs Test Gate in full. Only two Test Gate steps read anything that changes when the tag appears:
 
 - `hack/verify-doc-facts.sh` reads `git tag --list 'v*'` (CHANGELOG coverage of every tag,
   `verify-release-claims.sh`'s two-tag window);
@@ -65,8 +67,19 @@ The script is network-only (`gh api`, `GH_TOKEN` from `secrets.GITHUB_TOKEN`) an
 
 The newest qualifying run wins. Any API error, malformed response, or missing field prints
 `reuse=false` with a reason and exits 0: the lookup can only lose time, never weaken the gate.
-A repository variable kill switch, `vars.AXIS_RELEASE_REUSE_DRY_RUN == 'off'`, forces
-`reuse=false` without a code change.
+A repository variable kill switch forces `reuse=false` without a code change. The lookup step
+passes it to the script as `env: AXIS_RELEASE_REUSE_DRY_RUN: ${{ vars.AXIS_RELEASE_REUSE_DRY_RUN }}`,
+and the script is the only decision point: when the value is `off` it prints `reuse=false` before
+any API call. No job `if:` reads the variable.
+
+When it falls back, the script writes the reason (`no dry run on <sha>`, `Test Gate not
+successful in run <id>`, `API error`, `disabled`) to the step summary, so an operator sees why
+Test Gate ran in full.
+
+The dry run's age is deliberately not bounded. Test Gate's inputs are the commit, `go.mod`/`go.sum`
+(checked by `go mod verify`), and tools at pinned versions; the only time- or state-dependent
+steps are the two re-run in step 3 (tags and published releases). A newly published vulnerability
+is the job of `Security Scan`, which still runs on every tag push.
 
 ### 2. Test Gate becomes conditional
 
@@ -110,8 +123,13 @@ so the skipped lookup job upstream of Test Gate cannot skip it.
 When Test Gate is reused, the lookup job writes a step summary naming the dry run it trusted
 (run id and URL), and Publish Release's log shows `needs.test.result == skipped`. The workflow's
 header comment and `docs/runbooks/workflows-and-grok-gate.md` say that a tag push reuses the
-dry run's Test Gate, which run it trusts, and how to force a full run (set the variable to `off`,
-or dispatch `dry_run=false` on the tag).
+dry run's Test Gate, which run it trusts, that the tag must be on the exact dry-run SHA for the
+reuse to apply (any other commit runs Test Gate in full), and how to force a full run (set the
+variable to `off`, or dispatch `dry_run=false` on the tag).
+
+Cost when nothing is reused: Test Gate now waits for the lookup job (one runner start plus two
+API calls, expected well under a minute). The first release after this change records that
+job's duration.
 
 ### Tests
 
@@ -130,8 +148,29 @@ or dispatch `dry_run=false` on the tag).
 9. two runs, newer fails and older passes: `true` with the older run's id;
 10. kill switch `AXIS_RELEASE_REUSE_DRY_RUN=off`: `false`.
 
-The tests run in `ci.yml` and `hack/ci-preflight.sh`. `actionlint` (already in Test Gate and
-`ci.yml`) checks the new `if:` expressions and `needs` references. The end-to-end proof is the
+`actionlint` accepts a wrongly wired gate (an inverted `test` condition, or a `release` that
+accepts any skipped Test Gate both pass it), so a second, static test,
+`hack/release-workflow-gating-test.py` (python3 + PyYAML), parses `.github/workflows/release.yml`
+and asserts:
+
+- (a) `test.needs` contains `dry-run-evidence`, and `test.if` is the string in Design 2;
+- (b) `release.needs` is exactly `[dry-run-evidence, test, tag-gates, validate-version, security]`,
+  and `release.if` contains the clause
+  `needs.test.result == 'skipped' && needs.dry-run-evidence.outputs.reuse == 'true'` and the
+  `tag-gates` clause;
+- (c) `dry-run.if` requires `needs.test.result == 'success'`;
+- (d) `tag-gates` runs `./hack/verify-repo-truth.sh` with `GITHUB_TOKEN` set and
+  `./hack/verify-doc-facts.sh`, only on `push`;
+- (e) `dry-run-evidence` runs only on `push`, has `actions: read`, and maps
+  `vars.AXIS_RELEASE_REUSE_DRY_RUN` into the script's env;
+- (f) a truth table for `release.if`: it evaluates the condition (a small evaluator over the
+  operators the expression uses) for every combination of event (`push`, dispatch false,
+  dispatch true), `test.result` (success, skipped, failure), `reuse` (true, false, empty) and
+  `tag-gates.result` (success, failure, skipped), with `validate-version` and `security`
+  successful, and asserts publish happens exactly when Test Gate succeeded, or on a push when it
+  was skipped with `reuse == 'true'`; and, on a push, only when `tag-gates` succeeded.
+
+Both tests run in `ci.yml` and `hack/ci-preflight.sh`. The end-to-end proof is the
 next release: its tag run must show Test Gate skipped, Tag Checkout Gates green, and Publish
 Release waiting for approval; a tag with no dry run must still run Test Gate.
 
