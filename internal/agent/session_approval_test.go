@@ -94,24 +94,50 @@ func TestSessionApprovalIsPerTool(t *testing.T) {
 	}
 }
 
-// A sub-agent inherits exactly the tools approved for the session, not a
-// blanket yes.
-func TestSubAgentInheritsPerToolApprovals(t *testing.T) {
+// A sub-agent shares the root's approval state instead of copying it:
+// "always" answered to a child's prompt approves that tool for the session,
+// root included, and still approves no other tool.
+func TestSubAgentSharesRootApprovals(t *testing.T) {
 	rc := &recordingConfirm{}
 	a := newApprovalAgent(t, rc)
-	dispatch(t, a, "mcp_srv_query", `{}`)
+	child := a.buildChildAgent(childSpec{MaxTurns: 1})
 
-	child := a.buildChildAgent(1, "", "")
-	if !child.sessionApproved["mcp_srv_query"] {
-		t.Fatal("child lost the parent's approval for the approved tool")
+	dispatch(t, child, "run_shell", `{"command":"echo child"}`)
+	dispatch(t, a, "run_shell", `{"command":"echo root"}`)
+	dispatch(t, child, "run_shell", `{"command":"echo child again"}`)
+	if got := rc.count("run_shell"); got != 1 {
+		t.Fatalf("run_shell prompts = %d, want 1: always in a child approves the tool for the session", got)
 	}
-	if child.sessionApproved["run_shell"] || child.sessionApproved["mcp_srv_claim_task"] {
-		t.Fatalf("child gained approvals the parent never gave: %v", child.sessionApproved)
+	if !a.sessionApproved["run_shell"] {
+		t.Fatal("always answered in a child was not recorded on the root")
 	}
-	// The copy is independent: a child approval does not leak to the parent.
-	child.sessionApproved["run_shell"] = true
-	if a.sessionApproved["run_shell"] {
-		t.Fatal("child approval leaked into the parent")
+	if len(child.sessionApproved) != 0 {
+		t.Fatalf("child kept approvals of its own: %v", child.sessionApproved)
+	}
+	dispatch(t, a, "mcp_srv_query", `{}`)
+	if got := rc.count("mcp_srv_query"); got != 1 {
+		t.Fatalf("mcp_srv_query prompts = %d, want 1: a child's always must not approve another tool", got)
+	}
+}
+
+// "Never" answered to a child's prompt blocks the whole session, root
+// included. A copied block used to leave the parent running.
+func TestNeverInSubAgentBlocksRoot(t *testing.T) {
+	a := newApprovalAgent(t, &recordingConfirm{})
+	a.SetConfirm(func(string, string, int) ConfirmResult { return ConfirmNever })
+	child := a.buildChildAgent(childSpec{MaxTurns: 1})
+	if _, err := child.dispatchToolCall(context.Background(), chat.ToolCall{
+		Function: chat.ToolCallFunction{Name: "run_shell", Arguments: json.RawMessage(`{"command":"echo child"}`)},
+	}); err == nil {
+		t.Fatal("never answer did not refuse the child's call")
+	}
+	if !a.blockAll {
+		t.Fatal("never answered in a child did not block the root")
+	}
+	if _, err := a.dispatchToolCall(context.Background(), chat.ToolCall{
+		Function: chat.ToolCallFunction{Name: "run_shell", Arguments: json.RawMessage(`{"command":"echo root"}`)},
+	}); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("root ran a shell command after never in a child: err=%v", err)
 	}
 }
 
@@ -246,8 +272,7 @@ func TestApprovalRecordsCarryToolCallID(t *testing.T) {
 
 // After "never", a sub-agent must not run tools the parent approved "always"
 // earlier. The child used to start with the parent's approvals but without
-// its block. spawn_subagent is hidden from the model today (neverTool), so
-// this guards the sub-agent path directly in case that changes.
+// its block; it now reads the root's block.
 func TestNeverBlocksSubAgents(t *testing.T) {
 	a := newApprovalAgent(t, &recordingConfirm{})
 	a.SetConfirm(func(tool, _ string, _ int) ConfirmResult {
@@ -268,11 +293,7 @@ func TestNeverBlocksSubAgents(t *testing.T) {
 		t.Fatalf("spawn_subagent after never: err=%v, want blocked", err)
 	}
 
-	child := a.buildChildAgent(1, "", "")
-	if !child.blockAll {
-		t.Fatal("child did not inherit the session block")
-	}
-	child.tools.SetScope(ScopeExec)
+	child := a.buildChildAgent(childSpec{MaxTurns: 1})
 	if _, err := child.dispatchToolCall(context.Background(), chat.ToolCall{
 		Function: chat.ToolCallFunction{Name: "run_shell", Arguments: json.RawMessage(`{"command":"echo child"}`)},
 	}); err == nil || !strings.Contains(err.Error(), "blocked") {

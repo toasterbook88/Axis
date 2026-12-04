@@ -58,7 +58,7 @@ Examples:
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			_, err := runAgentConsoleStartup(ctx, agentStartupInputs{
+			a, err := runAgentConsoleStartup(ctx, agentStartupInputs{
 				model:     model,
 				provider:  "auto",
 				maxTurns:  25,
@@ -70,6 +70,8 @@ Examples:
 				out:     io.Discard,
 				program: newWorkspaceProgram,
 			}, cmd.ErrOrStderr())
+			// Sub-agents end with the workspace session.
+			closeAgentSession(a, cmd.ErrOrStderr())
 			return err
 		},
 	}

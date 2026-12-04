@@ -69,7 +69,7 @@ func TestTurnUsesOneBackendWhenSwappedMidTurn(t *testing.T) {
 		Backend:              local,
 		BackendSecurityClass: BackendLocal,
 		MaxTurns:             1,
-		MaxTokens:            9000, // the fixed prompt fits, so compaction can make room and runs
+		MaxTokens:            9600, // the fixed prompt fits, so compaction can make room and runs
 		Output:               io.Discard,
 		// allowRawCommandEvidence stays false; decisions still go out in
 		// local evidence, which is what a remote backend must not see.

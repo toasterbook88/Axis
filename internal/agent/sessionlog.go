@@ -44,6 +44,32 @@ type DailySessionLog struct {
 	provenance SessionLogProvenance
 	dropped    int
 	warned     bool
+
+	// base is set on a sub-agent's view of the root's log. A view writes
+	// tool and approval records to base, tagged with depth and task and
+	// with the task-prefixed call id, and skips turn records: the log keeps
+	// one turn counter and one answer, which are the root's.
+	base  *DailySessionLog
+	depth int
+	task  string
+	path  string
+	quiet func() bool
+}
+
+// childView returns the log a sub-agent at depth writes through. task is the
+// child's spawn id ("sa-3") and path the spawn ids from the root down to it
+// ("sa-1/sa-3"), which prefixes its call ids; quiet reports when the child's
+// records must be dropped (after Close, or after a fold gave up on it). A nil
+// log has a nil view.
+func (l *DailySessionLog) childView(depth int, task, path string, quiet func() bool) *DailySessionLog {
+	if l == nil {
+		return nil
+	}
+	base := l
+	if l.base != nil {
+		base = l.base
+	}
+	return &DailySessionLog{base: base, depth: depth, task: task, path: path, quiet: quiet}
 }
 
 // OpenDailySessionLog creates dir at mode 0700 and returns a logger that
@@ -89,7 +115,7 @@ func (l *DailySessionLog) SetResumed(resumed bool) {
 }
 
 func (l *DailySessionLog) beginTurn(a *Agent, prompt string) {
-	if l == nil || a == nil {
+	if l == nil || a == nil || l.base != nil {
 		return
 	}
 	l.mu.Lock()
@@ -111,7 +137,7 @@ func (l *DailySessionLog) beginTurn(a *Agent, prompt string) {
 }
 
 func (l *DailySessionLog) finishTurn(a *Agent, prompt string, runErr, ctxErr error, decided RunStop, startIn, startOut, startUsageTurns int) {
-	if l == nil || a == nil {
+	if l == nil || a == nil || l.base != nil {
 		return
 	}
 	l.mu.Lock()
@@ -239,6 +265,16 @@ func (l *DailySessionLog) noteLive(tool sessionTool) {
 	if l == nil {
 		return
 	}
+	if l.base != nil {
+		if l.quiet != nil && l.quiet() {
+			return
+		}
+		tool.Depth = l.depth
+		tool.Task = l.task
+		tool.ID = l.path + "/" + tool.ID
+		l.base.noteLive(tool)
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	rec := l.baseLocked()
@@ -323,7 +359,7 @@ func newSessionID() string {
 }
 
 func (l *DailySessionLog) noteResponse(m chat.Message) {
-	if l == nil {
+	if l == nil || l.base != nil {
 		return
 	}
 	l.mu.Lock()
@@ -401,6 +437,10 @@ type sessionTool struct {
 	Summary     string `json:"summary,omitempty"`
 	Error       string `json:"error,omitempty"`
 	Args        string `json:"args,omitempty"`
+	// Depth and Task are set on a sub-agent's records: its nesting depth
+	// and its spawn id ("sa-3"). Root records omit both.
+	Depth int    `json:"depth,omitempty"`
+	Task  string `json:"task,omitempty"`
 	// Decision is set on "approval" events: approved, approved_for_session,
 	// denied or blocked. It records the confirm result, which may come from an
 	// autonomy policy rather than the operator.

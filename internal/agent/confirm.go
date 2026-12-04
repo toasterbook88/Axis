@@ -132,21 +132,6 @@ func (a *Agent) approveForSession(tool string) {
 	a.sessionApproved[tool] = true
 }
 
-// approvalSnapshot returns the confirm func, a copy of the per-tool session
-// approvals and the session block, for a sub-agent.
-func (a *Agent) approvalSnapshot() (ConfirmFunc, map[string]bool, bool) {
-	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
-	var out map[string]bool
-	if len(a.sessionApproved) > 0 {
-		out = make(map[string]bool, len(a.sessionApproved))
-		for k, v := range a.sessionApproved {
-			out[k] = v
-		}
-	}
-	return a.confirm, out, a.blockAll
-}
-
 type toolCallIDKey struct{}
 
 // withToolCallID tags ctx with the tool call being dispatched.

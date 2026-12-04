@@ -240,7 +240,10 @@ func NewBridge(to sender, turn TurnID, now func() time.Time) *Bridge {
 }
 
 // compile-time check that the bridge satisfies the agent's observer contract.
-var _ agent.Observer = (*Bridge)(nil)
+var (
+	_ agent.Observer     = (*Bridge)(nil)
+	_ agent.NoteObserver = (*Bridge)(nil)
+)
 
 func (b *Bridge) emit(e Entry) {
 	if b.to != nil {
@@ -257,6 +260,12 @@ func (b *Bridge) TurnStarted(turn, max int) {
 // CompactionSkipped reports that context compaction did not run.
 func (b *Bridge) CompactionSkipped(err error) {
 	b.emit(NewNoticeEntry(b.now(), "compaction skipped: "+err.Error()))
+}
+
+// Note renders a one-line agent note, such as a sub-agent's spawn receipt
+// under --verbose. The text is already redacted by internal/agent.
+func (b *Bridge) Note(text string) {
+	b.emit(NewNoticeEntry(b.now(), text))
 }
 
 // ToolCalled marks a tool call in flight: the pending card renders in the

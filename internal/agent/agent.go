@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/chat"
@@ -128,6 +129,40 @@ type Agent struct {
 	branchStack []branchSnapshot
 	// autonomy tracks the active autonomy policy for the session.
 	autonomy AutonomyMode
+
+	// root is the session's top agent and parent the agent that spawned
+	// this one; both are nil on the root. A sub-agent reads approvals, the
+	// confirm func and the sub-agent count from root (peer_loop.go).
+	root, parent *Agent
+	// spawnID is a sub-agent's session-unique id ("sa-N"), taken from the
+	// root's counter at spawn. It tags the sub-agent's events, session-log
+	// records, receipt and folded results.
+	spawnID string
+	// spawnPath is the spawn ids from the root down to this sub-agent
+	// ("sa-1/sa-3"). It prefixes the sub-agent's call ids.
+	spawnPath string
+	// spawnScope is the scope a sub-agent was built with: its parent's scope
+	// at spawn time. The child's effective scope is the lower of this and the
+	// root's current scope.
+	spawnScope ToolScope
+	// unattended marks an async sub-agent: a tool that needs approval is
+	// refused under the root's current mode instead of prompting.
+	unattended bool
+	// sessionCtx ends when the session closes (Close on the root) or, for a
+	// sub-agent, when its task is cancelled. Runs and tool calls derive from it.
+	sessionCtx    context.Context
+	sessionCancel context.CancelFunc
+	// closed is set once on the root by Close.
+	closed atomic.Bool
+	// discarded is set when a wait dropped this sub-agent's task: its late
+	// events and log records are ignored.
+	discarded atomic.Bool
+	// subMu guards the running sub-agent counts and the spawn counter on
+	// the root.
+	subMu                 sync.Mutex
+	runningSubAgents      int
+	runningAsyncSubAgents int
+	spawnSeq              int
 }
 
 // New creates an Agent from the given configuration.
@@ -183,13 +218,13 @@ func New(cfg Config) *Agent {
 		tc = NewToolContext(&RuntimeView{}, nil)
 	}
 	tools := NewToolRegistry(tc)
-	tools.SetScope(ScopeFor(cfg.Autonomy))
-	tools.SetEagerTools(cfg.EagerTools)
-	tools.SetDisableDeferral(cfg.DisableToolDeferral)
-	tools.SetResultCapBytes(chat.ToolResultCap(cfg.MaxTokens))
-	if cfg.MCPRegistry != nil {
-		tools.RegisterMCPTools(cfg.MCPRegistry)
-	}
+	configureRegistry(tools, registryConfig{
+		Scope:           ScopeFor(cfg.Autonomy),
+		EagerTools:      cfg.EagerTools,
+		DisableDeferral: cfg.DisableToolDeferral,
+		ResultCap:       chat.ToolResultCap(cfg.MaxTokens),
+		MCP:             cfg.MCPRegistry,
+	})
 	conv.Append(chat.Message{Role: chat.RoleSystem, Content: visibleToolsMessage(tools)})
 	// When Cortex cluster-memory tools are connected, make them first-class:
 	// instruct the model to recall before non-trivial work, remember discoveries,
@@ -223,7 +258,10 @@ func New(cfg Config) *Agent {
 	if runShell == nil {
 		runShell = ExecuteShellWithTimeout(cfg.ShellTimeout)
 	}
+	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	return &Agent{
+		sessionCtx:              sessionCtx,
+		sessionCancel:           sessionCancel,
 		bud:                     budgetState{targetWindow: max(0, cfg.ContextWindow)},
 		sessionSummary:          chat.FormatClusterSummary(cfg.Cluster),
 		sessionGit:              gitContext,
@@ -284,14 +322,28 @@ func (a *Agent) SetConfirm(fn ConfirmFunc) {
 
 // askConfirm runs the operator prompt without holding dispatchMu.
 // confirmGate keeps concurrent prompts from drawing on top of each other.
+//
+// A sub-agent asks through the root: one confirm func, one overlay gate and
+// one approval state per session. An async sub-agent cannot prompt; it is
+// decided by the root's current mode with every prompt refused.
 func (a *Agent) askConfirm(ctx context.Context, tool, desc string, score int) ConfirmResult {
-	a.dispatchMu.Lock()
-	fn := a.confirm
-	a.dispatchMu.Unlock()
-	if fn == nil {
+	root := a.top()
+	root.dispatchMu.Lock()
+	fn := root.confirm
+	mode := root.autonomy
+	root.dispatchMu.Unlock()
+	var result ConfirmResult
+	switch {
+	case a.unattended:
+		result = autonomyConfirm(mode, refuseUnattended)(tool, desc, score)
+		if result == ConfirmNo {
+			markUnattendedRefusal(ctx)
+		}
+	case fn == nil:
 		return ConfirmNo
+	default:
+		result = root.gatedConfirm(ctx, fn, tool, desc, score)
 	}
-	result := a.gatedConfirm(ctx, fn, tool, desc, score)
 	a.sessionLog.noteApproval(toolCallIDFrom(ctx), tool, result)
 	return result
 }
@@ -343,7 +395,7 @@ func visibleToolsMessage(r *ToolRegistry) string {
 	for _, def := range defs {
 		names = append(names, def.Function.Name)
 	}
-	prompt := VisibleToolPrompt(names, r.scope)
+	prompt := visibleToolPrompt(names, r.scope, r.child)
 	if cat := formatDeferredCatalog(r.DeferredCatalogEntries()); cat != "" {
 		prompt += "\n" + cat
 	}
@@ -413,6 +465,24 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		ctxErr  error
 		rounds  int
 	)
+	// The run ends with the session: Close on the root, or the cancel of a
+	// sub-agent's task, reaches a call already in flight.
+	// The outcome reads the caller's ctx first: a parent context that is not
+	// a standard one (tests use such) need not reach the derived ctx's Err.
+	outer := ctx
+	if a.sessionCtx != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		stopAfter := context.AfterFunc(a.sessionCtx, cancel)
+		defer stopAfter()
+	}
+	runCtxErr := func() error {
+		if err := outer.Err(); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
 	a.resetScopeRefused()
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: userPrompt})
 	startIn, startOut, startUsageTurns := a.UsageStats()
@@ -421,7 +491,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 	}
 	defer func() {
 		if decided == RunStopNone {
-			ctxErr = ctx.Err()
+			ctxErr = runCtxErr()
 			decided = decideStop(ctxErr, stop, err)
 		}
 		a.setRunOutcome(RunOutcome{Stop: decided, Turns: rounds, MaxTurns: a.maxTurns})
@@ -431,6 +501,16 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 	}()
 
 	for turn := 0; turn < a.maxTurns; turn++ {
+		// A non-standard caller ctx reaches the derived ctx asynchronously,
+		// so a round could start after the caller's ctx ended. Stop as the
+		// stream would have.
+		if err := outer.Err(); err != nil {
+			return fmt.Errorf("chat stream (turn %d): %w", turn, err)
+		}
+		if err := a.runSessionErr(outer); err != nil {
+			return err
+		}
+		a.syncChildScope()
 		if a.verbose {
 			a.emitTurnStarted(turn+1, a.maxTurns)
 		}
@@ -456,8 +536,12 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 			}
 			return fmt.Errorf("chat stream (turn %d): %w", turn, err)
 		}
-
 		rounds = turn + 1
+		if err := a.runSessionErr(outer); err != nil {
+			// Closed while the request was in flight: the round counts, but
+			// its response is dropped and none of its tool calls run.
+			return err
+		}
 		a.sessionLog.noteResponse(resp)
 		a.accumulateUsage(resp.UsageTokensIn, resp.UsageTokensOut)
 		a.conv.Append(resp)
@@ -548,7 +632,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 	// must tell this apart from an answer. A cancel or deadline that the
 	// last round's tools absorbed is decided here too, so it neither prints
 	// the ceiling notice nor reports the ceiling.
-	ctxErr = ctx.Err()
+	ctxErr = runCtxErr()
 	decided = decideStop(ctxErr, RunStopNone, nil)
 	if decided == RunStopTurnCeiling {
 		a.emitMaxTurnsReached(a.maxTurns)

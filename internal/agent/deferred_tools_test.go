@@ -79,8 +79,10 @@ func buildLargeMCPRegistry(serverCount, toolsPerServer int) *mcpclient.Registry 
 }
 
 func TestDeferredTools_DefaultDefersMCPAndKeepsClusterUnchanged(t *testing.T) {
-	// Without MCP servers in default mode, bridge tools stay absent.
+	// In a scope that defers nothing (cluster hides the deferred built-ins),
+	// bridge tools stay absent without MCP servers.
 	rPlain := NewToolRegistry(NewToolContext(&RuntimeView{}, nil))
+	rPlain.SetScope(ScopeCluster)
 	for _, d := range rPlain.Defs() {
 		if isBridgeTool(d.Function.Name) {
 			t.Fatalf("unexpected bridge tool %q when zero deferred tools exist", d.Function.Name)
@@ -162,7 +164,7 @@ func TestDeferredTools_EagerAllowlistAndDisableDeferral(t *testing.T) {
 	a := New(Config{
 		Backend:     &kvCacheProbeBackend{},
 		MCPRegistry: reg,
-		EagerTools:  []string{" read_file ", "mcp_gadget_collab_search", "run_shell", "spawn_subagent"},
+		EagerTools:  []string{" read_file ", "mcp_gadget_collab_search", "run_shell", "fleet_exec"},
 		Output:      io.Discard,
 		ToolContext: NewToolContext(&RuntimeView{}, nil),
 	})
@@ -173,14 +175,14 @@ func TestDeferredTools_EagerAllowlistAndDisableDeferral(t *testing.T) {
 	if !containsName(names, toolSearchName) || !containsName(names, toolCallName) {
 		t.Fatalf("missing bridge tools in %v", names)
 	}
-	for _, demotedOrBlocked := range []string{"todo", "axis_status", "run_shell", "spawn_subagent"} {
+	for _, demotedOrBlocked := range []string{"todo", "axis_status", "run_shell", "fleet_exec"} {
 		if containsName(names, demotedOrBlocked) {
 			t.Fatalf("unexpected %q in Defs: %v", demotedOrBlocked, names)
 		}
 	}
-	if !a.tools.IsDeferred("axis_status") || a.tools.IsDeferred("run_shell") || a.tools.IsDeferred("spawn_subagent") {
-		t.Fatalf("unexpected deferral states: axis_status=%v run_shell=%v spawn_subagent=%v",
-			a.tools.IsDeferred("axis_status"), a.tools.IsDeferred("run_shell"), a.tools.IsDeferred("spawn_subagent"))
+	if !a.tools.IsDeferred("axis_status") || a.tools.IsDeferred("run_shell") || a.tools.IsDeferred("fleet_exec") {
+		t.Fatalf("unexpected deferral states: axis_status=%v run_shell=%v fleet_exec=%v",
+			a.tools.IsDeferred("axis_status"), a.tools.IsDeferred("run_shell"), a.tools.IsDeferred("fleet_exec"))
 	}
 
 	// DisableToolDeferral takes precedence over EagerTools and omits bridge tools.
@@ -349,7 +351,7 @@ func TestToolSearch_SelectAndKeywordRanking(t *testing.T) {
 
 	// 1. select: exact underscored server tool + already-eager tool + neverTool + out-of-scope run_shell + truncation.
 	out, err := r.Execute(context.Background(), toolSearchName, json.RawMessage(`{
-		"query":"select:'mcp_srv_one_delete_record', mcp_srv_one_delete_record, read_file, run_shell, spawn_subagent, run_background, mcp_batch_item_00, mcp_batch_item_01",
+		"query":"select:'mcp_srv_one_delete_record', mcp_srv_one_delete_record, read_file, run_shell, fleet_exec, run_background, mcp_batch_item_00, mcp_batch_item_01",
 		"max_results":2
 	}`))
 	if err != nil {
@@ -361,7 +363,7 @@ func TestToolSearch_SelectAndKeywordRanking(t *testing.T) {
 	if !strings.Contains(out, "Already directly callable (call without tool_call): read_file") {
 		t.Fatalf("expected eager guidance for read_file, got:\n%s", out)
 	}
-	if !strings.Contains(out, "Not found or unavailable in current scope: run_shell, spawn_subagent, run_background") {
+	if !strings.Contains(out, "Not found or unavailable in current scope: run_shell, fleet_exec, run_background") {
 		t.Fatalf("expected missing/out-of-scope refusal, got:\n%s", out)
 	}
 	if !strings.Contains(out, "Truncated by max_results: mcp_batch_item_01") {
@@ -499,7 +501,7 @@ func TestToolCall_SafetyApprovalIsolationAndRefusals(t *testing.T) {
 		{"eager read_file", `{"name":"read_file","arguments":{"path":"go.mod"}}`, "already directly callable"},
 		{"bridge self", `{"name":"tool_call","arguments":{"name":"mcp_gadget_forget_memory"}}`, "cannot invoke bridge"},
 		{"bridge search", `{"name":"tool_search","arguments":{"query":"memory"}}`, "cannot invoke bridge"},
-		{"never tool", `{"name":"spawn_subagent","arguments":{"prompt":"hi"}}`, "not available in this mode"},
+		{"never tool", `{"name":"fleet_exec","arguments":{"command":"hi"}}`, "not available in this mode"},
 		{"non-object args", `{"name":"mcp_gadget_forget_memory","arguments":[1,2]}`, "JSON object"},
 	}
 	for _, rc := range refuseCases {
