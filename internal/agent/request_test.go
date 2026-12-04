@@ -16,44 +16,22 @@ import (
 	"github.com/toasterbook88/axis/internal/chat"
 )
 
-var (
-	agentsMDFixtureOnce sync.Once
-	agentsMDFixtureData []byte
-	agentsMDFixtureErr  error
-)
+// agentsMDFixtureBytes is the size of the repo instructions the budget tests
+// load. They were calibrated against the contributor AGENTS.md at 2a2d412
+// (13,642 bytes). The request estimate is chars/4, so only the size matters,
+// and a fixed size keeps edits to the real AGENTS.md from moving these tests'
+// compaction thresholds.
+const agentsMDFixtureBytes = 13642
 
+// agentsMDFixture returns synthetic repo instructions of agentsMDFixtureBytes
+// bytes. Like the file it replaces, it ends in one newline, which
+// loadRepoInstructions trims.
 func agentsMDFixture(t *testing.T) []byte {
 	t.Helper()
-	agentsMDFixtureOnce.Do(func() {
-		dir, err := os.Getwd()
-		if err != nil {
-			agentsMDFixtureErr = err
-			return
-		}
-		// go test starts with cwd = the package dir; walk up once before any
-		// test chdirs into a temp tree.
-		for {
-			candidate := filepath.Join(dir, "AGENTS.md")
-			if data, err := os.ReadFile(candidate); err == nil {
-				agentsMDFixtureData = data
-				return
-			}
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				agentsMDFixtureErr = fmt.Errorf("AGENTS.md not found above %s", dir)
-				return
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				agentsMDFixtureErr = fmt.Errorf("AGENTS.md not found from %s", dir)
-				return
-			}
-			dir = parent
-		}
-	})
-	if agentsMDFixtureErr != nil {
-		t.Fatalf("read AGENTS.md fixture: %v", agentsMDFixtureErr)
-	}
-	return agentsMDFixtureData
+	const line = "Synthetic repo instructions for the agent budget tests.\n"
+	text := []byte(strings.Repeat(line, agentsMDFixtureBytes/len(line)+1)[:agentsMDFixtureBytes-1])
+	text[len(text)-1] = '.'
+	return append(text, '\n')
 }
 
 // budgetBackend records each chat request's uncorrected size and scripts
@@ -90,9 +68,10 @@ func (b *budgetBackend) ChatStream(_ context.Context, msgs []chat.Message, tools
 
 func newRoundAgent(t *testing.T, maxTokens int, mode AutonomyMode, backend ChatBackend, out io.Writer) *Agent {
 	t.Helper()
-	// Budget tests were calibrated against the large contributor AGENTS.md.
-	// Prefer that fixture in an isolated cwd so AXIS_AGENT.md at module root
-	// cannot shrink the fixed prompt and thrash compaction thresholds.
+	// Budget tests were calibrated against the large contributor AGENTS.md;
+	// agentsMDFixture freezes its size. Write it in an isolated cwd so
+	// AXIS_AGENT.md at module root cannot shrink the fixed prompt and thrash
+	// compaction thresholds.
 	dir := tempRepoRoot(t)
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), agentsMDFixture(t), 0o644); err != nil {
 		t.Fatal(err)

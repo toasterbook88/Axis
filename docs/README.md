@@ -23,6 +23,7 @@
 - [MCP Network Tools](runbooks/mcp-network-tools.md) — diagnostics and operator notes for MCP network tooling
 - [Terminal Workspace](runbooks/tui.md) — `axis tui`: agent conversation, cluster sidebar, dashboard, keys, and what each view claims
 - [Resident Memory Services](runbooks/resident-memory-services.md) — keep a cache or scratch store's RAM cap out of placement with `system_reserve_mb`
+- [GitHub Workflows & Grok Gate](runbooks/workflows-and-grok-gate.md) — PR/CI inventory: required checks vs advisory bots (AXIS Grok gate, Copilot, Cursor); not cluster truth
 
 ## Source Of Truth
 
