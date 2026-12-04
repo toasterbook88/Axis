@@ -1,0 +1,169 @@
+# Release: reuse a passing dry run's Test Gate on the tag push
+
+## Problem
+
+The `Release` workflow (`.github/workflows/release.yml`) runs the same `Test Gate` job three
+times for one release commit:
+
+1. in PR CI (`ci.yml`) and on the push to `main`,
+2. in the required pre-tag dry run (`workflow_dispatch`, `dry_run=true`, on `main` at the
+   release-prep merge SHA; step 2 of the publish path in the workflow's header comment),
+3. again on the tag push, on the same commit.
+
+Run 3 checks a tree that run 2 already checked: the tag must point at that SHA
+(`validate-version` requires it on `main`, and the publish path dispatches the dry run on it).
+Only two Test Gate steps read anything that changes when the tag appears:
+
+- `hack/verify-doc-facts.sh` reads `git tag --list 'v*'` (CHANGELOG coverage of every tag,
+  `verify-release-claims.sh`'s two-tag window);
+- `hack/verify-repo-truth.sh` queries published GitHub Releases over the network.
+
+Measured from the GitHub API job timings (per-job `started_at`/`completed_at`):
+
+| Release | Test Gate on the tag run | Tag push to release done |
+|---|---|---|
+| v0.27.1 (run 44690789229) | 5m48s | 2h32m (approval wait ~2h23m) |
+| v0.28.0 (run 44750665236) | 5m16s | 39m |
+| v0.29.0 (run 45796600207) | 5m22s | 50m |
+| v0.30.0 (run 47248202556) | 6m33s | 12m57s |
+
+With the approval wait at 3m45s on v0.30.0, Test Gate is now half of the tag run (6m33s of
+12m57s). `Security Scan` (23s) and `Validate Version` (9s) run in parallel with it and are not
+the critical path. The v0.30.0 dry run on the same SHA (run 47246680504) passed its Test Gate in
+6m43s, 11 minutes before the tag was pushed.
+
+## Non-goals
+
+- Not changing PR CI (`ci.yml`), the dry run, `Security Scan`, `Validate Version`, the `release`
+  environment approval, GoReleaser, or `Verify Release Assets`.
+- Not skipping anything on `workflow_dispatch` with `dry_run=false` (manual publish on a tag ref).
+  That path stays a full run.
+- Not making Test Gate itself faster (sharding is a separate change).
+- Not trusting runs of other workflows (`ci.yml`) or other commits. Only a dry run of this same
+  workflow on this same SHA counts.
+
+## Design
+
+### 1. A lookup job: `dry-run-evidence`
+
+New job, `name: Find a Passing Dry Run`, only on `push` of a tag
+(`if: github.event_name == 'push'`), `permissions: actions: read, contents: read`,
+`timeout-minutes: 5`. It runs a new script, `hack/release-dry-run-reuse.sh`, and exposes its
+result as job outputs `reuse` (`true` or `false`) and `run_id`.
+
+The script is network-only (`gh api`, `GH_TOKEN` from `secrets.GITHUB_TOKEN`) and decides
+`reuse=true` only when one run satisfies every condition:
+
+- it is a run of this workflow file (`.github/workflows/release.yml`) in this repository,
+  listed by `GET /repos/{repo}/actions/workflows/release.yml/runs?event=workflow_dispatch&head_sha=<GITHUB_SHA>&status=completed`;
+- `head_sha` equals `GITHUB_SHA` exactly (the API filter is re-checked in the script);
+- `head_branch` is `main` (a dispatch on another branch at the same SHA does not count);
+- `conclusion` is `success`;
+- among its jobs (`GET .../actions/runs/{id}/jobs`, latest attempt), the job named `Test Gate`
+  and the job named `Cross-platform Release Dry Run` both have `conclusion: success`. The second
+  proves the run was a dry run (`dry_run=true`) and not a skipped-everything dispatch.
+
+The newest qualifying run wins. Any API error, malformed response, or missing field prints
+`reuse=false` with a reason and exits 0: the lookup can only lose time, never weaken the gate.
+A repository variable kill switch, `vars.AXIS_RELEASE_REUSE_DRY_RUN == 'off'`, forces
+`reuse=false` without a code change.
+
+### 2. Test Gate becomes conditional
+
+`test` gains `needs: dry-run-evidence` and
+`if: ${{ !cancelled() && (github.event_name != 'push' || needs.dry-run-evidence.outputs.reuse != 'true') }}`.
+`!cancelled()` is needed because a job whose `needs` was skipped (on `workflow_dispatch` the lookup
+job is skipped) is otherwise skipped too. If the lookup job fails outright, `reuse` is empty and
+Test Gate runs.
+
+### 3. The tag-dependent checks always run on a tag push
+
+New job, `name: Tag Checkout Gates`, on `push` only, `needs` nothing, `contents: read`: checkout
+with `fetch-depth: 0`, set up Go, install ripgrep, run `./hack/verify-repo-truth.sh` (with
+`GITHUB_TOKEN`) and `./hack/verify-doc-facts.sh`. These are the two Test Gate steps that read tags
+or published-release state; they run whether or not Test Gate is reused, so the release-claims
+and CHANGELOG-coverage checks still see the new tag (`verify-doc-facts.sh` takes ~15s locally).
+They also stay in Test Gate, so a full run is unchanged.
+
+### 4. Publish waits on the right combination
+
+`release` (Publish Release) keeps its `environment: release` approval. Its `needs` becomes
+`[dry-run-evidence, test, tag-gates, validate-version, security]` and its `if` becomes:
+
+```yaml
+if: >-
+  !cancelled() &&
+  (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == 'false')) &&
+  needs.validate-version.result == 'success' &&
+  needs.security.result == 'success' &&
+  (needs.test.result == 'success' ||
+   (github.event_name == 'push' && needs.test.result == 'skipped' && needs.dry-run-evidence.outputs.reuse == 'true')) &&
+  (github.event_name != 'push' || needs.tag-gates.result == 'success')
+```
+
+`dry-run` (Cross-platform Release Dry Run) gets an explicit
+`if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dry_run == 'true' && needs.test.result == 'success' && needs.validate-version.result == 'success' && needs.security.result == 'success' }}`
+so the skipped lookup job upstream of Test Gate cannot skip it.
+
+### 5. Operator-visible trace
+
+When Test Gate is reused, the lookup job writes a step summary naming the dry run it trusted
+(run id and URL), and Publish Release's log shows `needs.test.result == skipped`. The workflow's
+header comment and `docs/runbooks/workflows-and-grok-gate.md` say that a tag push reuses the
+dry run's Test Gate, which run it trusts, and how to force a full run (set the variable to `off`,
+or dispatch `dry_run=false` on the tag).
+
+### Tests
+
+`hack/release-dry-run-reuse-tests.sh` drives the script with fixture JSON through
+`AXIS_REUSE_RUNS_FILE` and `AXIS_REUSE_JOBS_DIR` (no network), in the style of
+`hack/verify-release-claims-tests.sh`. Each case asserts the printed `reuse=` line:
+
+1. one successful main dispatch on the SHA with both jobs successful: `true`;
+2. the same run but `Cross-platform Release Dry Run` skipped: `false`;
+3. `Test Gate` failed: `false`;
+4. `head_branch` is not `main`: `false`;
+5. `head_sha` differs from the target (filter not trusted): `false`;
+6. `conclusion` is `failure` or `cancelled`: `false`;
+7. no runs: `false`;
+8. malformed JSON or API error (missing file): `false`, exit 0;
+9. two runs, newer fails and older passes: `true` with the older run's id;
+10. kill switch `AXIS_RELEASE_REUSE_DRY_RUN=off`: `false`.
+
+The tests run in `ci.yml` and `hack/ci-preflight.sh`. `actionlint` (already in Test Gate and
+`ci.yml`) checks the new `if:` expressions and `needs` references. The end-to-end proof is the
+next release: its tag run must show Test Gate skipped, Tag Checkout Gates green, and Publish
+Release waiting for approval; a tag with no dry run must still run Test Gate.
+
+## Alternatives
+
+- **Do nothing.** About 6.5 minutes per release, half the tag run now that approval is quick.
+- **Skip Test Gate on every tag push** (trust that a dry run happened). Rejected: nothing would
+  enforce the dry run, and a tag on an untested SHA would publish.
+- **Reuse `ci.yml`'s push-to-main run instead of the dry run.** Rejected: a different workflow
+  file whose job set and step list are maintained separately from Test Gate, so its "passed"
+  is not the same claim; the publish path already requires the dry run.
+- **Move the publish into the dry run** (`dry_run=false` dispatch on the tag only). Rejected:
+  that changes the documented publish path and the tag-push trigger.
+- **Cache test results** (`go test` cache via `actions/cache`). Helps all runs, but the race and
+  install tests still rebuild; it is complementary, not a replacement.
+
+## Research
+
+- GitHub Actions: a job whose dependency is skipped is skipped unless its `if` uses a status
+  function such as `!cancelled()` or `always()`
+  ([Using conditions to control job execution](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/using-conditions-to-control-job-execution),
+  [Using jobs: defining prerequisite jobs](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/using-jobs-in-a-workflow#defining-prerequisite-jobs)).
+- The workflow-runs API filters by `event`, `head_sha` and `status` and returns `head_branch` and
+  `conclusion`; the jobs API returns each job's `name` and `conclusion`
+  ([List workflow runs for a workflow](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow),
+  [List jobs for a workflow run](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run)).
+  The `actions: read` permission covers both.
+- "Build once, promote the same artifact" is the standard continuous-delivery rule (Humble and
+  Farley, *Continuous Delivery*, ch. 5, "Only Build Your Binaries Once"). Here it applies to the
+  verification of one commit rather than to a binary: GoReleaser still builds on the tag.
+- Optimization chosen: skip a redundant 5m16s–6m43s job on a gate whose other inputs (tags,
+  published releases) are re-checked. Measurement above; the expected tag-run time with a quick
+  approval is about 6.5 minutes instead of 13.
+
+## Review
