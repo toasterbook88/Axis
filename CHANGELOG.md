@@ -17,8 +17,8 @@ agent can read.
 * The positional one-shot `axis agent "<prompt>"` exits 8 at the ceiling and 4 on a cancel or
   deadline; it exited 0 at the ceiling before (#695).
 * The MCP tool `axis_tools` returns this MCP server's own catalog (`tools` with name, description
-  and annotation hints, plus `count`) instead of the HTTP `/tools` catalog, and its unused `cached`
-  argument is removed (#697).
+  and annotation hints, plus `count`) instead of the HTTP `/tools` catalog (#697).
+* The MCP tool `simulate_workload_plan` no longer advertises its unused `cached` argument (#697).
 * A cancelled background task or async sub-agent ends `cancelled` instead of `failed` (#696).
 
 ### Features
