@@ -62,7 +62,8 @@ make install-user          # ~/.local/bin (workstation development)
 - `go run hack/verify-import-tiers.go` checks the §4 tier layout against every `internal/` import and
   the package inventory; exceptions go in `hack/import-tiers-allowlist.txt`, each with a rationale.
 - PR review loop: `./hack/pr-review-cycle.sh <PR>` (renders review state; fails closed unless CLEAN;
-  waits for requested reviews and exits 3 while one is still pending).
+  waits for requested reviews and exits 3 while one is still pending). Operator map of CI vs
+  advisory bots (AXIS Grok gate, Copilot, Cursor): `docs/runbooks/workflows-and-grok-gate.md`.
 - Bare `go test` outside `make` can touch real `~/.axis` state; prefer `make test` or `hack/hermetic-go-test.sh`.
 - `axis version` must print `commit:`; it distinguishes tip-of-main from a release with the same semver.
 - NixOS: `/usr/local/bin` is not on PATH by default (use `environment.sessionVariables.PATH`);
