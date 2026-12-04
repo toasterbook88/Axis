@@ -52,7 +52,7 @@ workflows that show up in the Actions UI but are not repo files).
 | Workflow file | Name | Triggers | What it does | Required vs optional |
 | --- | --- | --- | --- | --- |
 | `hardware-validation.yml` | **Hardware Validation** | Daily cron; `workflow_dispatch`; `push` to `main` on selected paths | Self-hosted runner (`self-hosted, Linux, X64, axis, trusted`): hermetic tests, build, coverage, repo-truth, `axis facts` JSON smoke | **Not a PR check** by design (fork PRs must never run on the LAN runner). Optional post-merge / scheduled trust signal. |
-| `release.yml` | **Release** | Tag push `v*.*.*`; `workflow_dispatch` (`dry_run` true/false) | Release candidate: full test/lint/coverage + truth/doc/actionlint/lifecycle/import-tiers; version/main ancestry; govulncheck; GoReleaser dry-run or publish + attest + asset verify | Release path only; not a PR required check. Operator sequence is documented in the file header (dry-run on main SHA, then annotated tag). |
+| `release.yml` | **Release** | Tag push `v*.*.*`; `workflow_dispatch` (`dry_run` true/false) | Release candidate: full test/lint/coverage + truth/doc/actionlint/lifecycle/import-tiers; version/main ancestry; govulncheck; GoReleaser dry-run or publish + attest + asset verify | Release path only; not a PR required check. Operator sequence is documented in the file header (dry-run on main SHA, then annotated tag). A tag push skips Test Gate when a dry run on main at exactly the tag's commit passed it (job **Find a Passing Dry Run** names that run); **Tag Checkout Gates** re-runs `verify-doc-facts.sh` and `verify-repo-truth.sh` on the tag either way. Tag the exact dry-run SHA to get the reuse; force a full run with repo variable `AXIS_RELEASE_REUSE_DRY_RUN=off`. |
 | `refresh-current-state.yml` | **Refresh Current State** | `workflow_dispatch` only | Job has `if: false` — intentionally disabled (header: protection + thrash vs `verify-repo-truth`). Actions list may still show the workflow as `active`; the job never runs until that `if` changes. | Dead / manual-debug only; always fails if somehow enabled without changing `if`. |
 
 ### Present on disk but disabled in Actions UI
@@ -234,7 +234,9 @@ separate self-hosted hardware job off the PR path).
 9. **Claude `@claude` workflow is off** — Mentions will not run the Actions job
    until re-enabled and keyed.
 10. **Release vs PR CI** — Tag/release path re-runs a heavy suite and GoReleaser;
-    everyday PR CI is the lighter `ci.yml` + govulncheck pair.
+    everyday PR CI is the lighter `ci.yml` + govulncheck pair. The heavy suite
+    runs once per release commit in the dry run; the tag push reuses it when the
+    tag is on the dry-run SHA (`hack/release-dry-run-reuse.sh`).
 
 ---
 

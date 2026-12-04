@@ -8,6 +8,16 @@
 #        git tag -a vX.Y.Z <merge-sha> -m "vX.Y.Z"
 #        git push origin vX.Y.Z
 #
+# Tag pushes reuse the dry run's Test Gate. When a dry run of this workflow
+# passed Test Gate and the cross-platform dry run on main at exactly the tag's
+# commit, the tag run skips Test Gate (Find a Passing Dry Run names the run it
+# trusted in its step summary). Tag Checkout Gates still runs the two checks
+# that read tags and published releases (verify-doc-facts.sh,
+# verify-repo-truth.sh) on the tag. A tag on any other commit runs Test Gate in
+# full. To force a full run, set the repository variable
+# AXIS_RELEASE_REUSE_DRY_RUN to "off", or dispatch dry_run=false on the tag.
+# Design: docs/superpowers/specs/2026-12-03-release-reuse-dry-run-test-gate-design.md
+#
 # The workflow rejects malformed SemVer, source/tag mismatches, and commits that
 # are not reachable from main. GoReleaser owns GitHub Releases; never create a
 # release by hand.
@@ -48,8 +58,64 @@ permissions:
   contents: read
 
 jobs:
+  dry-run-evidence:
+    name: Find a Passing Dry Run
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.lookup.outputs.reuse }}
+      run_id: ${{ steps.lookup.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look up a dry run of this commit
+        id: lookup
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AXIS_RELEASE_REUSE_DRY_RUN: ${{ vars.AXIS_RELEASE_REUSE_DRY_RUN }}
+        run: ./hack/release-dry-run-reuse.sh
+
+  tag-gates:
+    name: Tag Checkout Gates
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Repo truth guardrails
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./hack/verify-repo-truth.sh
+
+      - name: Doc facts guardrails
+        run: ./hack/verify-doc-facts.sh
+
   test:
     name: Test Gate
+    needs: dry-run-evidence
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.dry-run-evidence.outputs.reuse != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -180,7 +246,7 @@ jobs:
 
   dry-run:
     name: Cross-platform Release Dry Run
-    if: github.event_name == 'workflow_dispatch' && inputs.dry_run == 'true'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dry_run == 'true' && needs.test.result == 'success' && needs.validate-version.result == 'success' && needs.security.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [test, validate-version, security]
@@ -229,10 +295,20 @@ jobs:
 
   release:
     name: Publish Release
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == 'false')
+    # Test Gate either passed, or was skipped on a tag push because a dry run
+    # on this exact commit passed it (dry-run-evidence). On a tag push the
+    # tag-dependent checks in Tag Checkout Gates must pass either way.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == 'false')) &&
+      needs.validate-version.result == 'success' &&
+      needs.security.result == 'success' &&
+      (needs.test.result == 'success' ||
+       (github.event_name == 'push' && needs.test.result == 'skipped' && needs.dry-run-evidence.outputs.reuse == 'true')) &&
+      (github.event_name != 'push' || needs.tag-gates.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [test, validate-version, security]
+    needs: [dry-run-evidence, test, tag-gates, validate-version, security]
     environment:
       name: release
     permissions:

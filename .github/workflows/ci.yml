@@ -115,6 +115,12 @@ jobs:
       - name: Spec review records gate
         run: go run hack/verify-specs.go
 
+      - name: Release dry-run reuse regression tests
+        run: ./hack/release-dry-run-reuse-tests.sh
+
+      - name: Release workflow gating
+        run: go run hack/verify-release-gating.go
+
       - name: Repo truth guardrails
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
