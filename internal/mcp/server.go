@@ -19,6 +19,7 @@ import (
 	"github.com/toasterbook88/axis/internal/git"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/safety"
 	"github.com/toasterbook88/axis/internal/snapshotview"
@@ -81,7 +82,7 @@ var loadMCPRuntime = runtimectx.Load
 var loadMCPState = state.Load
 var fetchCachedSnapshot = daemon.FetchSnapshot
 var lookPath = exec.LookPath
-var execCommand = exec.CommandContext
+var execCommand = procutil.CommandContext
 var newMCPRemoteExecutor = func(nc config.NodeConfig) mcpRemoteExecutor {
 	spec := nc.SSHDialSpec()
 	return transport.NewSSHExecutorFromDial(spec.Host, spec.Port, spec.User, spec.DialTimeoutSec, spec.Fallbacks)

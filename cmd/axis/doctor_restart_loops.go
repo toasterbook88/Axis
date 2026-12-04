@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // Restart-loop diagnostics.
@@ -88,7 +90,7 @@ func probeRestartLoops(ctx context.Context) ([]unitRestarts, error) {
 			args = append([]string{"--user"}, args...)
 		}
 		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		out, err := exec.CommandContext(sctx, "systemctl", args...).Output()
+		out, err := procutil.CommandContext(sctx, "systemctl", args...).Output()
 		cancel()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s manager: %w", scope, err))

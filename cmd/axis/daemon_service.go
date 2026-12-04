@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/toasterbook88/axis/internal/api"
 	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 const (
@@ -43,7 +43,7 @@ func defaultDaemonServiceDependencies() daemonServiceDependencies {
 		uid:        os.Getuid,
 		userName:   currentUserName,
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+			return procutil.CommandContext(ctx, name, args...).CombinedOutput()
 		},
 	}
 }

@@ -87,7 +87,7 @@ Layer 1  Fact Plane  internal/facts internal/discovery internal/mesh internal/tr
 Support              internal/config internal/models internal/buildinfo internal/ui internal/persist
                      internal/repairs internal/turboexec internal/auth internal/failures internal/fleettest
                      internal/git internal/lockutil internal/netutil internal/secrets internal/versioncmp
-                     internal/state internal/events internal/capability
+                     internal/state internal/events internal/capability internal/procutil
 ```
 
 `cmd/axis/` — Cobra CLI, one file per subcommand (30 commands).

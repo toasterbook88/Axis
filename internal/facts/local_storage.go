@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -13,12 +12,13 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 func localVolumes(ctx context.Context) []models.Volume {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "df", "-kPl").Output()
+	out, err := procutil.CommandContext(ctx, "df", "-kPl").Output()
 	if err != nil {
 		return nil
 	}
@@ -51,7 +51,7 @@ func localMountTable(ctx context.Context) string {
 	if data, err := os.ReadFile("/proc/mounts"); err == nil {
 		return string(data)
 	}
-	out, err := exec.CommandContext(ctx, "mount").Output()
+	out, err := procutil.CommandContext(ctx, "mount").Output()
 	if err != nil {
 		return ""
 	}
@@ -70,7 +70,7 @@ func localStorageClass(ctx context.Context) string {
 }
 
 func localStorageClassDarwin(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "diskutil", "info", "/").Output()
+	out, err := procutil.CommandContext(ctx, "diskutil", "info", "/").Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -102,7 +102,7 @@ func parseDiskutilStorageClass(out string) string {
 }
 
 func localStorageClassLinux(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "bash", "-c", `findmnt -n -o SOURCE / 2>/dev/null`).Output()
+	out, err := procutil.CommandContext(ctx, "bash", "-c", `findmnt -n -o SOURCE / 2>/dev/null`).Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -245,7 +245,7 @@ func parseLinuxBlockDeviceInfo(out string) (linuxBlockDeviceInfo, error) {
 }
 
 func localLinuxBlockDeviceInfoContext(ctx context.Context, device string) (linuxBlockDeviceInfo, error) {
-	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-n", "-p", "-o", "NAME,KNAME,PKNAME,TYPE,ROTA", device).Output()
+	out, err := procutil.CommandContext(ctx, "lsblk", "-J", "-n", "-p", "-o", "NAME,KNAME,PKNAME,TYPE,ROTA", device).Output()
 	if err != nil {
 		return linuxBlockDeviceInfo{}, err
 	}

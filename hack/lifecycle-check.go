@@ -47,6 +47,7 @@ var packageStates = map[string]string{
 	"internal/netutil":      InternalOnly,
 	"internal/persist":      InternalOnly,
 	"internal/placement":    Stable,
+	"internal/procutil":     InternalOnly,
 	"internal/publication":  InternalOnly,
 	"internal/repairs":      InternalOnly,
 	"internal/reservation":  Scaffolded,
