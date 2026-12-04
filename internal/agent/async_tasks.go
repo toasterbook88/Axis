@@ -276,7 +276,12 @@ type checkTaskArgs struct {
 //
 // Runners are snapshotted before the goroutine starts so a concurrent /model
 // SetRunShell/SetRunOnNode cannot change provenance mid-flight for this job.
-func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (string, error) {
+//
+// The task's context comes from the session, not from the dispatching tool
+// call: a background command keeps running after the turn that started it
+// returns. It ends when it finishes, or when Close (or, for a sub-agent, the
+// end of that sub-agent's run) cancels the session.
+func (a *Agent) runBackgroundTask(_ context.Context, args runBackgroundArgs) (string, error) {
 	if strings.TrimSpace(args.Command) == "" {
 		return "", fmt.Errorf("run_background requires a non-empty \"command\" argument")
 	}
@@ -293,7 +298,7 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 	if node == "" && runLocal == nil {
 		return "", fmt.Errorf("runShell runner unavailable for local background")
 	}
-	taskCtx, cancel := context.WithCancel(ctx)
+	taskCtx, cancel := context.WithCancel(a.sessionContext())
 	task := &backgroundTask{
 		command:   args.Command,
 		node:      node,
@@ -323,8 +328,8 @@ func (a *Agent) runBackgroundTask(ctx context.Context, args runBackgroundArgs) (
 		if runErr != nil {
 			task.appendOutput(fmt.Appendf(nil, "\n[error: %s]\n", runErr.Error()))
 		}
-		if taskCtx.Err() != nil && ctx.Err() == nil {
-			// Cancelled by Close, not by the end of the dispatching call.
+		if taskCtx.Err() != nil {
+			// Only Close or the end of the session cancels taskCtx.
 			task.settle(bgTaskCancelled, nil, nil)
 			return
 		}

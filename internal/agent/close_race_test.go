@@ -118,8 +118,9 @@ func TestCloseRacingAsyncSpawn(t *testing.T) {
 	}
 }
 
-// D6: the same for run_background, whose task context comes from the tool
-// call and not from the session, so a late task would keep running.
+// D6: the same for run_background. A late task would keep running, because
+// its context comes from the session and Close cancels only the tasks it
+// lists.
 func TestCloseRacingRunBackground(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
