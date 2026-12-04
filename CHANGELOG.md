@@ -1,3 +1,105 @@
+## v0.30.0 (2026-12-04)
+
+`axis agent` can act as a supervisor: it delegates to reachable, scoped sub-agents placed on
+cluster nodes, and every run, `-p` or child, ends in one shared state that a script or a parent
+agent can read.
+
+### Breaking
+
+* `axis status --format json`, `axis task place --format json` and `axis task context --format
+  json` write one `axis.output/v1` document; the previous payload moves under `data`. YAML status
+  output stays unwrapped. A JSON consumer must read `.data` (#697).
+* `axis task place --format json` exits 3 after writing the document when no node fits; it exited
+  0 before (#697).
+* `axis agent -p` exits 8 when the loop uses every `--max-turns` round without an answer and 9
+  when a step needed an approval a piped run cannot give; both exited 0 before. A cancel or a
+  deadline, including one in the last round, exits 4 (#687, #695).
+* The positional one-shot `axis agent "<prompt>"` exits 8 at the ceiling and 4 on a cancel or
+  deadline; it exited 0 at the ceiling before (#695).
+* The MCP tool `axis_tools` returns this MCP server's own catalog (`tools` with name, description
+  and annotation hints, plus `count`) instead of the HTTP `/tools` catalog (#697).
+* The MCP tool `simulate_workload_plan` no longer advertises its unused `cached` argument (#697).
+* A cancelled background task or async sub-agent ends `cancelled` instead of `failed` (#696).
+
+### Features
+
+* `axis agent` can delegate to sub-agents in observe, edit and exec (not cluster).
+  `spawn_subagent`, `check_task` and `list_background_tasks` load through `tool_search`, as do the
+  bounded remote reads `remote_read_file`, `remote_grep` and `remote_list`, so an observe session
+  can read files on any node in `nodes.yaml`. A child runs at the session's scope at spawn and
+  never higher, follows `/autonomy` down, and shares the session's approvals and its single prompt;
+  an async child cannot ask and reports what needs approval instead. Depth is capped at 2 and six
+  sub-agents run at once per session (#696).
+* Every spawn returns a receipt line naming the child's session-unique id, node, the rule that
+  chose the node (set by parent, named in the brief, or placement for a workload-shaped brief),
+  scope, depth, `max_turns` and, once ended, the outcome. A `target_node` not in the cluster config
+  is refused. `--verbose` prints the receipt on stderr and the console shows it as a transcript
+  notice (#696).
+* Ending an agent session (`-p`, a one-shot, the REPL, the console or `axis tui`) cancels running
+  sub-agents, waits up to 3 s, and prints one stderr line naming the cancelled tasks and any still
+  stopping. Sub-agent tool and approval records go to the root's session log with `depth` and a
+  `task` spawn id (#696).
+* Every `axis agent` run ends in one of the shared A2A and MCP terminal states `completed`,
+  `failed` or `cancelled`, decided once from the run's own context, with a reason (`turn_ceiling`,
+  `needs_input`) when the state alone loses detail. The same decision reaches the session log, the
+  exit code, sub-agents (`*SubAgentError` with `State` and `Reason`, and an `Outcome:` line in
+  `check_task`) and A2A, which gains an assignee-only `canceled` task state; `axis task status`,
+  `delegate` and `approve` exit 4 on it (#695, #698).
+* `axis agent -p --format json` writes one `axis.output/v1` document on stdout for every outcome,
+  startup and flag failures included, with `outcome`, `state`, `reason`, `exit_code`, `turns`,
+  `final_text`, `pending_approvals` (each naming what would let a rerun through) and usage. The
+  streamed text goes to stderr (#687, #695).
+* MCP adds the read-only tools `list_reservations` and `inspect_reservation`. The lease tools carry
+  `destructiveHint`, and `triangle_heartbeat_lease` loads the ledger read-only so a TTL refresh no
+  longer reclaims unrelated stale entries. The server registers 23 tools: 20 read-only and 3
+  advisory lease primitives (#697).
+* `axis agent` prefers a repo-root `AXIS_AGENT.md` over `AGENTS.md` for its runtime instructions,
+  so operator guidance and contributor rules can differ (#697).
+
+### Fixes
+
+* `axis init --generate` and the init wizard's Tailscale scan bound `tailscale status` with a
+  5-second timeout and `WaitDelay`, so a `tailscale` that leaves a child holding stdout no longer
+  hangs either. A caller cancel returns `context.Canceled` unchanged (#685).
+* Every remaining exec site in shipped code goes through `internal/procutil`, which sets
+  `WaitDelay`: the agent's `run_shell`, guarded local execution, `transport.LocalExecutor`, fact
+  probes, doctor, daemon service lookups, git helpers, MCP diagnostic commands and model locality.
+  A grandchild that inherits a captured pipe can no longer hold a command past its deadline. A
+  shell command that exits 0 while a background job holds the pipe counts as success, and
+  `run_shell`, `RunLocalShell` and `StreamLocalShell` add a notice that its output may be
+  incomplete (#694).
+* SSH `Stream` returns at its deadline while a remote background child holds the channel open,
+  detaches caller writers on cancel, and bounds the `SIGKILL` wait (#694).
+* One invalid `mcp_servers` entry fails only that server instead of `config.Load` for every
+  command; the init wizard routes such an entry to its replace prompt (#686).
+* `axis doctor` probes MCP HTTP servers with the client's own headers and certificate pin, so a
+  pinned or bearer-authenticated server no longer warns while the client connects, and it stops
+  reading a `text/event-stream` body after the response headers instead of waiting out the
+  timeout (#686).
+* The release-claims gate counts an untagged `buildinfo.Version` as the pending release, so a
+  release-prep PR fails on the same README drift the tag push would find (#686).
+* A `run_background` task takes the session's context instead of the dispatching turn's, so it is
+  not killed when that turn ends, and `Close` cancels it and reports it as `cancelled`. No model or
+  operator path reaches `run_background` yet (#701).
+
+### Documentation
+
+* The doctrine, `AGENTS.md` and README name `axis agent` as the front door to the fact plane; the
+  agent stays advisory and subordinate to Layer 1. `verify-doc-facts.sh` rejects "agentless by
+  default" while a bare `axis` opens the agent (#689).
+* Specs for agent run outcome states (DEA-31) and the agent peer loop (DEA-32) (#690, #688).
+* A runbook for external agents (`docs/runbooks/external-agent-substrate.md`), integrator docs for
+  hooks, MCP transports and local assist, and `docs/machine-output.md` for the new adopters (#697).
+* A runbook for the CI workflows and the advisory AXIS Grok gate
+  (`docs/runbooks/workflows-and-grok-gate.md`), linked from `AGENTS.md`, `CONTRIBUTING.md`, README
+  and the docs index (#699).
+
+### Dependencies and CI
+
+* `github.com/mark3labs/mcp-go` 1.6.0 → 1.7.0 (#691); GitHub Actions minor updates (#692). The
+  agent budget tests use a fixed-size `AGENTS.md` fixture, so editing `AGENTS.md` no longer moves
+  them (#700).
+
 ## v0.29.0 (2026-11-26)
 
 `axis mcp serve` can serve Streamable HTTP with mandatory bearer auth, and its stdio cache now dials
