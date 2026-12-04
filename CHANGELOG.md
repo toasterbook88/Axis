@@ -61,16 +61,15 @@ agent can read.
 * `axis init --generate` and the init wizard's Tailscale scan bound `tailscale status` with a
   5-second timeout and `WaitDelay`, so a `tailscale` that leaves a child holding stdout no longer
   hangs either. A caller cancel returns `context.Canceled` unchanged (#685).
-<!-- DRAFT (#694, from head 886d007): confirm after #694 merges, or delete both bullets if v0.30.0 ships without it. -->
 * Every remaining exec site in shipped code goes through `internal/procutil`, which sets
   `WaitDelay`: the agent's `run_shell`, guarded local execution, `transport.LocalExecutor`, fact
-  probes, doctor, daemon service lookups, git helpers, MCP network diagnostics and model locality.
+  probes, doctor, daemon service lookups, git helpers, MCP diagnostic commands and model locality.
   A grandchild that inherits a captured pipe can no longer hold a command past its deadline. A
-  shell that exits 0 while a background job holds the pipe counts as success, and `run_shell`
-  says its later output was not captured (#694).
+  shell command that exits 0 while a background job holds the pipe counts as success, and
+  `run_shell`, `RunLocalShell` and `StreamLocalShell` add a notice that its output may be
+  incomplete (#694).
 * SSH `Stream` returns at its deadline while a remote background child holds the channel open,
   detaches caller writers on cancel, and bounds the `SIGKILL` wait (#694).
-<!-- END DRAFT #694 -->
 * One invalid `mcp_servers` entry fails only that server instead of `config.Load` for every
   command; the init wizard routes such an entry to its replace prompt (#686).
 * `axis doctor` probes MCP HTTP servers with the client's own headers and certificate pin, so a
