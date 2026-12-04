@@ -150,7 +150,8 @@ job's duration.
 
 `actionlint` accepts a wrongly wired gate (an inverted `test` condition, or a `release` that
 accepts any skipped Test Gate both pass it), so a second, static test,
-`hack/release-workflow-gating-test.py` (python3 + PyYAML), parses `.github/workflows/release.yml`
+`hack/verify-release-gating.go` (`go run`, `//go:build ignore`, parsing with `gopkg.in/yaml.v3`, already a
+direct dependency; PyYAML is not installed on every contributor machine), parses `.github/workflows/release.yml`
 and asserts:
 
 - (a) `test.needs` contains `dry-run-evidence`, and `test.if` is the string in Design 2;
@@ -206,3 +207,25 @@ Release waiting for approval; a tag with no dry run must still run Test Gate.
   approval is about 6.5 minutes instead of 13.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose)
+Model: Claude Opus 5.5 (same family as the author; a fresh session, not cross-family)
+Base: b591d98675ce4e3f7e640a536341b0a0a774a4a5
+Head: 7a31cc2b
+Date: 2026-12-03
+Verdict: approve-with-changes
+
+1. Major: no listed test failed when the workflow gating was wired wrong; actionlint v1.7.12 accepted an inverted `test` condition and a `release` that took any skipped Test Gate (reviewer ran it, rc=0). Fixed in 14522311dcf1a6565006e2237a92c965ce02c285: a static gating test over release.yml with assertions (a)-(f), including a truth table for `release.if`; the parser moved to Go and yaml.v3 in the next spec commit because PyYAML is not installed on every contributor machine.
+
+2. Minor: the Problem said the tag must point at the dry-run SHA, but validate-version only checks main ancestry, and v0.29.0 (ab2adcc5) was tagged one commit after its dry run (13aad0ca). Fixed in 14522311dcf1a6565006e2237a92c965ce02c285: Problem reworded with v0.29.0 as the counterexample; §5 tells operators to tag the exact dry-run SHA; the fallback reason goes to the step summary.
+
+3. Minor: the kill switch was a repository variable in the design but an env var in test 10, with no mapping. Fixed in 14522311dcf1a6565006e2237a92c965ce02c285: the lookup step maps `vars.AXIS_RELEASE_REUSE_DRY_RUN` into the script's env, the script is the only decision point, and gating check (e) asserts the mapping.
+
+Questions:
+
+- Should reuse be bounded by the dry run's age? verified: decided no and recorded in Design 1; the only time- or state-dependent Test Gate steps (verify-doc-facts.sh, verify-repo-truth.sh) are re-run on the tag by Tag Checkout Gates, and Security Scan still runs on every tag.
+
+- Does Test Gate waiting on the lookup job delay a full run? open: needs a real tag run; §5 now says the first release records the lookup job's duration.
+
+- Does "Re-run failed jobs" keep the lookup outputs and the skipped Test Gate? open: needs a real failed tag run; not probed because re-running would require a publish-capable run.
