@@ -257,6 +257,13 @@ func HttpClientForAddr(addr string) (*http.Client, string) {
 	return httpClientForAddrWithTimeout(addr, daemonRequestTimeout)
 }
 
+// HttpClientForRefresh has no client-side deadline. The refresh handler does
+// not write response headers until the sweep finishes, and a cluster sweep
+// can outlast daemonRequestTimeout. The caller's context is the deadline.
+func HttpClientForRefresh(addr string) (*http.Client, string) {
+	return httpClientForAddrWithTimeout(addr, 0)
+}
+
 func runHTTPClientForAddr(addr string) (*http.Client, string) {
 	return httpClientForAddrWithTimeout(addr, 0)
 }
