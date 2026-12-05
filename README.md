@@ -23,7 +23,7 @@ Install to `~/.local/bin` (no `sudo`), then check the binary. macOS and Linux on
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.29.0 AXIS_REQUIRE_PINNED=1 \
+  | AXIS_VERSION=v0.30.0 AXIS_REQUIRE_PINNED=1 \
     AXIS_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
@@ -31,6 +31,8 @@ curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh 
 export PATH="$HOME/.local/bin:$PATH"
 axis version
 ```
+
+Other machines run bare `axis` over SSH. That session does not see `~/.local/bin`. For a machine that will be probed, use the [system-wide install](#system-wide-install-to-usrlocalbin-uses-sudo) so the binary is on the default PATH.
 
 Describe your machines. `axis init` is interactive, so run it on its own and answer the prompts. It writes `~/.axis/nodes.yaml` (`axis init --generate` inspects Tailscale and prints proposed entries without writing).
 
@@ -128,7 +130,7 @@ The [Quick start](#quick-start) command is the recommended workstation install. 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.29.0 AXIS_REQUIRE_PINNED=1 bash
+  | AXIS_VERSION=v0.30.0 AXIS_REQUIRE_PINNED=1 bash
 ```
 
 A system install may remove verified user-local AXIS copies so only one `axis` is on `PATH`. Set `AXIS_KEEP_LEGACY=1` to keep them.
@@ -176,7 +178,7 @@ Preview an install without writing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.29.0 bash
+  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.30.0 bash
 ```
 
 </details>
@@ -231,6 +233,8 @@ To run the daemon as a launchd or systemd user service instead:
 axis daemon service install
 axis daemon status
 ```
+
+The socket can take a moment to appear, so a status check in the same second can say the daemon is not responding. The cache stays unready until `~/.axis/nodes.yaml` exists. On Linux the user service starts at boot only when lingering is on (`loginctl enable-linger "$USER"`). Otherwise it starts at the next login.
 
 ### Commands
 
@@ -346,7 +350,7 @@ For a system-wide install, remove `/usr/local/bin/axis` with `sudo` instead.
 
 | Item | Value |
 | --- | --- |
-| Latest release | [**v0.29.0**](https://github.com/toasterbook88/axis/releases/tag/v0.29.0) (tag commit `ab2adcc5`) |
+| Latest release | [**v0.30.0**](https://github.com/toasterbook88/axis/releases/tag/v0.30.0) (tag commit `b591d98`) |
 | Supported security line | `v0.29.x` (see [`SECURITY.md`](SECURITY.md)) |
 | Release builds | darwin and linux × amd64 and arm64 (reproducible GoReleaser builds) |
 
