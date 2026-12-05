@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixes
+
+* `axis daemon refresh` follows the command's 65s context instead of the 5s status-client deadline. The refresh handler writes no headers until the sweep finishes, so a sweep just past 5s failed the client while the daemon still published the snapshot.
+* The README install pin matches the published release, v0.30.0. The quick start also says a probed machine needs `axis` on the non-interactive PATH, and that the user service starts at login until lingering is enabled.
+
 ## v0.30.0 (2026-12-04)
 
 `axis agent` can act as a supervisor: it delegates to reachable, scoped sub-agents placed on
