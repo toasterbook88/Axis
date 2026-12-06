@@ -88,6 +88,7 @@ func NewToolRegistry(tc *ToolContext) *ToolRegistry {
 	r.registerPlace(tc)
 	r.registerSummary(tc)
 	r.registerReservations(tc)
+	r.registerTerminalTools()
 	r.registerReadFile()
 	r.registerWriteFile()
 	r.registerEditFile()
