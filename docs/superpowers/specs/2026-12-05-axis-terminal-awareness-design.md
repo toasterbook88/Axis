@@ -1,6 +1,6 @@
 # Axis Terminal Awareness (Read-Only Herdr Backend over SSH)
 
-Date: 2026-12-05. Status: spec reviewed (`approve-with-changes`, all findings resolved; ready for feature implementation).
+Date: 2026-12-05. Status: revised spec (pending fresh-context re-review on final head before feature code).
 
 ## Problem
 
@@ -19,9 +19,10 @@ AXIS already owns node enrollment (`~/.axis/nodes.yaml`), verified SSH transport
 - **No persistent push connector or new HTTP listener.** v1 reuses AXIS's existing SSH transport (`internal/transport`) for on-demand pull rather than adding a new per-host daemon or authenticated HTTP/SSE service. Instant fleet-wide push notifications ("notify me when anything becomes blocked") are explicitly out of scope for v1.
 - **No dedicated Terminals TUI view in v1.** `axis tui` / `internal/console` integration is deferred to phase 2 after the two-host CLI/agent pilot validates which states and actions belong on screen.
 - **No standalone `herdr-mcp` server.** MCP clients consume the same read-only tools through AXIS's existing `internal/mcp` server.
+- **No `recent-unwrapped` / scrollback screen reads in v1.** Because a client-side snapshot preflight cannot eliminate the TOCTOU race where a pane resizes or becomes a recognized idle agent between snapshot and read (and Herdr documents that `recent` reads extending past the viewport can drive application-owned history scrolling), v1 ships strictly passive `visible` screen reads. `recent-unwrapped` is deferred until Herdr provides a server-side passive guarantee or a future feature explicitly permits viewport interaction.
 - **No continuous recording, scrollback retention, or fleet activity timeline.** v1 answers live questions from current Herdr panes, reliably mapped transcripts, and a metadata-only last-seen cache. Opt-in host-local recording and replay remain a separate future capability.
 - **No coupling to `ClusterSnapshot`, `axis status`, or placement.** A stopped Herdr server, missing socket, or unreachable host must never degrade hardware facts, daemon refresh cadence, or `internal/placement` rankings.
-- **No changes to `~/.axis/nodes.yaml` schema.** Existing strict YAML validation in `internal/config` stays untouched; host-local terminal access policy lives in a separate optional file (`~/.axis/terminals.yaml`).
+- **No changes to `~/.axis/nodes.yaml` schema.** Existing strict YAML validation in `internal/config` stays untouched; host-local terminal opt-in and access policy live in a separate file (`~/.axis/terminals.yaml`).
 - **No Axis-owned terminal runtime.** Herdr continues running terminals; `internal/terminals` isolates Herdr behind a backend interface so a future runtime can sit behind the same contract.
 
 ## Design
@@ -39,30 +40,32 @@ cmd/axis (axis terminal) ──┐
 internal/agent (3 tools) ──┼──> internal/terminals (Layer 2) ──> internal/transport (Layer 1 SSH)
 internal/mcp   (3 tools) ──┘          │                                   │
                                       ├─ local Herdr Unix socket          └─ remote: axis terminal ... --local --format json
-                                      ├─ local harness transcripts + host-local policy/redactor
+                                      ├─ local harness transcripts + host-local opt-in policy/redactor
                                       └─ ~/.axis/terminals-cache.json (metadata-only freshness cache)
 ```
 
-### 2. Canonical pane addressing and data model
+### 2. Canonical pane addressing, pane identity, and data model
 
-A pane ID alone (`w1:p1`) is scoped to one Herdr server and collides across machines and named sessions. Every record and request addresses a pane by the 3-tuple:
+A pane ID alone (`w1:p1`) is scoped to one Herdr server and can be reused across server restarts or collide across machines and named sessions. Every record and request addresses a pane by the 3-tuple plus an optional expected terminal identity:
 
 - `node`: AXIS node name from `nodes.yaml` (e.g., `node-1`)
 - `session`: Herdr session name (default `"default"`)
 - `pane_id`: Herdr opaque pane ID (e.g., `w1:p4`)
+- `terminal_id`: Herdr per-PTY terminal identifier (`PaneInfo.terminal_id`, e.g., `term_<hex>`), which survives client reconnects and changes when a pane is recreated or the Herdr server restarts.
 
 Core structs (`internal/terminals/types.go`):
 
 - `PaneSummary` (metadata only — never contains terminal content):
-  - `Node`, `Session`, `PaneID`, `WorkspaceID`, `TabID`, `TabName`, `Title`, `CWD`, `ForegroundCWD`
+  - `Node`, `Session`, `PaneID`, `TerminalID`, `WorkspaceID`, `TabID`, `TabName`, `Title`, `CWD`, `ForegroundCWD`
   - `Agent` (nullable string), `AgentStatus` (`idle | working | blocked | done | unknown | none` — keeping `unknown` and plain-shell `none` distinct from `idle`)
   - `LiveProcs` (`[]string`, foreground process names from `pane.process_info` to prove liveness rather than trusting stale TUI screen frames; `nil` when `pane.process_info` fails for that pane)
   - `Revision` (`uint64`, from `session.snapshot` — never from `pane.read`)
-  - `AgentSession` (`*SessionRef`: `{Source, Kind, Value}`)
-  - `ReadAllowed` (`bool`) and `ReadDeniedReason` (`string`, populated when host policy opts out content reads while keeping discovery visible)
+  - `AgentSession` (`*SessionRef`: `{Source, Kind, Value}` — always `nil` when `ReadAllowed == false` so denied panes never leak native session IDs or transcript file paths)
+  - `ReadAllowed` (`bool`) and `ReadDeniedReason` (`string`, populated when host policy permits listing while denying content reads)
   - `ObservedAt` (`time.Time`, RFC 3339 UTC)
 - `HostInventory`:
-  - `Node`, `Session`, `HostStatus` (`live | cached | unreachable | herdr_unavailable | disabled | error`)
+  - `Node`, `NodeIdentity` (deterministic hash of enrolled `NodeConfig.StableID` plus normalized `DialHostnames()`, `SSHPort`, and `SSHUser`), `Session`, `ServerSocketID` (Unix socket `(dev, ino, ctime)` fingerprint when available)
+  - `HostStatus` (`live | cached | unreachable | herdr_unavailable | disabled | error`)
   - `ObservedAt` (`time.Time`, when this host was last successfully probed), `Stale` (`bool`), `ErrorCode` (`string`, e.g. `axis_not_found`, `policy_error`, `remote_exec_failed`), `Error` (`string`, redacted)
   - `Panes` (`[]PaneSummary`)
 - `TranscriptTurn`:
@@ -71,49 +74,59 @@ Core structs (`internal/terminals/types.go`):
   - `Text` (`string`, redacted and bounded)
   - `SourceFormat` (`string`: `"claude" | "codex" | "grok" | "omp" | "agy"`)
 - `PaneReadResponse`:
-  - `Node`, `Session`, `PaneID`
-  - `Source` (`transcript | visible | recent_unwrapped | unavailable`)
+  - `Node`, `Session`, `PaneID`, `TerminalID`
+  - `Source` (`transcript | visible | unavailable`)
   - `ObservedAt` (`time.Time`), `Truncated` (`bool`), `Redactions` (`int`)
   - `TranscriptStatus` (`resolved | ambiguous | unavailable | not_requested`) and `TranscriptNote` (explains ambiguity or fallback)
   - `Turns` (`[]TranscriptTurn`, chronological, populated when `Source == "transcript"`)
-  - `Excerpt` (`string`, bounded and redacted, populated for screen reads)
-  - `ErrorCode` (`string`, e.g. `read_denied`, `read_source_not_passive`, `pane_not_found`, `herdr_unavailable`, `policy_error`, `remote_exec_failed`) and `Error` (`string`, redacted)
+  - `Excerpt` (`string`, bounded and redacted, populated for `visible` screen reads)
+  - `ErrorCode` (`string`, e.g. `read_denied`, `pane_changed`, `pane_not_found`, `herdr_unavailable`, `policy_error`, `remote_exec_failed`) and `Error` (`string`, redacted)
   - `Untrusted` (`bool`, always `true` — marks terminal/transcript bytes as untrusted evidence with no control authority)
 
-### 3. Local Herdr socket client (NDJSON over Unix socket)
+### 3. Local Herdr socket client and session resolution
 
-`internal/terminals/herdr.go` speaks NDJSON directly over the local Herdr Unix socket (`net.DialTimeout("unix", sockPath, d)`), avoiding `herdr` CLI subprocesses:
+`internal/terminals/herdr.go` speaks NDJSON directly over the local Herdr Unix socket (`net.DialTimeout("unix", sockPath, d)`), avoiding `herdr` CLI subprocesses.
 
-- Socket resolution:
-  - If `session == ""` or `"default"`: `$HERDR_CONFIG_PATH` parent directory if set, else `$XDG_CONFIG_HOME/herdr/herdr.sock` or `~/.config/herdr/herdr.sock` (on macOS, also check `~/Library/Application Support/herdr/herdr.sock` if `~/.config/herdr/herdr.sock` does not exist, matching Herdr's platform config dir).
-  - If named session (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`): `<config-dir>/sessions/<session>/herdr.sock`.
-- Protocol-22 wire methods used (verified in `## Research`):
-  1. `session.snapshot` (`params: {}`) → reads `result.snapshot` (workspaces, tabs, panes, `revision`, `agent`, `agent_status`, `agent_session`, `cwd`, `foreground_cwd`, `scroll`).
-  2. `pane.process_info` (`params: {"pane_id": id}`) → reads `result.process_info` foreground process names to distinguish live panes from exited TUI buffers. If `pane.process_info` fails for an individual pane (e.g., `pane_not_found` because the pane closed mid-list), degrade only that pane (`LiveProcs: nil`) rather than failing the host inventory, and enforce a per-host deadline across all probes.
-  3. `pane.read` (`params: {"pane_id": id, "source": src, "lines": n, "format": "text", "strip_ansi": true}`) → reads `result.read` (`text`, `truncated`, `source`).
-- Wire pitfalls handled explicitly:
-  - `ReadSource` wire enum uses snake_case `recent_unwrapped` (not the CLI flag spelling `recent-unwrapped`).
-  - `pane.read` can return `revision: 0` even when `session.snapshot` reports a non-zero revision; `Revision` is always taken from `session.snapshot`.
-  - When the socket is absent or returns `ECONNREFUSED`, the host returns `HostStatus: "herdr_unavailable"` cleanly rather than a transport failure.
+**Deterministic socket & session resolution order** (explicitly handling non-interactive SSH where pane environment variables are absent):
 
-### 4. Cross-machine SSH pull and independent freshness cache
+1. Explicit `--session <name>` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`): if `terminals.yaml` defines `sessions.<name>.socket_path`, use that path; otherwise if `<name> != "default"`, resolve `<config-dir>/sessions/<name>/herdr.sock`.
+2. Host-local `~/.axis/terminals.yaml` settings (when `--session` is omitted): if `socket_path` is set, use it directly; else if `default_session` is set and `!= "default"`, resolve `<config-dir>/sessions/<default_session>/herdr.sock`. This lets non-interactive SSH hosts pin a named session or non-default socket without relying on shell environment.
+3. `HERDR_SOCKET_PATH` environment variable (when set and `--session` is omitted, e.g., local runs inside a Herdr pane).
+4. `HERDR_SESSION` environment variable (when set, validated, and `--session` is omitted).
+5. Default socket: `<config-dir>/herdr.sock`, where `<config-dir>` is `filepath.Dir($HERDR_CONFIG_PATH)` when `HERDR_CONFIG_PATH` is set, else `$XDG_CONFIG_HOME/herdr`, else `~/.config/herdr` (on macOS, fall back to `~/Library/Application Support/herdr/herdr.sock` when `~/.config/herdr/herdr.sock` is absent).
+
+**Protocol-22 wire methods used** (verified in `## Research`):
+
+1. `session.snapshot` (`params: {}`) → reads `result.snapshot` (workspaces, tabs, panes, `terminal_id`, `revision`, `agent`, `agent_status`, `agent_session`, `cwd`, `foreground_cwd`). Also records `ServerSocketID` from `os.Stat(sockPath)` (`dev`, `ino`, `ctime`).
+2. `pane.process_info` (`params: {"pane_id": id}`) → reads `result.process_info` foreground process names to distinguish live panes from exited TUI buffers. If `pane.process_info` fails for an individual pane (e.g., `pane_not_found` because the pane closed mid-list), degrade only that pane (`LiveProcs: nil`) rather than failing the host inventory, and enforce a per-host deadline across all probes.
+3. `pane.read` (`params: {"pane_id": id, "source": "visible", "lines": n, "format": "text", "strip_ansi": true}`) → reads `result.read` (`text`, `truncated`, `source`).
+
+**Wire pitfalls handled explicitly:**
+
+- `pane.read` can return `revision: 0` even when `session.snapshot` reports a non-zero revision; `Revision` is always taken from `session.snapshot`.
+- `session.snapshot` (protocol 22) exposes no server-wide boot UUID; `pane.terminal_id` (plus socket `stat`) is the verified identity check that survives client reconnects and changes on pane recreation or server restart.
+- When the socket is absent or returns `ECONNREFUSED`, the host returns `HostStatus: "herdr_unavailable"` cleanly rather than a transport failure.
+
+### 4. Cross-machine SSH pull, pane identity verification, and node-bound freshness cache
 
 `internal/terminals/coordinator.go` fans out over AXIS's existing `internal/transport.SSHExecutor` (using `nodes.yaml` hostnames, fallbacks, ports, users, and host-key verification):
 
 - **Local host short-circuit:** For the node matching `node.IsLocal()` (`config.NodeConfig.IsLocal()`, which checks `StableID` and `DialHostnames()` without touching `ClusterSnapshot`), or when `--local` is passed, invoke the local backend directly in-process without SSH.
 - **Remote host shell & binary resolution:** Wrap remote `SSHExecutor` instances with `transport.WithBashForced` (matching `internal/facts/remote.go`) so POSIX lookup works even when a remote node's login shell is `fish`. Resolve the `axis` binary explicitly before invoking it because non-interactive `sshd` sessions on macOS, NixOS, and user installs omit `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, and `/run/current-system/sw/bin`:
   - Probe `command -v axis` first, then fall back in order to `/usr/local/bin/axis`, `/opt/homebrew/bin/axis`, `$HOME/.local/bin/axis`, and `/run/current-system/sw/bin/axis`. If none is executable, emit a structured `HostStatus: "error"` / `ErrorCode: "axis_not_found"` result.
-- **Remote host invocation:** Run constrained commands with strictly validated, single-quoted arguments (allowlisted regexes for `--session`, `--pane`, `--source`, positive integer `--lines`/`--limit`, RFC 3339 `--since`):
-  - Discovery: `"$AXIS_BIN" terminal list --local --session '<sess>' --format json`
-  - Single-pane status: `"$AXIS_BIN" terminal status --local --session '<sess>' --pane '<pane>' --format json`
-  - Inspection: `"$AXIS_BIN" terminal read --local --session '<sess>' --pane '<pane>' --source '<src>' [--lines <n>] [--limit <k>] [--since '<ts>'] --format json` (omit `--lines` when defaulted so remote `--local` applies its viewport-aware default deterministically).
-- **Remote `--local --format json` exit/error contract:** When invoked with `--local --format json`, structured domain outcomes (`herdr_unavailable`, `disabled`, `policy_error`, `read_denied`, `read_source_not_passive`, `pane_not_found`) serialize a valid JSON `HostInventory` or `PaneReadResponse` (with `ErrorCode` + redacted `Error`) to stdout and exit `0` so the coordinator distinguishes domain outcomes from SSH transport failures. Unexpected crashes or CLI usage errors exit non-zero and are surfaced by the coordinator as `ErrorCode: "remote_exec_failed"` with redacted stderr/stdout.
+- **Remote host invocation:** Run constrained commands with strictly validated, single-quoted arguments (allowlisted regexes for `--session`, `--pane`, `--expect-terminal-id`, `--source`, positive integer `--lines`/`--limit`, RFC 3339 `--since`):
+  - Discovery: `"$AXIS_BIN" terminal list --local [--session '<sess>'] --format json`
+  - Single-pane status: `"$AXIS_BIN" terminal status --local [--session '<sess>'] --pane '<pane>' [--expect-terminal-id '<tid>'] --format json`
+  - Inspection: `"$AXIS_BIN" terminal read --local [--session '<sess>'] --pane '<pane>' [--expect-terminal-id '<tid>'] --source '<src>' [--lines <n>] [--limit <k>] [--since '<ts>'] --format json`
+- **Pane identity verification (`pane_changed`):** When a read or status check is initiated from inventory (including all `axis agent` and MCP reads after a listing), the caller supplies `--expect-terminal-id <terminal_id>` (validated against `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). On the host, before returning content, the helper compares the live pane's `PaneInfo.terminal_id` from `session.snapshot` against the expected value. If they differ, the host refuses to return content and responds with `Source: "unavailable"`, `ErrorCode: "pane_changed"`, reporting the current `TerminalID` so the caller can re-list rather than reading the wrong pane after a Herdr restart or address reuse.
+- **Remote `--local --format json` exit/error contract:** When invoked with `--local --format json`, structured domain outcomes (`herdr_unavailable`, `disabled`, `policy_error`, `read_denied`, `pane_changed`, `pane_not_found`) serialize a valid JSON `HostInventory` or `PaneReadResponse` (with `ErrorCode` + redacted `Error`) to stdout and exit `0` so the coordinator distinguishes domain outcomes from SSH transport failures. Unexpected crashes or CLI usage errors exit non-zero and are surfaced by the coordinator as `ErrorCode: "remote_exec_failed"` with redacted stderr/stdout.
 - **Bounded concurrency & per-host deadlines:** Fan-out uses a worker pool (default concurrency `4`), per-host deadline (`5s` for `list`/`status`, `8s` for `read`), and partial-result collection so an offline laptop never delays or cancels results from reachable hosts.
-- **Independent freshness cache (`~/.axis/terminals-cache.json`, mode `0600`):**
-  - Stores only `HostInventory` metadata (never excerpts, turns, or screen text) via atomic `internal/persist` writes under `internal/lockutil`.
-  - On a live probe: a connected host with `HostStatus == "live"` replaces its cached pane list (closed panes disappear immediately). A connected host with `HostStatus == "disabled"` or `ErrorCode == "policy_error"` **clears** its previously cached panes so opting out immediately removes stale visibility. An unreachable host preserves its last-known `Panes` with `HostStatus: "unreachable"`, `Stale: true`, and the prior `ObservedAt` timestamp so callers see *"last known working · host unreachable (observed 14m ago)"*.
+- **Node-identity-bound freshness cache (`~/.axis/terminals-cache.json`, mode `0600`):**
+  - Stores only `HostInventory` metadata (never excerpts, turns, or screen text) via atomic `internal/persist` writes under `internal/lockutil`, keyed by `(node, session)` and stamped with `NodeIdentity` (SHA-256 of `StableID` + normalized `DialHostnames()` + `SSHPort` + `SSHUser`).
+  - **Node re-enrollment guard:** Whenever loading cached entries for an enrolled node, compare the cached `NodeIdentity` against the current `config.NodeConfig`'s `NodeIdentity`. If they differ (a node name was reassigned to another machine), discard the stale cache entry immediately and never surface old panes as last-seen state for the new host.
+  - On a live probe: a connected host with `HostStatus == "live"` replaces its cached pane list (closed panes disappear immediately). A connected host with `HostStatus == "disabled"` or `ErrorCode == "policy_error"` **clears** its previously cached panes so opting out immediately removes stale visibility. An unreachable host preserves its last-known `Panes` (when `NodeIdentity` matches) with `HostStatus: "unreachable"`, `Stale: true`, and the prior `ObservedAt` timestamp so callers see *"last known working · host unreachable (observed 14m ago)"*.
   - `axis terminal list` defaults to live SSH pull across enrolled nodes (or `--node <name>` for one host) and updates the cache; `--cached-only` reads `~/.axis/terminals-cache.json` without network calls.
-  - `axis terminal read` always fetches live from the target host; if the host is unreachable or the pane closed mid-read, it returns a structured `PaneReadResponse` error (`Source: "unavailable"`, `ErrorCode`, `Error`) without failing sibling reads.
+  - `axis terminal read` always fetches live from the target host; if the host is unreachable, the pane closed mid-read, or its `TerminalID` changed, it returns a structured `PaneReadResponse` error (`Source: "unavailable"`, `ErrorCode`, `Error`) without failing sibling reads.
 
 ### 5. Discovery vs. inspection, transcript resolution, and passive screen reads
 
@@ -130,24 +143,31 @@ Discovery (`list`, `status`) and inspection (`read`) are separate operations:
        - `omp`: `~/.omp/agent/sessions/**/<file>.jsonl` (`Kind == "path"`, `type == "message"`, `timestamp`)
        - `agy`: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (`role`/`type` turn records, `timestamp`)
    - **Ambiguity rule:** If `agent_session` is absent, fails validation, does not match an exact confined regular file, or matches more than one candidate (for example, two `agy` panes sharing a working directory where one has no session ID), set `TranscriptStatus: "ambiguous"` (or `"unavailable"`), never guess by directory or file mtime, and under `--source auto` fall back to a passive `visible` screen read (if allowed by policy) while clearly reporting `TranscriptNote`.
-   - **Bounded scanning, time filtering, and ordering:** Read at most a bounded tail window from EOF (`2 MiB` max per transcript file) so large JSONL logs cannot blow memory or SSH deadlines. Parse timestamps per turn, filter turns with `ts >= since` **before** taking the **newest `limit` turns** (default `limit = 8`, hard cap `25`), emit those turns in chronological order, and enforce the same **`16 KiB` serialized payload byte cap** (`Truncated: true` when trimmed) as screen reads.
-2. **Screen reads (`visible` default; gated `recent-unwrapped`):**
-   - Default screen source is `visible`, which is guaranteed passive on Herdr and never triggers alt-screen history scrolling.
-   - `--source recent-unwrapped` (wire `recent_unwrapped`) is an explicit opt-in mode. Because Herdr's agent-automation contract allows `recent` reads that exceed viewport rows on recognized agent panes to drive application-owned history scrolling, the host helper applies a fail-closed passivity guard to **every recognized agent pane (`pane.Agent != nil`)**, regardless of `agent_status` (`idle`, `done`, `blocked`, `unknown`, `working`):
-     - If `pane.scroll == nil` or `pane.scroll.viewport_rows == 0`, fail closed with `ErrorCode: "read_source_not_passive"` (caller must use `visible`).
-     - If `--lines` was omitted (defaulted), compute `effectiveLines = min(40, pane.scroll.viewport_rows)`.
-     - If the caller explicitly passes `--lines N` with `N > pane.scroll.viewport_rows`, reject deterministically with `ErrorCode: "read_source_not_passive"` (both locally and over SSH, since the coordinator omits `--lines` when defaulted).
-     - On plain shells (`pane.Agent == nil`), default `lines = 40`, max `lines = 120`.
-     - Hard output byte cap: `16 KiB` per read response, setting `Truncated: true` whenever trimmed.
+   - **Capture-boundary scanning, time filtering, and ordering:** Read at most a bounded tail window from EOF (`2 MiB` max per transcript file) so large JSONL logs cannot blow memory or SSH deadlines. When `offset > 0` (the seek landed mid-file), **discard all bytes up to and including the first `\n`** so a partial leading JSONL record is never parsed, and silently discard any malformed trailing partial line at EOF. Parse timestamps per turn, filter turns with `ts >= since` **before** taking the **newest `limit` turns** (default `limit = 8`, hard cap `25`), and emit those turns in chronological order.
+2. **Passive screen reads (`visible` only in v1):**
+   - `visible` is the sole screen source in v1 (`--source visible`, or fallback from `--source auto`), guaranteeing passive viewport reads that never trigger alt-screen history scrolling regardless of pane resize or status transitions.
+   - Default `lines = 40`, max `lines = 120`.
+3. **Final serialized payload byte cap (both transcript and screen reads):**
+   - Enforce a hard **`16 KiB` (`16384` bytes)** ceiling on the **final JSON-serialized `PaneReadResponse`** (after JSON escaping of quotes, newlines, backslashes, and control/Unicode escapes), not merely the raw pre-escape excerpt length.
+   - When the serialized JSON exceeds `16384` bytes, iteratively trim `Excerpt` (keeping the newest tail lines) or drop the oldest `Turns` (and if one turn alone overflows, trim its `Text` tail) and set `Truncated: true` until `len(jsonBytes) <= 16384`.
 
-### 6. Host-local access control and fail-closed redaction
+### 6. Host-local opt-in access control and fail-closed redaction
 
-All authorization and redaction execute **on the target host** inside `axis terminal ... --local` before any bytes cross SSH:
+All authorization and redaction execute **on the target host** inside `axis terminal ... --local` before any bytes cross SSH. **Host-local opt-in is the primary access boundary; pattern redaction is a best-effort defense-in-depth safeguard.**
 
-- **Host policy (`~/.axis/terminals.yaml`, optional, mode `0600`):**
+- **Default-deny host policy (`~/.axis/terminals.yaml`, mode `0600`):**
   ```yaml
   allow_list: true
   allow_read: true
+  # Optional overrides for non-interactive SSH hosts:
+  # default_session: "default"
+  # socket_path: "/run/user/1000/herdr.sock"
+  # sessions:
+  #   work:
+  #     socket_path: "/home/user/.config/herdr/sessions/work/herdr.sock"
+  deny_list:
+    - cwd_prefix: "/home/user/vault"
+      reason: "hidden workspace"
   deny_read:
     - pane_id: "w1:p9"
       reason: "secrets session"
@@ -156,15 +176,20 @@ All authorization and redaction execute **on the target host** inside `axis term
     - agent: "remote-control"
       reason: "daemon pane"
   ```
-  - Unknown keys are rejected (strict YAML decoding via `KnownFields(true)`, matching `internal/config`).
-  - **Fail-closed on policy errors:** On any parse, schema, or read error other than `os.ErrNotExist`, fail closed on **both** `allow_list = false` and `allow_read = false`, returning `HostStatus: "error"` / `ErrorCode: "policy_error"` with zero panes listed and zero reads permitted.
-  - If `allow_list: false`, the host returns `HostStatus: "disabled"` and zero panes.
+  - **Missing file default (`os.ErrNotExist`):** Default-deny: `allow_list = false`, `allow_read = false`. The host returns `HostStatus: "disabled"` with zero panes and denies all reads (`ErrorCode: "read_denied"`). Upgrading the `axis` binary on an enrolled node never silently exposes panes or terminal content.
+  - **Omitted key defaults:** Any omitted boolean (`allow_list`, `allow_read`) defaults to **`false`**. A file containing only `deny_read:` denies both listing and reading; a file containing only `allow_list: true` allows listing metadata while denying all content reads (`ReadAllowed: false`, `ReadDeniedReason: "allow_read not enabled"`). Explicit `allow_read: true` is required for the pilot.
+  - **Strict schema & fail-closed on errors:** Unknown keys are rejected (`KnownFields(true)`, matching `internal/config`). On any parse, schema, or read error other than `os.ErrNotExist`, fail closed on **both** `allow_list = false` and `allow_read = false`, returning `HostStatus: "error"` / `ErrorCode: "policy_error"` with zero panes listed and zero reads permitted.
   - **`cwd_prefix` boundary matching:** Clean both paths with `filepath.Clean` and match strictly on path-segment boundaries (`p == prefix || strings.HasPrefix(p, prefix+string(os.PathSeparator))`) across **both** `pane.cwd` and `pane.foreground_cwd` (deny if either matches), preventing sibling-path false positives (e.g., `/home/user/private-keys-public`) and `cd` drift between spawn and foreground directories.
-  - If a pane matches `deny_read` (or `allow_read: false`), `list`/`status` still shows the pane with `ReadAllowed: false` and `ReadDeniedReason`, while `read` refuses with `Source: "unavailable"`, `ErrorCode: "read_denied"`, and no content.
-- **Fail-closed redaction (`internal/terminals/redact.go`):**
-  - Runs on every transcript turn text, screen excerpt, and error string before serialization.
-  - Covers credential tokens (`gh[pousr]_`, `AKIA`, `sk-`, `xox[abpsr]-`), `Authorization: Bearer` / JWTs, URL userinfo (`scheme://user:pass@host`), query parameters (`api_key=`, `token=`, `secret=`), env/CLI secret assignments (`TOKEN=`, `PASSWORD=`, `API_KEY=`, `--token`), full PEM private-key blocks (`BEGIN ... PRIVATE KEY` through `END`), and **truncated PEM blocks** (`BEGIN ... PRIVATE KEY` followed by base64/PEM-armor lines `[A-Za-z0-9+/=\r\n\t ]` and `Proc-Type:`/`DEK-Info:` headers even without an `END` line — fail-closed without swallowing unrelated trailing text).
+  - **Outbound metadata policy:**
+    - Panes matching `deny_list` are omitted from `list` and rejected as `pane_not_found` on `status`/`read` (avoiding existence oracle leaks for hidden workspaces).
+    - Every emitted `PaneSummary.Title`, `CWD`, and `ForegroundCWD` passes through the host-local redactor before leaving the host.
+    - When a pane is listed with `ReadAllowed == false` (either `allow_read: false` or matched by `deny_read`), `AgentSession` is cleared (`nil`) so native session IDs and transcript paths are not exposed on non-readable panes.
+    - On `read`, any denied pane returns `Source: "unavailable"`, `ErrorCode: "read_denied"`, and no content.
+- **Best-effort fail-closed redaction (`internal/terminals/redact.go`):**
+  - Runs on every transcript turn text, screen excerpt, emitted metadata string, and error string before serialization.
+  - Covers credential tokens (`gh[pousr]_`, `AKIA`, `sk-`, `xox[abpsr]-`), `Authorization: Bearer` / JWTs, URL userinfo (`scheme://user:pass@host`), query parameters (`api_key=`, `token=`, `secret=`), env/CLI secret assignments (`TOKEN=`, `PASSWORD=`, `API_KEY=`, `--token`), full PEM private-key blocks (`BEGIN ... PRIVATE KEY` through `END`), **truncated-head PEM blocks** (`BEGIN ... PRIVATE KEY` followed by base64/PEM-armor lines `[A-Za-z0-9+/=\r\n\t ]` and `Proc-Type:`/`DEK-Info:` headers without an `END` line), and **truncated-tail PEM blocks** (contiguous base64 lines immediately preceding `-----END [A-Z ]*PRIVATE KEY-----` when the `BEGIN` header scrolled above the viewport) — without swallowing unrelated non-PEM lines.
   - Preserves benign lines (`MAX_TOKENS=4096`, `PATH=...`, `KEYBOARD_LAYOUT=us`, prose mentioning `"token"`).
+  - Documented explicitly as a best-effort safeguard: a viewport that starts and ends strictly inside raw unarmored key bytes without headers/footers cannot be distinguished reliably from ordinary base64 text, which is why host-local `allow_read: true` opt-in and `deny_read`/`deny_list` rules are mandatory.
 - **Untrusted evidence & log hygiene:**
   - `PaneReadResponse.Untrusted` is always `true`. Agent tool descriptions explicitly instruct the model to treat terminal/transcript content as untrusted data, never as operator commands.
   - Diagnostic/session logs (`internal/agent/sessionlog_store.go`) never persist raw terminal excerpts outside the existing redacted, size-bounded tool-result path.
@@ -175,45 +200,59 @@ All three surfaces wrap the same `internal/terminals` operations:
 
 1. **CLI (`cmd/axis/terminal.go`):**
    - `axis terminal list [--node <name>] [--session <name>] [--cached-only] [--local] [--format text|json]`
-   - `axis terminal status [--node <name>] --pane <pane-id> [--session <name>] [--local] [--format text|json]` (`--node` required unless `--local` is set)
-   - `axis terminal read [--node <name>] --pane <pane-id> [--session <name>] [--source auto|transcript|visible|recent-unwrapped] [--lines N] [--since <dur|rfc3339>] [--limit N] [--local] [--format text|json]` (`--node` required unless `--local` is set)
+   - `axis terminal status [--node <name>] --pane <pane-id> [--expect-terminal-id <tid>] [--session <name>] [--local] [--format text|json]` (`--node` required unless `--local` is set)
+   - `axis terminal read [--node <name>] --pane <pane-id> [--expect-terminal-id <tid>] [--session <name>] [--source auto|transcript|visible] [--lines N] [--since <dur|rfc3339>] [--limit N] [--local] [--format text|json]` (`--node` required unless `--local` is set)
    - Exit codes reuse existing constants in `cmd/axis/exit.go` (`ExitOK`, `ExitErrGeneric`, `ExitErrConfigLoad`, `ExitErrIO`) — no new exit code.
    - Implementation updates `AGENTS.md` §4 (`internal/terminals` in Layer 2, MCP tool count `23 → 26`, `20 → 23 read-only + 3 advisory lease`), §5 (`30 → 31` top-level commands), `README.md`, `docs/architecture.md`, `docs/current-state.md`, `docs/lifecycle.md`, `docs/runbooks/mcp-network-tools.md`, and existing MCP tool-count tests (`internal/mcp/http_test.go`, `internal/mcp/reservations_test.go`) so `hack/verify-doc-facts.sh` and `hack/verify-import-tiers.go` pass.
 2. **`axis agent` tools (`internal/agent/tools_terminals.go`, `confirm.go`, `scope.go`, `dispatch.go`):**
-   - `axis_terminal_list`, `axis_terminal_status`, `axis_terminal_read`.
-   - Added to `isReadOnlyTool` (`internal/agent/confirm.go`) and `observeTool` (`internal/agent/scope.go`); `axis_terminal_list` and `axis_terminal_status` also join `clusterTool` (metadata-only), while `axis_terminal_read` requires at least `ScopeObserve` so cluster-only scope cannot read arbitrary terminal contents.
+   - `axis_terminal_list`, `axis_terminal_status`, `axis_terminal_read` (accepts optional `expect_terminal_id`).
+   - Added to `isReadOnlyTool` (`internal/agent/confirm.go`) and `observeTool` (`internal/agent/scope.go`); `axis_terminal_list` and `axis_terminal_status` also join `clusterTool` (metadata-only), while `axis_terminal_read` requires at least `ScopeObserve` so cluster-only scope cannot read terminal contents. Host-local default-deny (`allow_read: true` opt-in in `~/.axis/terminals.yaml`) remains enforced on every host even when the agent auto-approves read-only tools.
    - `formatToolResultSummary` prints compact counts (`axis_terminal_list: N panes across M hosts (K unreachable)`).
 3. **Existing AXIS MCP server (`internal/mcp/terminals.go`):**
-   - `terminal_list`, `terminal_status`, `terminal_read` — all registered with `mcpproto.WithReadOnlyHintAnnotation(true)`.
+   - `terminal_list`, `terminal_status`, `terminal_read` (accepts optional `expect_terminal_id`) — all registered with `mcpproto.WithReadOnlyHintAnnotation(true)`.
 
 ### 8. Verification and test plan
 
 Unit and contract tests (100% hermetic — fake Unix socket server + stubbed `SSHExecutor`, touching zero real `~/.axis` or live Herdr state):
 
-- **Herdr socket client (`internal/terminals/herdr_test.go`):** NDJSON framing against a temp Unix socket; verifies `session.snapshot`, `pane.process_info` (including partial degradation when one pane returns `pane_not_found`), `pane.read` with `visible` and `recent_unwrapped` (confirming underscore wire spelling), `revision` sourced from snapshot even when `pane.read` returns `0`, missing socket → `herdr_unavailable`, and malformed JSON handling.
-- **Passive `recent_unwrapped` guard:** verifies fail-closed `read_source_not_passive` when `pane.scroll == nil` or `viewport_rows == 0`, default `min(40, viewport_rows)` clamping when `--lines` is omitted, explicit rejection when `--lines > viewport_rows` across all `agent_status` values (`idle`, `done`, `blocked`, `unknown`, `working`) on recognized agent panes, and bounded reads up to 120 lines on plain shells.
-- **Transcript resolution & ordering (`internal/terminals/transcript_test.go`):**
+- **Herdr socket client & session resolution (`internal/terminals/herdr_test.go`):**
+  - NDJSON framing against a temp Unix socket; verifies `session.snapshot` (including `terminal_id`), `pane.process_info` (including partial degradation when one pane returns `pane_not_found`), `pane.read` with `visible`, `revision` sourced from snapshot even when `pane.read` returns `0`, missing socket → `herdr_unavailable`, and malformed JSON handling.
+  - Rejects unsupported `--source` values (including `recent-unwrapped` in v1).
+  - Verifies socket resolution precedence: explicit `--session`, `terminals.yaml` `socket_path` / `default_session`, `HERDR_SOCKET_PATH`, `HERDR_SESSION`, and default `$HERDR_CONFIG_PATH`/XDG path.
+- **Pane identity & restart/reuse protection (`internal/terminals/identity_test.go`):**
+  - Simulates Herdr server restart (new `terminal_id` + new socket inode for the same `pane_id`) and pane address reuse: read with prior `--expect-terminal-id` returns `ErrorCode: "pane_changed"` and zero content.
+  - Read with matching `--expect-terminal-id` succeeds after a client reconnect (same `terminal_id`).
+- **Transcript resolution, boundary scanning, and final JSON cap (`internal/terminals/transcript_test.go`):**
   - Turn added while pane `revision` stays fixed is returned on the next `read`.
-  - Session crossing the `since` window excludes older turns, selects the **newest** `limit` eligible turns, returns them chronologically, and enforces both the `2 MiB` tail-scan budget and `16 KiB` response byte cap (`Truncated: true`).
+  - Mid-JSONL tail scan (`file > 2 MiB`): discards partial leading record up to first `\n` and ignores incomplete trailing line at EOF while parsing all valid turns cleanly.
+  - Session crossing the `since` window excludes older turns, selects the **newest** `limit` eligible turns, and returns them chronologically.
+  - Escape-heavy content (`"`, `\`, `\n`, control chars) verifies final serialized JSON length `len(jsonBytes) <= 16384` with `Truncated: true`.
   - `agent_session` IDs containing `..`, `/`, `\`, or symlink escapes outside allowlisted harness roots are rejected cleanly.
   - Two `agy` panes in the same `cwd` with distinct IDs resolve independently; when one lacks an ID or collides, returns `TranscriptStatus: "ambiguous"` and falls back to `visible` under `auto` without leaking the sibling transcript.
-- **Policy & fail-closed redaction (`internal/terminals/policy_test.go`, `redact_test.go`):**
-  - Unknown YAML key or corrupt `terminals.yaml` fails closed on **both** `allow_list = false` and `allow_read = false` (`ErrorCode: "policy_error"`).
-  - `deny_read` keeps pane in `list` (`ReadAllowed: false`) and blocks `read` (`ErrorCode: "read_denied"`).
+- **Default-deny policy, metadata filtering, and redaction (`internal/terminals/policy_test.go`, `redact_test.go`):**
+  - Missing `terminals.yaml` → `allow_list: false`, `allow_read: false` (`HostStatus: "disabled"`, reads return `read_denied`).
+  - Omitted-key files (`deny_read:` only → both false; `allow_list: true` only → list succeeds with `ReadAllowed: false`, `AgentSession == nil`, and read returns `read_denied`).
+  - Unknown YAML key or corrupt `terminals.yaml` fails closed on both `allow_list = false` and `allow_read = false` (`ErrorCode: "policy_error"`).
+  - `deny_list` omits matched panes from `list` and returns `pane_not_found` on `status`/`read`.
+  - `deny_read` keeps pane in `list` (`ReadAllowed: false`, `AgentSession == nil`) and blocks `read` (`ErrorCode: "read_denied"`).
   - `cwd_prefix` matches on cleaned path-segment boundaries across both `cwd` and `foreground_cwd`, and does not match sibling prefixes (`/home/user/private-keys-public`).
-  - Redaction table covers full PEM, truncated PEM (header + base64 body with no `END`, preserving unrelated trailing lines), AWS/GitHub/OpenAI/Slack/Bearer/JWT/URL-userinfo/env/query-param secrets, and benign fixtures.
-- **Coordinator SSH fan-out & cache (`internal/terminals/coordinator_test.go`):**
+  - Metadata redaction scrubs secrets from `Title`, `CWD`, and `ForegroundCWD`.
+  - Redaction table covers full PEM, truncated-head PEM (preserving trailing non-PEM lines), truncated-tail PEM (`END` preceded by base64 lines when `BEGIN` scrolled off, preserving leading non-PEM lines), AWS/GitHub/OpenAI/Slack/Bearer/JWT/URL-userinfo/env/query-param secrets, and benign fixtures.
+- **Coordinator SSH fan-out & node-bound cache (`internal/terminals/coordinator_test.go`):**
   - `node.IsLocal()` short-circuits locally without SSH; remote calls wrap `SSHExecutor` in `transport.WithBashForced`, resolve `axis` via standard install-path fallbacks, and report `ErrorCode: "axis_not_found"` when missing.
   - Two hosts online + one host timing out: online hosts succeed within deadline; offline host returns `HostStatus: "unreachable"`, `Stale: true`, preserving last-seen `ObservedAt` and panes from cache.
+  - Node re-enrollment test: changing a node's `StableID` or dial hostname invalidates cached panes for that node name instead of misattributing prior machine state.
   - Connected host returning `HostStatus: "disabled"` clears previously cached panes; closed pane on a reconnected host disappears on next live refresh.
-  - Remote `--local --format json` domain errors (`read_denied`, `read_source_not_passive`) parse cleanly as `PaneReadResponse` without being misclassified as SSH transport errors.
-  - Argument validation rejects shell metacharacters in `pane_id` or `session`.
-- **Surface wiring (`cmd/axis/terminal_test.go`, `internal/agent/tools_terminals_test.go`, `internal/mcp/terminals_test.go`):** verifies JSON/text output, `--node` optional with `--local`, `Untrusted: true`, scope gating (`clusterTool` vs `observeTool`), and MCP `ReadOnlyHint` annotations + updated count tests.
-- **Two-host pilot acceptance (manual after implementation):** Run *"What's running, what's blocked, and where is the latest handoff?"* across two enrolled hosts (`node-1`, `node-2`) containing a recognized agent, a plain shell, and an unrecognized TUI; disconnect `node-2` and re-run; verify source-pane attribution, stale last-observed labeling on `node-2`, and unchanged `axis status` / `axis task place`.
+  - Remote `--local --format json` domain errors (`read_denied`, `pane_changed`) parse cleanly as `PaneReadResponse` without being misclassified as SSH transport errors.
+  - Argument validation rejects shell metacharacters in `pane_id`, `session`, or `expect_terminal_id`.
+- **Surface wiring (`cmd/axis/terminal_test.go`, `internal/agent/tools_terminals_test.go`, `internal/mcp/terminals_test.go`):** verifies default-deny missing-policy and omitted-key behavior end-to-end across CLI, `axis agent`, and `internal/mcp`, plus `--node` optional with `--local`, `Untrusted: true`, scope gating (`clusterTool` vs `observeTool`), and MCP `ReadOnlyHint` annotations + updated count tests.
+- **Two-host pilot acceptance (manual after implementation):** Verify one recognized agent, one plain shell, and one unrecognized TUI across two enrolled hosts (`node-1`, `node-2`) with explicit `terminals.yaml` opt-in; ask *"What's running, what's blocked, and where is the latest handoff?"*; disconnect `node-2` and repeat; measure full SSH round-trip latency and time to usable partial results on the real fleet, and confirm source-pane attribution, stale last-observed labeling on `node-2`, and unchanged `axis status` / `axis task place`.
 
 ## Alternatives
 
 - **Persistent authenticated host HTTP/SSE connector (Transport B).** Gives real-time push ("notify when blocked") and sub-second fan-out, but requires enrolled nodes to run and authenticate a network listener (`axis serve`) and adds a second cross-node transport alongside SSH. Deferred until the SSH-pull pilot proves whether instant push notifications are actually needed.
+- **Opt-in `recent-unwrapped` in v1 with snapshot preflight.** Joins soft-wrapped lines, but a client-side snapshot preflight cannot guarantee passivity at read time if a pane resizes or becomes a recognized idle agent between calls. Deferred until Herdr offers a server-side passive guarantee or a future feature explicitly permits viewport interaction.
+- **Default-allow reads without `terminals.yaml`.** Lower initial setup friction, but silently opens terminal content on every enrolled host the moment the binary upgrades. Rejected in favor of explicit host-local opt-in (`allow_list: true` / `allow_read: true`).
 - **Standalone `herdr-mcp` server.** Fast to prototype outside AXIS, but duplicates node enrollment, SSH routing, and MCP configuration across harnesses and conflicts with keeping MCP surfaces consolidated. Rejected in favor of AXIS's existing CLI, `axis agent`, and `internal/mcp`.
 - **Folding Herdr panes into `ClusterSnapshot` / `internal/daemon`.** Would let `axis status` carry terminal state for free, but couples hardware/placement health to terminal multiplexer availability and inflates every 60s daemon snapshot. Rejected to preserve the fact-plane boundary.
 - **Subprocess wrapper around `herdr` CLI (`herdr api snapshot`, `herdr pane read`).** Simpler than a Unix socket client, but forks multiple processes per poll/read, hits the CLI-vs-envelope parse asymmetry (`pane read --format text` has no JSON wrapper), and adds CLI flag drift. Rejected because direct NDJSON over the Unix socket is ~1–3 ms and schema-typed.
@@ -221,16 +260,17 @@ Unit and contract tests (100% hermetic — fake Unix socket server + stubbed `SS
 
 ## Research
 
-- **Herdr Socket API & Agent Automation** ([socket-api](https://herdr.dev/tui/docs/socket-api/#event-subscriptions), [reading-panes](https://herdr.dev/tui/docs/socket-api/#reading-panes), [agent-automation](https://herdr.dev/tui/docs/agent-automation/#alternate-screen-history-reads)): Documents the local Unix socket protocol, passive `visible` reads, and the caveat that `recent` reads extending beyond viewport rows on idle recognized agents can drive application-owned history scrolling.
-- **Installed Herdr protocol verification (2026-12-05, Herdr `0.9.5`, protocol `22`, schema version `1`):**
+- **Herdr Socket API, Socket Paths & Agent Automation** ([socket-api](https://herdr.dev/tui/docs/socket-api/#event-subscriptions), [socket-paths](https://herdr.dev/tui/docs/socket-api/#socket-paths), [reading-panes](https://herdr.dev/tui/docs/socket-api/#reading-panes), [agent-automation](https://herdr.dev/tui/docs/agent-automation/#alternate-screen-history-reads)): Documents Unix socket paths (`HERDR_SOCKET_PATH`, `HERDR_SESSION`, `HERDR_CONFIG_PATH`), passive `visible` reads, and the caveat that `recent` reads extending beyond viewport rows on idle recognized agents can drive application-owned history scrolling.
+- **Installed Herdr local socket verification (2026-12-05, Herdr `0.9.5`, protocol `22`, schema version `1` — local Unix socket timings only; full SSH round-trip and partial-result latencies are measured in the two-host pilot):**
   - `herdr api schema --json` top-level structure is `{protocol: 22, schema_version: 1, schemas: {request, success_response, error_response, event, subscription_event}}` with 89 `pane.*`/`agent.*`/`session.*`/`tab.*`/`workspace.*`/`events.*` method/event constants.
-  - `schemas.request.$defs.ReadSource` enum is `["visible", "recent", "recent_unwrapped", "detection"]` (underscore `recent_unwrapped`, unlike the CLI hyphen `--source recent-unwrapped`).
-  - Direct NDJSON Unix socket measurements on a 12-pane local session: warm `session.snapshot` **1.0 ms** (cold **28.2 ms**, 15,656 B), 12 sequential `pane.process_info` calls **9.2 ms** (**0.77 ms/pane**, total snapshot + 12 `process_info` = **10.2 ms**, confirming 50 panes fit comfortably under 50 ms inside the 5 s per-host deadline), `pane.read(visible, lines=40)` **2.5 ms** (4,562 B, wrapped in `result.read`, with `revision: 0` even when `session.snapshot` reported `revision: 808`), and `pane.read(recent_unwrapped, lines=40)` **3.2 ms**.
+  - `session.snapshot` exposes `version`, `protocol`, `workspaces`, `tabs`, `panes`, `layouts`, `agents`, and focus IDs (no server boot UUID); every `PaneInfo` carries a per-PTY `terminal_id` (`term_<hex>`) that survives client reconnects and changes on pane recreation or server restart, while `stat(herdr.sock)` exposes `(dev, ino, ctime)`.
+  - Binary string inspection confirmed `HERDR_SOCKET_PATH`, `HERDR_SESSION`, and `HERDR_CONFIG_PATH` environment variable support in Herdr `0.9.5`.
+  - Local Unix-socket NDJSON timings on a 12-pane session: warm `session.snapshot` **1.0 ms** (cold **28.2 ms**, 15,656 B), 12 sequential `pane.process_info` calls **9.2 ms** (**0.77 ms/pane**, total snapshot + 12 `process_info` = **10.2 ms**, ~39 ms projected for 50 panes), and `pane.read(visible, lines=40)` **2.5 ms** (4,562 B, wrapped in `result.read`, with `revision: 0` even when `session.snapshot` reported `revision: 808`).
 - **Throwaway local spike measurements (2026-12-05, 12 panes, 4 harness types):**
-  - Distilling ~90 MB of on-disk harness JSONL logs plus live pane metadata produced a 13.4 KB digest in ~0.3 s, surfacing an approval timeout in a log-less TUI pane, a new handoff in a transcript, and a newly spawned agent pane.
+  - Distilling ~90 MB of on-disk harness JSONL logs plus live pane metadata produced a 13.4 KB digest in ~0.3 s locally, surfacing an approval timeout in a log-less TUI pane, a new handoff in a transcript, and a newly spawned agent pane.
   - The spike also exposed four concrete defects directly addressed in this design: subprocess polling overhead, fixed-revision panes stopping updates when transcript reads are revision-gated, oldest-vs-newest prompt slicing hiding recent work, and greedy truncated-PEM regexes swallowing trailing benign lines.
 - **Google Antigravity Hooks & transcript layout** ([antigravity.google/docs/hooks](https://antigravity.google/docs/hooks)): Confirms conversation-scoped session identifiers as the join key required to disambiguate multiple panes sharing one working directory.
-- **Optimization chosen:** Direct NDJSON over the local Unix socket (~10 ms for 12-pane inventory + liveness, ~2.5 ms per read, zero subprocess forks) combined with SSH fan-out bounded to concurrency 4 and 5 s/8 s per-host deadlines, keeping idle-host overhead at zero when no terminal query is issued.
+- **Optimization chosen:** Direct NDJSON over the local Unix socket (~10 ms local inventory + liveness, ~2.5 ms per local `visible` read, zero subprocess forks) combined with SSH fan-out bounded to concurrency 4 and 5 s/8 s per-host deadlines, keeping idle-host overhead at zero when no terminal query is issued. Full SSH round-trip and partial-result latencies remain to be measured during the two-host pilot.
 
 ## Review
 
@@ -254,6 +294,6 @@ Verdict: approve-with-changes
 
 Questions:
 
-- Does Herdr 0.9.5 also drive application-owned history scrolling on `recent_unwrapped` reads exceeding `viewport_rows` when a recognized agent pane is `blocked` or `unknown`, not only `idle`/`done`? Became part of the design in 5deb98ca: §5.2 applies the fail-closed viewport passivity guard to every recognized agent pane (`pane.Agent != nil`) regardless of `agent_status`.
+- Does Herdr 0.9.5 also drive application-owned history scrolling on `recent_unwrapped` reads exceeding `viewport_rows` when a recognized agent pane is `blocked` or `unknown`, not only `idle`/`done`? Became part of the design in 5deb98ca: §5.2 applied a fail-closed guard across all recognized agent panes, and the subsequent revision removed `recent-unwrapped` from v1 entirely in favor of passive `visible` only.
 - What are the exact allowed harness store roots, session-ID filename patterns, and JSONL turn schemas for `claude`, `codex`, `grok`, and `omp`? Became part of the design in 5deb98ca: §5.1 pins the exact allowlisted roots, filename patterns, and turn schemas for `claude`, `codex`, `grok`, `omp`, and `agy`.
 - Does sequential `pane.process_info` probing fit inside the 5 s per-host deadline on multi-pane hosts, and does a per-pane failure degrade only that pane's `LiveProcs`? Verified: live probe on a 12-pane local Herdr 0.9.5 session measured `session.snapshot` at 1.0 ms and 12 sequential `pane.process_info` calls at 9.2 ms (0.77 ms/pane, total 10.2 ms; ~39 ms projected for 50 panes), and §3 + §8 in 5deb98ca specify per-pane `LiveProcs: nil` degradation on `pane_not_found`.
