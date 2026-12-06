@@ -310,3 +310,28 @@ Questions:
 - Does Herdr 0.9.5 also drive application-owned history scrolling on `recent_unwrapped` reads exceeding `viewport_rows` when a recognized agent pane is `blocked` or `unknown`, not only `idle`/`done`? Became part of the design in 5deb98ca: §5.2 applied a fail-closed guard across all recognized agent panes, and the subsequent revision removed `recent-unwrapped` from v1 entirely in favor of passive `visible` only.
 - What are the exact allowed harness store roots, session-ID filename patterns, and JSONL turn schemas for `claude`, `codex`, `grok`, and `omp`? Became part of the design in 5deb98ca: §5.1 pins the exact allowlisted roots, filename patterns, and turn schemas for `claude`, `codex`, `grok`, `omp`, and `agy`.
 - Does sequential `pane.process_info` probing fit inside the 5 s per-host deadline on multi-pane hosts, and does a per-pane failure degrade only that pane's `LiveProcs`? Verified: live probe on a 12-pane local Herdr 0.9.5 session measured `session.snapshot` at 1.0 ms and 12 sequential `pane.process_info` calls at 9.2 ms (0.77 ms/pane, total 10.2 ms; ~39 ms projected for 50 panes), and §3 + §8 in 5deb98ca specify per-pane `LiveProcs: nil` degradation on `pane_not_found`.
+
+Kind: spec
+Reviewer: fresh-context subagent (Antigravity CLI, given only docs/superpowers/review-prompt.md and its five inputs; re-review after operator revise pass)
+Model: Google Gemini (same vendor family as the author; fresh top-tier session)
+Base: 86227a8e2b89ff2f76d93121a70ff701f396e42f
+Head: 42ae0a60fff7d64c9ce818515277d5c0bdf5861b
+Date: 2026-12-05
+Verdict: approve-with-changes
+
+1. Major: missing JSON response schema for `axis terminal status` and contradictory `pane_changed` contract between `status` and `read`. Fixed in 4c7ddfe6: §2 defines `PaneStatusResponse` (`Node`, `Session`, `PaneID`, `TerminalID`, `HostStatus`, `ObservedAt`, `Stale`, `Pane *PaneSummary`, `ErrorCode`, `Error`), §4 maps `list`/`status`/`read` to `HostInventory`/`PaneStatusResponse`/`PaneReadResponse` under `--local --format json`, and §8 adds remote `status` domain-error and `pane_changed` tests.
+
+2. Major: unspecified host policy evaluation order allowed a `deny_list` existence oracle on `pane_changed` and left `allow_list: false` + `allow_read: true` undefined. Fixed in 4c7ddfe6: §6 defines the strict 6-step host check order (`terminals.yaml` validation -> host-level opt-in requiring `allow_list == true` for all ops and `allow_list && allow_read` for reads before dialing Herdr -> Herdr snapshot -> `deny_list` returning `pane_not_found` with empty `TerminalID` -> `--expect-terminal-id` `pane_changed` -> `deny_read`), with unit tests in §8 for `deny_list` + stale `--expect-terminal-id` and `allow_read: true` with omitted `allow_list`.
+
+3. Minor: socket resolution Step 2/4 bypassed `sessions.<name>.socket_path`, omitted `default_session`/`sessions` key validation and invalid `HERDR_SESSION` handling, and limited macOS fallback to the default socket only. Fixed in 4c7ddfe6: §3 unifies Steps 1, 2, and 4 through `resolveSessionSocket(name)`, validates `default_session` and `sessions` map keys (`policy_error`), rejects invalid `HERDR_SESSION` (`invalid_request`), and applies the macOS fallback to `<config-dir>` for both default and named sessions.
+
+4. Minor: freshness cache eviction rule omitted connected `HostStatus == "herdr_unavailable"`. Fixed in 4c7ddfe6: §4 clears cached panes on connected `disabled`, `herdr_unavailable`, and `policy_error` (preserving cached panes only on transport `unreachable`), with test coverage in §8.
+
+5. Minor: `--since` filtering was undefined for `nil`-timestamp turns such as Grok assistant replies. Fixed in 4c7ddfe6: §5.1 carries forward the preceding timestamped turn's timestamp for `--since` eligibility on subsequent untimestamped turns while excluding leading untimestamped turns, with a Grok `--since` test case in §8.
+
+6. Minor: existing `internal/agent/scope_cluster_test.go` (`TestClusterScopeAdvertisesOnlyClusterReads`) hardcodes the 5-tool cluster scope list and was omitted from the §7/§8 update checklist. Fixed in 4c7ddfe6: §7 and §8 list `internal/agent/scope_cluster_test.go` alongside the MCP count tests.
+
+Questions:
+
+- Can `PaneSummary.TabName` (`TabInfo.label`) carry operator-entered or agent-set sensitive text that should also pass through the host-local redactor alongside `Title`, `CWD`, and `ForegroundCWD`? Became part of the design in 4c7ddfe6: §6 and §8 include `TabName` in the host-local metadata redaction pass.
+- Do multi-host SSH fan-out latencies (including `axis` binary resolution fallback and per-pane `pane.process_info` calls) stay comfortably inside the 5 s (`list`/`status`) and 8 s (`read`) per-host deadlines on real enrolled hosts? Open: full multi-host SSH round-trip and partial-result latencies require the two-host pilot acceptance run (§8) and were not probed during the offline spec review.
