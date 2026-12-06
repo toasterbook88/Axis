@@ -114,10 +114,10 @@ func TestDeferredTools_DefaultDefersMCPAndKeepsClusterUnchanged(t *testing.T) {
 		}
 	}
 
-	// Cluster scope stays locked to the 5 built-in cluster reads with no bridge or MCP.
+	// Cluster scope stays locked to the 7 built-in cluster reads with no bridge or MCP.
 	r.SetScope(ScopeCluster)
 	clusterNames := defNames(r)
-	if len(clusterNames) != 5 || containsName(clusterNames, toolSearchName) || containsName(clusterNames, toolCallName) {
+	if len(clusterNames) != 7 || containsName(clusterNames, toolSearchName) || containsName(clusterNames, toolCallName) {
 		t.Fatalf("cluster scope defs altered: %v", clusterNames)
 	}
 	if r.Visible(toolSearchName) || r.Visible(toolCallName) || r.Visible("mcp_gadget_forget_memory") {
@@ -215,7 +215,7 @@ func TestDeferredTools_EagerAllowlistAndDisableDeferral(t *testing.T) {
 		t.Fatal("initial observe mode should announce Deferred tools in system prompt")
 	}
 	a.SetAutonomy(AutonomyCluster)
-	if len(defNames(a.tools)) != 5 || hasDeferredMsg(a) {
+	if len(defNames(a.tools)) != 7 || hasDeferredMsg(a) {
 		t.Fatalf("SetAutonomy(cluster) did not strip deferred tools: defs=%v hasDeferred=%v", defNames(a.tools), hasDeferredMsg(a))
 	}
 	a.SetAutonomy(AutonomyFull)

@@ -162,6 +162,7 @@ Top-level commands currently registered in the binary:
 | `axis skills` | Show learned skills | Uses persisted skill store |
 | `axis doctor` | Validate config, SSH, daemon health/ownership, and AI backends | Checks config, TCP probes per node, daemon status; reports daemon process count, executable liveness, whether a service supervises the daemon, socket ownership, mesh UDP contention, and whether the user service starts at boot or only at login; probes llama-server, MLX, and configured ai.yaml HTTP backends as advisory checks; `--strict` promotes daemon failure to core |
 | `axis completion` | Generate shell completions | bash/zsh/fish/powershell |
+| `axis terminal` | Read-only cross-machine Herdr terminal awareness | Subcommands: `list`, `status`, `read`; SSH pull over existing transport (`--local` for direct Unix socket); default-deny host opt-in via `~/.axis/terminals.yaml` and independent `~/.axis/terminals-cache.json` |
 
 ## Package Map
 
@@ -188,7 +189,7 @@ Top-level commands currently registered in the binary:
 | `internal/safety` | Execution blocker + structured command analysis | Heuristic blocker and structured evaluator are both live on the guarded-execution path (`safety.Check` → `NewEvaluator`/`Evaluate`); learned approvals remain disabled |
 | `internal/transport` | SSH execution layer | Respects OpenSSH-resolved identities and known_hosts paths; refuses hosts whose SSH config sets `ProxyJump` or `ProxyCommand` (typed error, no dial; `docs/superpowers/specs/2026-11-01-ssh-proxy-directives-design.md`); reads the system-wide `ssh_config` when `$HOME` is the `/etc/passwd` home and passes `-F ~/.ssh/config` otherwise or after a failed run (`docs/superpowers/specs/2026-11-01-ssh-config-system-file-design.md`); `ProxyCommand` is refused because it would run a command to carry the connection, while `Match exec` is not refused: `ssh -G` runs those commands while resolving, as the operator's own `ssh` does, from the user file with or without `-F` and from the system file whenever it is read (since `dda57670`; observed with OpenSSH 9.6p1); successful multipath routes are revalidated from a bounded process cache, with aggregate reuse/fan-out/failure counters exposed in daemon metadata |
 | `internal/api` | Local HTTP API and execution surface | High-risk surface, now above the v1 coverage gate with injectable execution seams |
-| `internal/mcp` | MCP diagnostics and advisory leases | 20 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
+| `internal/mcp` | MCP diagnostics and advisory leases | 23 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
 | `internal/mcpclient` | Unified MCP client library | Connection pooling, per-server caching (60s TTL), retry with exponential backoff, progress notifications, placement-aware routing, batch execution, and metrics collection; powers `axis mcp client` |
 | `internal/persist` | Corrupt-file recovery helpers | Small helper package used for quarantine + warning recovery |
 | `internal/runtimectx` | Unified live runtime loader | Centralizes config + discovery + overlay + warning assembly for live reads |
@@ -199,6 +200,7 @@ Top-level commands currently registered in the binary:
 | `internal/workload` | Workload profile matching | Powers `axis profile match`; deterministic class inference for 8 workload classes |
 | `internal/llmrouter` | Hybrid AI model routing | Powers `axis ai backends|roles|route`; local/cloud provider registry with semantic reflex classification |
 | `internal/cortex` | Optional MCP client for a coordination service | Powers `axis cortex`; FastMCP 3.x Streamable HTTP; no server in-tree |
+| `internal/terminals` | Read-only cross-machine Herdr terminal awareness | Experimental Layer 2 service over local Herdr Unix sockets and existing SSH transport; default-deny `~/.axis/terminals.yaml` opt-in, best-effort redaction, post-read identity recheck, and node-bound `~/.axis/terminals-cache.json` isolated from `ClusterSnapshot` |
 
 ## Verification Snapshot
 

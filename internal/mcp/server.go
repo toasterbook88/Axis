@@ -372,6 +372,7 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 
 	registerTriangleTools(s, cache.useCache, cache.cacheAddr)
 	registerReservationReadTools(s)
+	registerTerminalTools(s)
 }
 
 func ServeStdio(cached bool, cacheAddr string) error {
