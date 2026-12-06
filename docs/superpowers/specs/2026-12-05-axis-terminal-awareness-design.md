@@ -1,6 +1,6 @@
 # Axis Terminal Awareness (Read-Only Herdr Backend over SSH)
 
-Date: 2026-12-05. Status: spec reviewed (two fresh-context passes; all findings resolved; ready for feature implementation).
+Date: 2026-12-05. Status: implemented on docs/axis-terminal-awareness-spec (two spec reviews + two independent fresh-context diff reviews approved-with-changes; all findings resolved in d1b80aa6).
 
 ## Problem
 
@@ -336,3 +336,59 @@ Questions:
 
 - Can `PaneSummary.TabName` (`TabInfo.label`) carry operator-entered or agent-set sensitive text that should also pass through the host-local redactor alongside `Title`, `CWD`, and `ForegroundCWD`? Became part of the design in 4c7ddfe6: §6 and §8 include `TabName` in the host-local metadata redaction pass.
 - Do multi-host SSH fan-out latencies (including `axis` binary resolution fallback and per-pane `pane.process_info` calls) stay comfortably inside the 5 s (`list`/`status`) and 8 s (`read`) per-host deadlines on real enrolled hosts? Open: full multi-host SSH round-trip and partial-result latencies require the two-host pilot acceptance run (§8) and were not probed during the offline spec review.
+
+Kind: diff
+Reviewer: fresh-context subagent 1 (Antigravity CLI, given only docs/superpowers/review-prompt.md and its five inputs)
+Model: Google Gemini (same vendor family as the author; fresh top-tier session)
+Base: 86227a8e2b89ff2f76d93121a70ff701f396e42f
+Head: 14c091ae971398cce2e179d5ff990b6b4ad559a9
+Date: 2026-12-06
+Verdict: approve-with-changes
+
+1. Major: truncated-tail PEM redactor (`internal/terminals/redact.go:31`) leaked the entire visible private-key body when the final base64 line immediately before `-----END ... PRIVATE KEY-----` was shorter than 16 characters. Fixed in d1b80aa6: `redactRules[2]` now allows an optional short final base64 line (`[A-Za-z0-9+/=]{1,76}`) after 16+-char base64 lines (as well as a standalone padded base64 line), with short-final-line regression cases in `internal/terminals/policy_redact_test.go`.
+
+2. Major: freshness cache keying (`internal/terminals/cache.go:108`) keyed by remote-resolved `live.Session` instead of requested session, losing cached panes on unreachable/`--cached-only` queries for hosts using `default_session`/`HERDR_SESSION` and leaving phantom panes after host opt-out (`allow_list: false`) or `policy_error`. Fixed in d1b80aa6: `Cache.ReconcileLive` and `Cache.ListCached` key by `(node, requestedSession)` while also indexing resolved default-session entries and evicting all session entries for the node on `HostStatusDisabled`, `ErrCodePolicyError`, or `NodeIdentity` mismatch, with lifecycle regression coverage in `internal/terminals/coordinator_test.go`.
+
+3. Major: `--source transcript` on a live pane without an unambiguous transcript returned `ErrorCode: "pane_not_found"` with a non-empty `TerminalID` (`internal/terminals/local.go:443-451`). Fixed in d1b80aa6: added `ErrCodeTranscriptUnavailable = "transcript_unavailable"` in `internal/terminals/types.go`, returned it for live panes whose transcript cannot be resolved under `--source transcript` (reserving `pane_not_found` for absent or `deny_list`-filtered panes), updated the spec, and added a regression test in `internal/terminals/identity_test.go`.
+
+4. Major: post-connect SSH `Run` deadline timeouts (`context.DeadlineExceeded`) were misclassified as `HostStatusError`/`remote_exec_failed` instead of `HostStatusUnreachable`, discarding cached panes (`internal/terminals/coordinator.go:302-308`). Fixed in d1b80aa6: `runRemote` now classifies `context.DeadlineExceeded` and network timeouts on `Run` as `unreachable = true`, preserving cached panes with `HostStatus: "unreachable"` and `Stale: true`, verified in `internal/terminals/coordinator_test.go`.
+
+5. Minor: standalone 3-segment JWTs without a `Bearer ` prefix were not redacted (`internal/terminals/redact.go:51-55`). Fixed in d1b80aa6: added a standalone 3-segment JWT redaction rule (`[REDACTED:jwt]`) and test case in `internal/terminals/policy_redact_test.go`.
+
+6. Minor: `--local --format json` exited non-zero with plain text on invalid CLI flags instead of emitting `invalid_request` JSON with exit 0 (`cmd/axis/terminal.go`, `internal/terminals/coordinator.go`). Fixed in d1b80aa6: `--local` routes validation through `LocalService` (and `--local --format json` serializes `invalid_request` JSON with exit 0 across `list`, `status`, and `read`, including invalid `--since`), covered in `cmd/axis/terminal_test.go`.
+
+7. Minor: `HostPolicy.Validate` accepted an empty-string key `""` under `sessions:` (`internal/terminals/policy.go:98-101`). Fixed in d1b80aa6: `HostPolicy.Validate` explicitly rejects `name == ""`, covered by `TestPolicyRejectsEmptySessionMapKey`.
+
+Questions:
+
+- Do live Herdr 0.9.5 wire responses for `pane.process_info`, `session.snapshot`, and `pane.read` match the Go struct tags in `internal/terminals/herdr.go` across all 5 harnesses (`claude`, `codex`, `grok`, `omp`, `agy`), and do real two-host SSH latencies fit within the 5 s/8 s deadlines? Open: live multi-host SSH pilot against enrolled cluster hosts is deferred until post-review pilot execution (review boundary prohibited touching live cluster services).
+- Commit `c04a7035` placed `axis_terminal_list`, `axis_terminal_status`, and `axis_terminal_read` in `deferredBuiltin` (`internal/agent/scope.go:133-146`); should Spec §7 record this intentional deferral departure per AGENTS.md §8 step 5? Became part of the spec in d1b80aa6: §7 now explicitly documents `deferredBuiltin` registration for `observe`/`edit`/`exec` prompt-budget preservation while keeping `axis_terminal_list` and `axis_terminal_status` eager in `ScopeCluster`.
+
+Kind: diff
+Reviewer: fresh-context subagent 2 (Antigravity CLI, independent session given only docs/superpowers/review-prompt.md and its five inputs)
+Model: Google Gemini (same vendor family as the author; fresh top-tier session)
+Base: 86227a8e2b89ff2f76d93121a70ff701f396e42f
+Head: 14c091ae971398cce2e179d5ff990b6b4ad559a9
+Date: 2026-12-06
+Verdict: approve-with-changes
+
+1. Major: truncated-tail PEM redaction (`internal/terminals/redact.go:31`) leaked the private-key body when the final base64 line was shorter than 16 characters. Fixed in d1b80aa6: updated `redactRules[2]` to capture shorter padded/unpadded final base64 lines before `-----END ... PRIVATE KEY-----` with regression tests in `internal/terminals/policy_redact_test.go`.
+
+2. Major: freshness cache keyed by remote-resolved `Session` instead of requested session (`internal/terminals/cache.go:108,120-139,150-168`), breaking unreachable fallback, `--cached-only`, and opt-out eviction when a host configures `default_session`. Fixed in d1b80aa6: keyed cache entries by requested session, preserved resolved `Session` inside stored entries, and evicted all session entries for the host on `HostStatusDisabled` / `ErrCodePolicyError`, verified in `internal/terminals/coordinator_test.go`.
+
+3. Major: `Service.remoteRead` could exceed the hard 16 KiB (`16384` bytes) serialized JSON cap after rewriting `resp.Node` to a longer enrolled node name or on oversized `remote_exec_failed` stderr (`internal/terminals/coordinator.go:519-549`). Fixed in d1b80aa6: `remoteRead` now calls `EnforceSerializedCap(&r, MaxSerializedBytes)` after setting `r.Node = node.Name` across all return paths, and `EnforceSerializedCap` trims oversized `Error`/`TranscriptNote` strings if content trimming alone is insufficient, verified in `internal/terminals/coordinator_test.go`.
+
+4. Major: `Service.runRemote` misclassified post-connect SSH `Run` deadline timeouts as `HostStatusError` (`remote_exec_failed`) instead of `HostStatusUnreachable`, discarding cached panes (`internal/terminals/coordinator.go:296-309`). Fixed in d1b80aa6: `runRemote` classifies `context.DeadlineExceeded` and network timeouts on `Run` as `unreachable = true`, verified in `internal/terminals/coordinator_test.go`.
+
+5. Minor: `LocalService.Read` returned `ErrorCode: "pane_not_found"` for an existing pane when `--source transcript` could not resolve a transcript (`internal/terminals/local.go:443-451`). Fixed in d1b80aa6: added and returned `ErrCodeTranscriptUnavailable = "transcript_unavailable"`, verified in `internal/terminals/identity_test.go`.
+
+6. Minor: `axis terminal ... --local --format json` exited non-zero with usage text on invalid CLI arguments instead of serializing `ErrorCode: "invalid_request"` JSON with exit 0 (`cmd/axis/terminal.go`, `internal/terminals/coordinator.go`). Fixed in d1b80aa6: set `SilenceUsage: true` on `terminalCmd`, routed `--local` validation through `LocalService`, and emitted exit-0 `invalid_request` JSON under `--local --format json`, verified in `cmd/axis/terminal_test.go`.
+
+7. Minor: `LocalService.Read` assigned `buffered.TranscriptNote = tr.Note` without passing it through `Redact` (`internal/terminals/local.go:437`, `internal/terminals/transcript.go:108`). Fixed in d1b80aa6: `LocalService.Read` passes `tr.Note` through `Redact` before assigning `buffered.TranscriptNote` and `transcript.go` no longer echoes raw untrusted `ref.Value` into `tr.Note`, verified in `internal/terminals/identity_test.go`.
+
+8. Minor: `docs/current-state.md`, `docs/lifecycle.md`, and `hack/lifecycle-check.go` omitted `axis terminal` and `internal/terminals`. Fixed in d1b80aa6: added `axis terminal` and `internal/terminals` (`experimental`) to `docs/current-state.md`, `docs/lifecycle.md`, and `hack/lifecycle-check.go`, and added `EXPERIMENTAL` to `internal/terminals/doc.go`.
+
+Questions:
+
+- Do live Herdr 0.9.5 `session.snapshot`, `pane.process_info`, and `pane.read` wire payloads match every struct field in `internal/terminals/herdr.go` and stay within the 5 s / 8 s per-host deadlines over real multi-host SSH? Open: completing the two-host pilot acceptance run (§8) against real enrolled hosts with Herdr 0.9.5 will establish this; deferred outside hermetic review.
+- Commit `c04a7035` added `axis_terminal_list`, `axis_terminal_status`, and `axis_terminal_read` to `deferredBuiltin` (`internal/agent/scope.go:133-146`), which was not mentioned in Spec §7; is this deferral behavior intended and documented? Became part of the spec in d1b80aa6: §7 now records the intentional `deferredBuiltin` registration for `observe`/`edit`/`exec` scopes alongside eager `ScopeCluster` advertising for `axis_terminal_list` and `axis_terminal_status`.
