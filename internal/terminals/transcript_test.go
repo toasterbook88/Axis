@@ -295,3 +295,33 @@ func TestEnforceSerializedCapEscapeHeavyPayload(t *testing.T) {
 		t.Fatalf("transcript serialized len=%d (cap=%d) truncated=%v", len(data2), MaxSerializedBytes, trResp.Truncated)
 	}
 }
+
+func TestTranscriptAgyPlannerResponseSchema(t *testing.T) {
+	home := t.TempDir()
+	agyDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "conv-agy-1", ".system_generated", "logs")
+	if err := os.MkdirAll(agyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join([]string{
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","created_at":"2026-12-06T03:00:00Z","content":"internal"}`,
+		`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-06T03:01:00Z","content":"check release status"}`,
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-06T03:01:05Z","tool_calls":[{"name":"run_command"}]}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","created_at":"2026-12-06T03:01:06Z","content":"tool output"}`,
+		`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-06T03:01:10Z","content":"release verification passed"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(agyDir, "transcript.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	since := time.Date(2026, 12, 6, 3, 0, 30, 0, time.UTC)
+	res := ResolveAndReadTranscript(home, "agy", &SessionRef{Agent: "agy", Kind: "id", Value: "conv-agy-1"}, &since, 5)
+	if res.Status != TranscriptResolved || len(res.Turns) != 2 {
+		t.Fatalf("expected 2 agy turns, got %+v", res)
+	}
+	if res.Turns[0].Role != "user" || res.Turns[0].Text != "check release status" || res.Turns[0].Timestamp == nil {
+		t.Fatalf("unexpected agy user turn: %+v", res.Turns[0])
+	}
+	if res.Turns[1].Role != "assistant" || res.Turns[1].Text != "release verification passed" || res.Turns[1].Timestamp == nil {
+		t.Fatalf("unexpected agy assistant turn: %+v", res.Turns[1])
+	}
+}

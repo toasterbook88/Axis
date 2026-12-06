@@ -405,8 +405,13 @@ func parseSingleLine(harness string, line []byte) (TranscriptTurn, bool) {
 	case "agy":
 		role, _ := raw["role"].(string)
 		if role == "" {
-			if typ, _ := raw["type"].(string); typ == "user" || typ == "assistant" {
+			switch typ, _ := raw["type"].(string); typ {
+			case "user", "assistant":
 				role = typ
+			case "USER_INPUT":
+				role = "user"
+			case "PLANNER_RESPONSE":
+				role = "assistant"
 			}
 		}
 		if role == "model" {
@@ -429,6 +434,9 @@ func parseSingleLine(harness string, line []byte) (TranscriptTurn, bool) {
 			return TranscriptTurn{}, false
 		}
 		ts := parseAnyTime(raw["timestamp"])
+		if ts == nil {
+			ts = parseAnyTime(raw["created_at"])
+		}
 		return TranscriptTurn{Timestamp: ts, Role: role, Text: text, SourceFormat: "agy"}, true
 
 	default:
