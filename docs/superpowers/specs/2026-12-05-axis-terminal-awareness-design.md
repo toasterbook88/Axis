@@ -233,3 +233,27 @@ Unit and contract tests (100% hermetic — fake Unix socket server + stubbed `SS
 - **Optimization chosen:** Direct NDJSON over the local Unix socket (~10 ms for 12-pane inventory + liveness, ~2.5 ms per read, zero subprocess forks) combined with SSH fan-out bounded to concurrency 4 and 5 s/8 s per-host deadlines, keeping idle-host overhead at zero when no terminal query is issued.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent (Antigravity CLI, given only docs/superpowers/review-prompt.md and its five inputs)
+Model: Google Gemini (same vendor family as the author; fresh top-tier session)
+Base: 86227a8e2b89ff2f76d93121a70ff701f396e42f
+Head: b2d079d3b4dc876682fb6a532f1631a982625a9a
+Date: 2026-12-05
+Verdict: approve-with-changes
+
+1. Major: local host short-circuit named `models.FindLocalNode`, which requires `[]models.NodeFacts` from `ClusterSnapshot` rather than `config.NodeConfig`. Fixed in 5deb98ca: §4 now uses `node.IsLocal()` (`config.NodeConfig.IsLocal()`), keeping `internal/terminals` completely independent of `ClusterSnapshot`.
+
+2. Major: remote SSH invocation ran bare `axis` without `transport.WithBashForced` or standard install-path fallbacks, which fails with exit 127 on non-interactive `sshd` sessions (macOS, NixOS, user installs, or `fish` login shells). Fixed in 5deb98ca: §4 wraps remote `SSHExecutor` with `transport.WithBashForced`, resolves `axis` via `command -v axis` plus `/usr/local/bin/axis`, `/opt/homebrew/bin/axis`, `$HOME/.local/bin/axis`, and `/run/current-system/sw/bin/axis` (emitting `ErrorCode: "axis_not_found"` if absent), and §8 adds coordinator unit tests for binary resolution and missing-`axis` reporting.
+
+3. Major: incomplete wire and schema contracts (`HostStatus` omitted `"disabled"`, `PaneReadResponse` lacked `ErrorCode`/`Error`, `--local --format json` exit/error contract was unspecified, `TranscriptTurn` had no fields, remote `status` invocation was omitted, and `--node` was shown required even with `--local`). Fixed in 5deb98ca: added `"disabled"` to `HostStatus` (clearing cached panes on connected opt-out), defined `TranscriptTurn` and `PaneReadResponse.ErrorCode`/`Error`, specified exit-0 JSON domain-error serialization under `--local --format json`, added remote `status` dispatch, and made `[--node <name>]` optional when `--local` is set.
+
+4. Major: fail-closed security and passivity gaps (`terminals.yaml` errors did not fail closed on `allow_list`, `agent_session` ID refs lacked single-segment/symlink confinement, transcript reads lacked byte and scan caps, nullable `pane.scroll` and `--lines` SSH defaulting were unspecified, and `cwd_prefix` lacked path-segment boundary and `foreground_cwd` checks). Fixed in 5deb98ca: §5 and §6 fail closed on both `allow_list = false` and `allow_read = false` on policy error, confine `agent_session` IDs with single-segment regex + `EvalSymlinks` under allowlisted roots, apply a `2 MiB` tail-scan budget and `16 KiB` response cap to transcript reads, fail closed with `read_source_not_passive` when `pane.scroll == nil` or `viewport_rows == 0` (omitting defaulted `--lines` over SSH), and match cleaned `cwd_prefix` segment boundaries across both `cwd` and `foreground_cwd`, with unit tests in §8.
+
+5. Minor: doc-fact update checklist cited stale Base MCP count (`21 -> 24`) and omitted three docs checked by `hack/verify-doc-facts.sh`. Fixed in 5deb98ca: §7 now lists `23 -> 26 (20 -> 23 read-only + 3 advisory lease)` across `AGENTS.md`, `README.md`, `docs/architecture.md`, `docs/current-state.md`, `docs/lifecycle.md`, `docs/runbooks/mcp-network-tools.md`, and the MCP count tests.
+
+Questions:
+
+- Does Herdr 0.9.5 also drive application-owned history scrolling on `recent_unwrapped` reads exceeding `viewport_rows` when a recognized agent pane is `blocked` or `unknown`, not only `idle`/`done`? Became part of the design in 5deb98ca: §5.2 applies the fail-closed viewport passivity guard to every recognized agent pane (`pane.Agent != nil`) regardless of `agent_status`.
+- What are the exact allowed harness store roots, session-ID filename patterns, and JSONL turn schemas for `claude`, `codex`, `grok`, and `omp`? Became part of the design in 5deb98ca: §5.1 pins the exact allowlisted roots, filename patterns, and turn schemas for `claude`, `codex`, `grok`, `omp`, and `agy`.
+- Does sequential `pane.process_info` probing fit inside the 5 s per-host deadline on multi-pane hosts, and does a per-pane failure degrade only that pane's `LiveProcs`? Verified: live probe on a 12-pane local Herdr 0.9.5 session measured `session.snapshot` at 1.0 ms and 12 sequential `pane.process_info` calls at 9.2 ms (0.77 ms/pane, total 10.2 ms; ~39 ms projected for 50 panes), and §3 + §8 in 5deb98ca specify per-pane `LiveProcs: nil` degradation on `pane_not_found`.
