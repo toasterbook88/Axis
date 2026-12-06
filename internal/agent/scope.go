@@ -130,10 +130,19 @@ func remoteReadTool(name string) bool {
 	}
 }
 
+func terminalTool(name string) bool {
+	switch name {
+	case "axis_terminal_list", "axis_terminal_status", "axis_terminal_read":
+		return true
+	default:
+		return false
+	}
+}
+
 // deferredBuiltin is the built-in tools that load behind the tool_search and
 // tool_call bridge unless an eager allowlist names them or deferral is off.
 func deferredBuiltin(name string) bool {
-	return delegateTool(name) || remoteReadTool(name)
+	return delegateTool(name) || remoteReadTool(name) || terminalTool(name)
 }
 
 // observeDeferred is registered but not a read. Observe must not advertise it.
