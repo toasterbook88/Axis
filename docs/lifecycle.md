@@ -86,6 +86,7 @@ Classification is based on live code inspection (`internal/`), test coverage, op
 | `internal/snapshot` | stable | Cluster snapshot assembly; best-tested package in the repo |
 | `internal/snapshotview` | internal-only | Deep-clone + reservation overlay; pure helper |
 | `internal/state` | stable | Placement memory + exact-scope observations; explicit acquire/release |
+| `internal/terminals` | experimental | Read-only cross-machine Herdr terminal awareness over local sockets and SSH; isolated from `ClusterSnapshot` |
 | `internal/transport` | stable | SSH execution layer; host-key verification is required |
 | `internal/turboexec` | internal-only | TurboQuant flag injection; pure helper |
 | `internal/ui` | internal-only | Terminal colors, tables, spinners, help templates |
@@ -135,6 +136,7 @@ Classification is based on `cmd/axis/` source files and the command surface docu
 | `axis cortex` | experimental | Distributed vector memory / event bus; requires optional Foundry node |
 | `axis summary` | stable | Cluster summary view |
 | `axis reservations` | stable | Reservation table plus local list/inspect/release/doctor workflows |
+| `axis terminal` | experimental | Read-only cross-machine Herdr terminal `list`, `status`, and `read` with host-local opt-in |
 
 ---
 

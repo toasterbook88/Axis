@@ -243,6 +243,24 @@ func TestRedactSecretsAndBoundaryPEM(t *testing.T) {
 			mustKeep:  "benign line before key",
 		},
 		{
+			name:      "truncated-tail-pem-short-padded-final-line",
+			in:        "benign before\n" + strings.Repeat("MIIEpAIBAAKCAQEA", 4) + "\n" + strings.Repeat("Q29udGludWVkS2V5", 4) + "\nk1mN==\n" + pemEnd + "RSA PRIVATE KEY-----\nafter",
+			forbidden: "MIIEpAIBAAKCAQEA",
+			mustKeep:  "benign before",
+		},
+		{
+			name:      "truncated-tail-pem-short-unpadded-final-line",
+			in:        "benign before\n" + strings.Repeat("MIIEpAIBAAKCAQEA", 4) + "\nabcd1234\n" + pemEnd + "OPENSSH PRIVATE KEY-----\nafter",
+			forbidden: "abcd1234",
+			mustKeep:  "after",
+		},
+		{
+			name:      "standalone-jwt",
+			in:        `{"jwt":"` + "eyJ" + "hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U" + `"}`,
+			forbidden: "dozjgNryP4J3jVmN",
+			mustKeep:  "[REDACTED:jwt]",
+		},
+		{
 			name:      "aws-key",
 			in:        "AWS_ACCESS_KEY_ID=" + fakeAWS,
 			forbidden: fakeAWS,
@@ -323,5 +341,12 @@ func TestRedactSecretsAndBoundaryPEM(t *testing.T) {
 		if n != 0 || clean != s {
 			t.Errorf("benign %q was altered: n=%d clean=%q", s, n, clean)
 		}
+	}
+}
+
+func TestPolicyRejectsEmptySessionMapKey(t *testing.T) {
+	raw := []byte("allow_list: true\nsessions:\n  \"\":\n    socket_path: /tmp/herdr.sock\n")
+	if _, err := ParseHostPolicy(raw); err == nil {
+		t.Fatal("expected empty session map key to fail closed with policy validation error")
 	}
 }

@@ -96,6 +96,9 @@ func (p *HostPolicy) Validate() error {
 		}
 	}
 	for name, ov := range p.Sessions {
+		if name == "" {
+			return errors.New("terminals policy sessions: session name must be non-empty")
+		}
 		if err := ValidateSessionName(name); err != nil {
 			return fmt.Errorf("terminals policy sessions.%q: %w", name, err)
 		}

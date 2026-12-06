@@ -105,11 +105,11 @@ func resolveConfinedTranscriptPath(homeDir, harness string, ref *SessionRef) (re
 	case "id":
 		id := strings.TrimSpace(ref.Value)
 		if err := ValidateSessionID(id); err != nil {
-			return "", TranscriptUnavailable, fmt.Sprintf("rejected unsafe session id: %v", err)
+			return "", TranscriptUnavailable, "rejected unsafe session id"
 		}
 		candidates = findSessionIDCandidates(root, harness, id)
 	default:
-		return "", TranscriptUnavailable, fmt.Sprintf("unsupported agent_session kind %q", ref.Kind)
+		return "", TranscriptUnavailable, "unsupported agent_session kind"
 	}
 
 	confined := make([]string, 0, len(candidates))

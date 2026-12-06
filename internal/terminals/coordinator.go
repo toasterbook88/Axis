@@ -3,7 +3,9 @@ package terminals
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -117,14 +119,13 @@ func (s *Service) readTimeout() time.Duration {
 
 // List discovers panes across enrolled nodes (or one node when opts.Node is set).
 func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, error) {
-	if err := ValidateSessionName(opts.Session); err != nil {
-		return ListResponse{}, err
-	}
 	ts := s.now()
-
 	if opts.Local {
 		inv := s.localService(opts.Node).List(ctx, opts)
 		return ListResponse{ObservedAt: ts, Hosts: []HostInventory{inv}}, nil
+	}
+	if err := ValidateSessionName(opts.Session); err != nil {
+		return ListResponse{}, err
 	}
 
 	nodes, err := s.selectNodes(opts.Node)
@@ -169,6 +170,9 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 
 // Status fetches live single-pane metadata from the target node.
 func (s *Service) Status(ctx context.Context, opts StatusOptions) (PaneStatusResponse, error) {
+	if opts.Local {
+		return s.localService(opts.Node).Status(ctx, opts), nil
+	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return PaneStatusResponse{}, err
 	}
@@ -177,10 +181,6 @@ func (s *Service) Status(ctx context.Context, opts StatusOptions) (PaneStatusRes
 	}
 	if err := ValidateTerminalID(opts.ExpectTerminalID); err != nil {
 		return PaneStatusResponse{}, err
-	}
-
-	if opts.Local {
-		return s.localService(opts.Node).Status(ctx, opts), nil
 	}
 
 	node, err := s.resolveTargetNode(opts.Node)
@@ -201,6 +201,9 @@ func (s *Service) Status(ctx context.Context, opts StatusOptions) (PaneStatusRes
 
 // Read fetches a bounded, redacted pane content read from the target node.
 func (s *Service) Read(ctx context.Context, opts ReadOptions) (PaneReadResponse, error) {
+	if opts.Local {
+		return s.localService(opts.Node).Read(ctx, opts), nil
+	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return PaneReadResponse{}, err
 	}
@@ -212,10 +215,6 @@ func (s *Service) Read(ctx context.Context, opts ReadOptions) (PaneReadResponse,
 	}
 	if err := ValidateReadSource(opts.Source); err != nil {
 		return PaneReadResponse{}, err
-	}
-
-	if opts.Local {
-		return s.localService(opts.Node).Read(ctx, opts), nil
 	}
 
 	node, err := s.resolveTargetNode(opts.Node)
@@ -304,9 +303,23 @@ func (s *Service) runRemote(ctx context.Context, node config.NodeConfig, args []
 		return out, false, true, fmt.Errorf("axis binary not found on remote node %q", node.Name)
 	}
 	if runErr != nil {
+		if isRemoteRunUnreachable(ctx, runErr) {
+			return out, true, false, runErr
+		}
 		return out, false, false, runErr
 	}
 	return out, false, false, nil
+}
+
+func isRemoteRunUnreachable(ctx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return false
 }
 
 func (s *Service) remoteList(ctx context.Context, node config.NodeConfig, opts ListOptions) HostInventory {
@@ -489,10 +502,16 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 		args = append(args, "--since", opts.Since.UTC().Format(time.RFC3339))
 	}
 
+	finalize := func(r PaneReadResponse) PaneReadResponse {
+		r.Node = node.Name
+		r.Untrusted = true
+		_ = EnforceSerializedCap(&r, MaxSerializedBytes)
+		return r
+	}
+
 	out, unreach, missing, err := s.runRemote(ctx, node, args)
 	if unreach {
-		return PaneReadResponse{
-			Node:             node.Name,
+		return finalize(PaneReadResponse{
 			Session:          sess,
 			PaneID:           opts.PaneID,
 			Source:           SourceUnavailable,
@@ -500,12 +519,10 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 			TranscriptStatus: TranscriptNotRequested,
 			ErrorCode:        ErrCodeUnreachable,
 			Error:            RedactError(err),
-			Untrusted:        true,
-		}
+		})
 	}
 	if missing {
-		return PaneReadResponse{
-			Node:             node.Name,
+		return finalize(PaneReadResponse{
 			Session:          sess,
 			PaneID:           opts.PaneID,
 			Source:           SourceUnavailable,
@@ -513,12 +530,10 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 			TranscriptStatus: TranscriptNotRequested,
 			ErrorCode:        ErrCodeAxisNotFound,
 			Error:            RedactError(err),
-			Untrusted:        true,
-		}
+		})
 	}
 	if err != nil {
-		return PaneReadResponse{
-			Node:             node.Name,
+		return finalize(PaneReadResponse{
 			Session:          sess,
 			PaneID:           opts.PaneID,
 			Source:           SourceUnavailable,
@@ -526,14 +541,12 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 			TranscriptStatus: TranscriptNotRequested,
 			ErrorCode:        ErrCodeRemoteExecFailed,
 			Error:            RedactError(err),
-			Untrusted:        true,
-		}
+		})
 	}
 
 	var resp PaneReadResponse
 	if uerr := json.Unmarshal([]byte(strings.TrimSpace(out)), &resp); uerr != nil {
-		return PaneReadResponse{
-			Node:             node.Name,
+		return finalize(PaneReadResponse{
 			Session:          sess,
 			PaneID:           opts.PaneID,
 			Source:           SourceUnavailable,
@@ -541,10 +554,7 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 			TranscriptStatus: TranscriptNotRequested,
 			ErrorCode:        ErrCodeRemoteExecFailed,
 			Error:            "invalid JSON returned from remote axis terminal read",
-			Untrusted:        true,
-		}
+		})
 	}
-	resp.Node = node.Name
-	resp.Untrusted = true
-	return resp
+	return finalize(resp)
 }

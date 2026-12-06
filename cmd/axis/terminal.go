@@ -26,9 +26,10 @@ var newTerminalsService = func(localOnly bool) (*terminals.Service, error) {
 
 func terminalCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "terminal",
-		Short: "Read-only cross-machine Herdr terminal awareness",
-		Long:  "List and inspect Herdr terminal panes across enrolled AXIS nodes over SSH (read-only, host opt-in required via ~/.axis/terminals.yaml).",
+		Use:          "terminal",
+		Short:        "Read-only cross-machine Herdr terminal awareness",
+		Long:         "List and inspect Herdr terminal panes across enrolled AXIS nodes over SSH (read-only, host opt-in required via ~/.axis/terminals.yaml).",
+		SilenceUsage: true,
 	}
 	cmd.AddCommand(terminalListCmd())
 	cmd.AddCommand(terminalStatusCmd())
@@ -48,6 +49,7 @@ func terminalListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List Herdr panes across enrolled nodes (or locally with --local)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			localJSON := localOnly && strings.EqualFold(format, "json")
 			svc, err := newTerminalsService(localOnly)
 			if err != nil {
 				return err
@@ -60,6 +62,9 @@ func terminalListCmd() *cobra.Command {
 			})
 			if err != nil {
 				return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
+			}
+			if !localJSON && localOnly && len(res.Hosts) == 1 && res.Hosts[0].ErrorCode == terminals.ErrCodeInvalidRequest {
+				return ExitCodeError{Code: ExitErrGeneric, Message: res.Hosts[0].Error}
 			}
 			if strings.EqualFold(format, "json") {
 				if localOnly && len(res.Hosts) == 1 {
@@ -91,7 +96,8 @@ func terminalStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Fetch live metadata for a single Herdr pane",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(paneID) == "" {
+			localJSON := localOnly && strings.EqualFold(format, "json")
+			if !localJSON && strings.TrimSpace(paneID) == "" {
 				return ExitCodeError{Code: ExitErrGeneric, Message: "--pane is required"}
 			}
 			if !localOnly && strings.TrimSpace(node) == "" {
@@ -110,6 +116,9 @@ func terminalStatusCmd() *cobra.Command {
 			})
 			if err != nil {
 				return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
+			}
+			if !localJSON && localOnly && resp.ErrorCode == terminals.ErrCodeInvalidRequest {
+				return ExitCodeError{Code: ExitErrGeneric, Message: resp.Error}
 			}
 			if strings.EqualFold(format, "json") {
 				if localOnly {
@@ -146,19 +155,41 @@ func terminalReadCmd() *cobra.Command {
 		Use:   "read",
 		Short: "Read bounded, redacted transcript turns or passive visible screen output from a pane",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(paneID) == "" {
+			localJSON := localOnly && strings.EqualFold(format, "json")
+			if !localJSON && strings.TrimSpace(paneID) == "" {
 				return ExitCodeError{Code: ExitErrGeneric, Message: "--pane is required"}
 			}
 			if !localOnly && strings.TrimSpace(node) == "" {
 				return ExitCodeError{Code: ExitErrGeneric, Message: "--node is required unless --local is set"}
 			}
-			if err := terminals.ValidateReadSource(source); err != nil {
-				return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
+			if !localJSON {
+				if err := terminals.ValidateReadSource(source); err != nil {
+					return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
+				}
 			}
 			var since *time.Time
 			if strings.TrimSpace(sinceRaw) != "" {
 				parsed, err := parseSinceArg(sinceRaw, time.Now().UTC())
 				if err != nil {
+					if localJSON {
+						effSess := strings.TrimSpace(session)
+						if effSess == "" {
+							effSess = terminals.DefaultSessionName
+						}
+						errResp := terminals.PaneReadResponse{
+							Node:             "local",
+							Session:          effSess,
+							PaneID:           paneID,
+							Source:           terminals.SourceUnavailable,
+							ObservedAt:       time.Now().UTC(),
+							TranscriptStatus: terminals.TranscriptNotRequested,
+							ErrorCode:        terminals.ErrCodeInvalidRequest,
+							Error:            terminals.RedactError(err),
+							Untrusted:        true,
+						}
+						_ = terminals.EnforceSerializedCap(&errResp, terminals.MaxSerializedBytes)
+						return writeCompactJSON(cmd.OutOrStdout(), errResp)
+					}
 					return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
 				}
 				since = &parsed
@@ -180,6 +211,9 @@ func terminalReadCmd() *cobra.Command {
 			})
 			if err != nil {
 				return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
+			}
+			if !localJSON && localOnly && resp.ErrorCode == terminals.ErrCodeInvalidRequest {
+				return ExitCodeError{Code: ExitErrGeneric, Message: resp.Error}
 			}
 			if strings.EqualFold(format, "json") {
 				if localOnly {

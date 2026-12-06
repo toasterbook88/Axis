@@ -26,9 +26,10 @@ var redactRules = []redactRule{
 		re:   regexp.MustCompile(`(?m)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n(?:Proc-Type:[^\r\n]*|DEK-Info:[^\r\n]*|[A-Za-z0-9+/=]{16,}[ \t]*|[ \t]*))*`),
 		repl: "[REDACTED:private-key-truncated]",
 	},
-	// 3. Truncated-tail PEM blocks (contiguous base64 lines followed by END when BEGIN scrolled off).
+	// 3. Truncated-tail PEM blocks (contiguous base64 lines, including a shorter
+	// final padded/unpadded base64 line, followed by END when BEGIN scrolled off).
 	{
-		re:   regexp.MustCompile(`(?m)(?:(?:^[A-Za-z0-9+/=]{16,}[ \t]*\r?\n)+)?-----END [A-Z0-9 ]*PRIVATE KEY-----`),
+		re:   regexp.MustCompile(`(?m)(?:(?:^[A-Za-z0-9+/=]{16,}[ \t]*\r?\n)+(?:^[A-Za-z0-9+/=]{1,76}[ \t]*\r?\n)?|^[A-Za-z0-9+/=]{4,76}=[ \t]*\r?\n)?-----END [A-Z0-9 ]*PRIVATE KEY-----`),
 		repl: "[REDACTED:private-key-tail]",
 	},
 	// 4. Known provider tokens.
@@ -52,6 +53,11 @@ var redactRules = []redactRule{
 	{
 		re:   regexp.MustCompile(`(?i)(Bearer\s+)(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+|[A-Za-z0-9._~+/=-]{16,})`),
 		repl: "${1}[REDACTED:bearer]",
+	},
+	// 5b. Standalone 3-segment JWTs without a Bearer prefix.
+	{
+		re:   regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}\b`),
+		repl: "[REDACTED:jwt]",
 	},
 	// 6. URL userinfo (scheme://user:password@host).
 	{
@@ -194,7 +200,13 @@ func EnforceSerializedCap(resp *PaneReadResponse, maxBytes int) error {
 			}
 		}
 		resp.Excerpt = best
-		return nil
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
 	}
 
 	// 2. Trim transcript turns (drop oldest turns first to preserve newest).
@@ -229,6 +241,59 @@ func EnforceSerializedCap(resp *PaneReadResponse, maxBytes int) error {
 			}
 		}
 		resp.Turns[0].Text = best
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
 	}
+
+	// 3. Fallback: trim oversized Error or TranscriptNote fields so the final
+	// marshaled response never exceeds maxBytes even on huge remote stderr.
+	if resp.Error != "" {
+		if err := trimResponseStringPrefix(resp, &resp.Error, maxBytes); err != nil {
+			return err
+		}
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
+	}
+	if resp.TranscriptNote != "" {
+		if err := trimResponseStringPrefix(resp, &resp.TranscriptNote, maxBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func trimResponseStringPrefix(resp *PaneReadResponse, field *string, maxBytes int) error {
+	runes := []rune(*field)
+	lo, hi := 0, len(runes)
+	best := ""
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		candidate := string(runes[:mid])
+		if mid < len(runes) && mid >= 3 {
+			candidate = string(runes[:mid-3]) + "..."
+		}
+		*field = candidate
+		data, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			best = candidate
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	*field = best
 	return nil
 }

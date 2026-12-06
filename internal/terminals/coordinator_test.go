@@ -264,3 +264,144 @@ func TestCoordinatorRemoteAxisNotFoundAndDomainErrorsAndValidation(t *testing.T)
 		t.Fatal("expected shell metacharacter in expect_terminal_id to be rejected")
 	}
 }
+
+func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
+	dir := t.TempDir()
+	cache := NewCache(filepath.Join(dir, "terminals-cache.json"))
+	now := time.Date(2026, 12, 5, 22, 0, 0, 0, time.UTC)
+
+	longNode := config.NodeConfig{
+		Name:     "workstation-compute-node-01",
+		Hostname: "198.51.100.31",
+		SSHUser:  "op",
+		StableID: "uuid-long-node",
+	}
+	cfg := &config.Config{Nodes: []config.NodeConfig{longNode}}
+
+	var (
+		mu   sync.Mutex
+		mode = "live-work"
+	)
+	setMode := func(m string) {
+		mu.Lock()
+		mode = m
+		mu.Unlock()
+	}
+
+	svc := &Service{
+		Config:      cfg,
+		Cache:       cache,
+		Concurrency: 2,
+		ListTimeout: 100 * time.Millisecond,
+		ReadTimeout: 2 * time.Second,
+		Now:         func() time.Time { return now },
+		NewRemote: func(n config.NodeConfig) transport.Executor {
+			return &stubRemoteExec{
+				runFn: func(ctx context.Context, cmd string) (string, error) {
+					mu.Lock()
+					m := mode
+					mu.Unlock()
+					switch m {
+					case "live-work":
+						b, _ := json.Marshal(HostInventory{
+							Node:       "local",
+							Session:    "work",
+							HostStatus: HostStatusLive,
+							ObservedAt: now,
+							Panes: []PaneSummary{
+								{Node: "local", Session: "work", PaneID: "w1:p1", TerminalID: "term_work_1", Agent: "claude", AgentStatus: "working", ObservedAt: now},
+							},
+						})
+						return string(b), nil
+					case "run-timeout":
+						<-ctx.Done()
+						return "", ctx.Err()
+					case "disabled":
+						b, _ := json.Marshal(HostInventory{
+							Node:       "local",
+							Session:    "default",
+							HostStatus: HostStatusDisabled,
+							ObservedAt: now.Add(time.Minute),
+							ErrorCode:  ErrCodeDisabled,
+							Panes:      []PaneSummary{},
+						})
+						return string(b), nil
+					case "read-near-cap":
+						resp := PaneReadResponse{
+							Node:             "local",
+							Session:          "work",
+							PaneID:           "w1:p1",
+							TerminalID:       "term_work_1",
+							Source:           SourceVisible,
+							ObservedAt:       now,
+							TranscriptStatus: TranscriptNotRequested,
+							Excerpt:          strings.Repeat("x", 20000),
+							Untrusted:        true,
+						}
+						_ = EnforceSerializedCap(&resp, MaxSerializedBytes)
+						b, _ := json.Marshal(resp)
+						return string(b), nil
+					case "read-huge-err":
+						return "", errors.New(strings.Repeat("stderr boom ", 3000))
+					}
+					return "", nil
+				},
+			}
+		},
+	}
+
+	// 1. Live query with omitted --session resolves remote default_session "work".
+	res1, err := svc.List(context.Background(), ListOptions{})
+	if err != nil || len(res1.Hosts) != 1 || res1.Hosts[0].Session != "work" || len(res1.Hosts[0].Panes) != 1 {
+		t.Fatalf("live default_session list = %+v, %v", res1, err)
+	}
+
+	// 2. --cached-only with omitted --session returns the cached "work" pane.
+	resCached, err := svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err != nil || len(resCached.Hosts) != 1 || resCached.Hosts[0].Session != "work" || len(resCached.Hosts[0].Panes) != 1 {
+		t.Fatalf("cached-only omitted session = %+v, %v", resCached, err)
+	}
+
+	// 3. Post-connect Run deadline timeout classifies as HostStatusUnreachable and preserves cached panes.
+	setMode("run-timeout")
+	resTO, err := svc.List(context.Background(), ListOptions{})
+	if err != nil || len(resTO.Hosts) != 1 {
+		t.Fatalf("timeout list = %+v, %v", resTO, err)
+	}
+	if resTO.Hosts[0].HostStatus != HostStatusUnreachable || !resTO.Hosts[0].Stale || len(resTO.Hosts[0].Panes) != 1 {
+		t.Fatalf("expected unreachable+stale with cached pane on Run timeout, got %+v", resTO.Hosts[0])
+	}
+
+	// 4. Host opts out (HostStatusDisabled with Session="default") -> evicts BOTH default-query and "work" cached entries.
+	setMode("disabled")
+	resDis, err := svc.List(context.Background(), ListOptions{})
+	if err != nil || len(resDis.Hosts) != 1 || resDis.Hosts[0].HostStatus != HostStatusDisabled {
+		t.Fatalf("disabled list = %+v, %v", resDis, err)
+	}
+	resAfterOptOut, _ := svc.List(context.Background(), ListOptions{Session: "work", CachedOnly: true})
+	if len(resAfterOptOut.Hosts) != 1 || len(resAfterOptOut.Hosts[0].Panes) != 0 {
+		t.Fatalf("expected phantom work cache evicted on host opt-out, got %+v", resAfterOptOut.Hosts)
+	}
+
+	// 5. remoteRead re-enforces 16 KiB serialized cap after rewriting Node to longNode.Name.
+	setMode("read-near-cap")
+	rd1, err := svc.Read(context.Background(), ReadOptions{Node: longNode.Name, PaneID: "w1:p1", Source: SourceVisible})
+	if err != nil {
+		t.Fatalf("remoteRead near-cap err: %v", err)
+	}
+	b1, _ := json.Marshal(rd1)
+	if len(b1) > MaxSerializedBytes {
+		t.Fatalf("remoteRead exceeded 16 KiB cap after Node rewrite: %d > %d", len(b1), MaxSerializedBytes)
+	}
+
+	// 6. remoteRead caps huge remote_exec_failed error payloads within 16 KiB.
+	setMode("read-huge-err")
+	rd2, err := svc.Read(context.Background(), ReadOptions{Node: longNode.Name, PaneID: "w1:p1", Source: SourceVisible})
+	if err != nil || rd2.ErrorCode != ErrCodeRemoteExecFailed {
+		t.Fatalf("remoteRead huge-err = %+v, %v", rd2, err)
+	}
+	b2, _ := json.Marshal(rd2)
+	if len(b2) > MaxSerializedBytes {
+		t.Fatalf("remoteRead huge error exceeded 16 KiB cap: %d > %d", len(b2), MaxSerializedBytes)
+	}
+}

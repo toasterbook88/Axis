@@ -39,11 +39,20 @@ func NewCache(path string) *Cache {
 	return &Cache{Path: path}
 }
 
-func cacheKey(node, session string) string {
-	if strings.TrimSpace(session) == "" {
-		session = DefaultSessionName
+func cacheKey(node, requestedSession string) string {
+	return strings.TrimSpace(node) + "|" + strings.TrimSpace(requestedSession)
+}
+
+func evictNodeAllSessions(disk *cacheDiskFormat, node string) bool {
+	prefix := strings.TrimSpace(node) + "|"
+	removed := false
+	for k := range disk.Entries {
+		if strings.HasPrefix(k, prefix) {
+			delete(disk.Entries, k)
+			removed = true
+		}
 	}
-	return strings.TrimSpace(node) + "|" + strings.TrimSpace(session)
+	return removed
 }
 
 func (c *Cache) readLocked() (*cacheDiskFormat, error) {
@@ -105,7 +114,8 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 	if err != nil {
 		disk = &cacheDiskFormat{Version: 1, Entries: map[string]HostInventory{}}
 	}
-	key := cacheKey(nodeCfg.Name, live.Session)
+	reqSess := strings.TrimSpace(session)
+	reqKey := cacheKey(nodeCfg.Name, reqSess)
 
 	switch {
 	case live.HostStatus == HostStatusLive:
@@ -113,17 +123,49 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 		stored.Stale = false
 		stored.ErrorCode = ""
 		stored.Error = ""
-		disk.Entries[key] = stored
+		// If the node identity changed (re-enrolled node name), purge stale entries for this node.
+		prefix := strings.TrimSpace(nodeCfg.Name) + "|"
+		for k, existing := range disk.Entries {
+			if strings.HasPrefix(k, prefix) && existing.NodeIdentity != wantID {
+				delete(disk.Entries, k)
+			}
+		}
+		disk.Entries[reqKey] = stored
+		if reqSess == "" && stored.Session != "" {
+			disk.Entries[cacheKey(nodeCfg.Name, stored.Session)] = stored
+		}
 		_ = c.writeLocked(disk)
 		return live
 
-	case live.HostStatus == HostStatusDisabled || live.HostStatus == HostStatusHerdrUnavailable || live.ErrorCode == ErrCodePolicyError:
-		delete(disk.Entries, key)
+	case live.HostStatus == HostStatusDisabled || live.ErrorCode == ErrCodePolicyError:
+		// Host-wide opt-out or invalid terminals.yaml applies to every session on this host.
+		evictNodeAllSessions(disk, nodeCfg.Name)
+		_ = c.writeLocked(disk)
+		return live
+
+	case live.HostStatus == HostStatusHerdrUnavailable:
+		if prev, ok := disk.Entries[reqKey]; ok && prev.Session != "" {
+			delete(disk.Entries, cacheKey(nodeCfg.Name, prev.Session))
+		}
+		delete(disk.Entries, reqKey)
+		if live.Session != "" {
+			delete(disk.Entries, cacheKey(nodeCfg.Name, live.Session))
+		}
+		if reqSess != "" {
+			defKey := cacheKey(nodeCfg.Name, "")
+			if defEntry, ok := disk.Entries[defKey]; ok && defEntry.Session == reqSess {
+				delete(disk.Entries, defKey)
+			}
+		}
 		_ = c.writeLocked(disk)
 		return live
 
 	case live.HostStatus == HostStatusUnreachable:
-		if prev, ok := disk.Entries[key]; ok {
+		prev, ok := disk.Entries[reqKey]
+		if !ok && reqSess == "" {
+			prev, ok = disk.Entries[cacheKey(nodeCfg.Name, DefaultSessionName)]
+		}
+		if ok {
 			if prev.NodeIdentity == wantID {
 				merged := prev
 				merged.HostStatus = HostStatusUnreachable
@@ -132,8 +174,8 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 				merged.Error = live.Error
 				return merged
 			}
-			// Identity changed while unreachable: drop mismatched cache.
-			delete(disk.Entries, key)
+			// Identity changed while unreachable: drop all mismatched cache entries for this node.
+			evictNodeAllSessions(disk, nodeCfg.Name)
 			_ = c.writeLocked(disk)
 		}
 		live.Stale = true
@@ -147,8 +189,10 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 // ListCached returns cached inventories for the given enrolled nodes, skipping
 // any entry whose NodeIdentity no longer matches the current NodeConfig.
 func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.Time) ListResponse {
-	if strings.TrimSpace(session) == "" {
-		session = DefaultSessionName
+	reqSess := strings.TrimSpace(session)
+	displaySess := reqSess
+	if displaySess == "" {
+		displaySess = DefaultSessionName
 	}
 	unlock, err := persist.LockFile(c.Path + ".lock")
 	if err != nil {
@@ -164,13 +208,17 @@ func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.T
 	dirty := false
 	hosts := make([]HostInventory, 0, len(nodes))
 	for _, n := range nodes {
-		key := cacheKey(n.Name, session)
+		wantID := ComputeNodeIdentity(n)
+		key := cacheKey(n.Name, reqSess)
 		entry, ok := disk.Entries[key]
+		if !ok && reqSess == "" {
+			entry, ok = disk.Entries[cacheKey(n.Name, DefaultSessionName)]
+		}
 		if !ok {
 			hosts = append(hosts, HostInventory{
 				Node:         n.Name,
-				NodeIdentity: ComputeNodeIdentity(n),
-				Session:      session,
+				NodeIdentity: wantID,
+				Session:      displaySess,
 				HostStatus:   HostStatusCached,
 				ObservedAt:   time.Time{},
 				Stale:        true,
@@ -178,13 +226,14 @@ func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.T
 			})
 			continue
 		}
-		if entry.NodeIdentity != ComputeNodeIdentity(n) {
-			delete(disk.Entries, key)
-			dirty = true
+		if entry.NodeIdentity != wantID {
+			if evictNodeAllSessions(disk, n.Name) {
+				dirty = true
+			}
 			hosts = append(hosts, HostInventory{
 				Node:         n.Name,
-				NodeIdentity: ComputeNodeIdentity(n),
-				Session:      session,
+				NodeIdentity: wantID,
+				Session:      displaySess,
 				HostStatus:   HostStatusCached,
 				ObservedAt:   time.Time{},
 				Stale:        true,

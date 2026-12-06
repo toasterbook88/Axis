@@ -23,16 +23,17 @@ const (
 
 // Domain error codes returned in structured JSON responses.
 const (
-	ErrCodePolicyError      = "policy_error"
-	ErrCodeDisabled         = "disabled"
-	ErrCodeHerdrUnavailable = "herdr_unavailable"
-	ErrCodePaneNotFound     = "pane_not_found"
-	ErrCodePaneChanged      = "pane_changed"
-	ErrCodeReadDenied       = "read_denied"
-	ErrCodeInvalidRequest   = "invalid_request"
-	ErrCodeAxisNotFound     = "axis_not_found"
-	ErrCodeRemoteExecFailed = "remote_exec_failed"
-	ErrCodeUnreachable      = "unreachable"
+	ErrCodePolicyError           = "policy_error"
+	ErrCodeDisabled              = "disabled"
+	ErrCodeHerdrUnavailable      = "herdr_unavailable"
+	ErrCodePaneNotFound          = "pane_not_found"
+	ErrCodePaneChanged           = "pane_changed"
+	ErrCodeReadDenied            = "read_denied"
+	ErrCodeTranscriptUnavailable = "transcript_unavailable"
+	ErrCodeInvalidRequest        = "invalid_request"
+	ErrCodeAxisNotFound          = "axis_not_found"
+	ErrCodeRemoteExecFailed      = "remote_exec_failed"
+	ErrCodeUnreachable           = "unreachable"
 )
 
 // Read source constants (v1 supports auto, transcript, and passive visible only).

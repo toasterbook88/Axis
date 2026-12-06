@@ -71,6 +71,17 @@ func (s *LocalService) List(ctx context.Context, opts ListOptions) HostInventory
 	if sess == "" {
 		sess = DefaultSessionName
 	}
+	if err := ValidateSessionName(opts.Session); err != nil {
+		return HostInventory{
+			Node:       node,
+			Session:    sess,
+			HostStatus: HostStatusError,
+			ObservedAt: ts,
+			ErrorCode:  ErrCodeInvalidRequest,
+			Error:      RedactError(err),
+			Panes:      []PaneSummary{},
+		}
+	}
 
 	// Step 1: Load and validate terminals.yaml (fail closed on both allow_list and allow_read).
 	policy, err := LoadHostPolicy(s.PolicyPath)
@@ -171,6 +182,17 @@ func (s *LocalService) Status(ctx context.Context, opts StatusOptions) PaneStatu
 	sess := strings.TrimSpace(opts.Session)
 	if sess == "" {
 		sess = DefaultSessionName
+	}
+	if err := ValidateSessionName(opts.Session); err != nil {
+		return PaneStatusResponse{
+			Node:       node,
+			Session:    sess,
+			PaneID:     opts.PaneID,
+			HostStatus: HostStatusError,
+			ObservedAt: ts,
+			ErrorCode:  ErrCodeInvalidRequest,
+			Error:      RedactError(err),
+		}
 	}
 	if err := ValidatePaneID(opts.PaneID); err != nil {
 		return PaneStatusResponse{
@@ -332,7 +354,7 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 	}
 	failResp := func(effSess, tid, code, msg string) PaneReadResponse {
 		cleanMsg, _ := Redact(msg)
-		return PaneReadResponse{
+		r := PaneReadResponse{
 			Node:             node,
 			Session:          effSess,
 			PaneID:           opts.PaneID,
@@ -344,8 +366,13 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 			Error:            cleanMsg,
 			Untrusted:        true,
 		}
+		_ = EnforceSerializedCap(&r, MaxSerializedBytes)
+		return r
 	}
 
+	if err := ValidateSessionName(opts.Session); err != nil {
+		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+	}
 	if err := ValidatePaneID(opts.PaneID); err != nil {
 		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
 	}
@@ -433,8 +460,9 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 	wantTranscript := src == SourceAuto || src == SourceTranscript
 	if wantTranscript {
 		tr := ResolveAndReadTranscript(env.HomeDir, agent, raw1.AgentSession, opts.Since, opts.Limit)
+		cleanNote, _ := Redact(tr.Note)
 		buffered.TranscriptStatus = tr.Status
-		buffered.TranscriptNote = tr.Note
+		buffered.TranscriptNote = cleanNote
 		if tr.Status == TranscriptResolved {
 			buffered.Source = SourceTranscript
 			buffered.Turns = tr.Turns
@@ -442,9 +470,11 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 			buffered.Truncated = tr.Truncated
 		} else if src == SourceTranscript {
 			// Caller asked strictly for transcript without visible fallback.
-			buffered.ErrorCode = ErrCodePaneNotFound
-			if tr.Note != "" {
-				buffered.Error, _ = Redact(tr.Note)
+			// Pane is live (TerminalID populated), so return transcript_unavailable
+			// rather than pane_not_found.
+			buffered.ErrorCode = ErrCodeTranscriptUnavailable
+			if cleanNote != "" {
+				buffered.Error = cleanNote
 			} else {
 				buffered.Error = "transcript unavailable"
 			}

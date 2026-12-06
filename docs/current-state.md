@@ -162,6 +162,7 @@ Top-level commands currently registered in the binary:
 | `axis skills` | Show learned skills | Uses persisted skill store |
 | `axis doctor` | Validate config, SSH, daemon health/ownership, and AI backends | Checks config, TCP probes per node, daemon status; reports daemon process count, executable liveness, whether a service supervises the daemon, socket ownership, mesh UDP contention, and whether the user service starts at boot or only at login; probes llama-server, MLX, and configured ai.yaml HTTP backends as advisory checks; `--strict` promotes daemon failure to core |
 | `axis completion` | Generate shell completions | bash/zsh/fish/powershell |
+| `axis terminal` | Read-only cross-machine Herdr terminal awareness | Subcommands: `list`, `status`, `read`; SSH pull over existing transport (`--local` for direct Unix socket); default-deny host opt-in via `~/.axis/terminals.yaml` and independent `~/.axis/terminals-cache.json` |
 
 ## Package Map
 
@@ -199,6 +200,7 @@ Top-level commands currently registered in the binary:
 | `internal/workload` | Workload profile matching | Powers `axis profile match`; deterministic class inference for 8 workload classes |
 | `internal/llmrouter` | Hybrid AI model routing | Powers `axis ai backends|roles|route`; local/cloud provider registry with semantic reflex classification |
 | `internal/cortex` | Optional MCP client for a coordination service | Powers `axis cortex`; FastMCP 3.x Streamable HTTP; no server in-tree |
+| `internal/terminals` | Read-only cross-machine Herdr terminal awareness | Experimental Layer 2 service over local Herdr Unix sockets and existing SSH transport; default-deny `~/.axis/terminals.yaml` opt-in, best-effort redaction, post-read identity recheck, and node-bound `~/.axis/terminals-cache.json` isolated from `ClusterSnapshot` |
 
 ## Verification Snapshot
 

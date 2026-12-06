@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -238,5 +239,61 @@ func TestRestartAndAddressReuseExpectTerminalID(t *testing.T) {
 	})
 	if rOK.ErrorCode != "" || rOK.Source != SourceVisible || rOK.Excerpt != "new shell after restart" {
 		t.Fatalf("matching read = %+v", rOK)
+	}
+}
+
+func TestSourceTranscriptUnavailableAndRedactedNote(t *testing.T) {
+	fakeSK := "sk-" + "proj-" + strings.Repeat("ab12", 8)
+	sock := startFakeHerdrSocket(t, func(method string, params map[string]any) (any, *herdrRPCError) {
+		switch method {
+		case "session.snapshot":
+			return map[string]any{
+				"type": "session_snapshot",
+				"snapshot": map[string]any{
+					"panes": []map[string]any{
+						{"pane_id": "w1:p1", "terminal_id": "term_live_shell", "cwd": "/tmp/work"},
+						{
+							"pane_id":     "w1:p2",
+							"terminal_id": "term_unsafe_ref",
+							"cwd":         "/tmp/work",
+							"agent":       "claude",
+							"agent_session": map[string]any{
+								"agent": "claude",
+								"kind":  "id",
+								"value": "../" + fakeSK,
+							},
+						},
+					},
+				},
+			}, nil
+		case "pane.read":
+			return map[string]any{
+				"type": "pane_read",
+				"read": map[string]any{"pane_id": params["pane_id"], "source": "visible", "text": "ok"},
+			}, nil
+		}
+		return nil, nil
+	})
+	dir := t.TempDir()
+	svc := &LocalService{
+		Backend:    NewHerdrSocketClient(),
+		PolicyPath: writeOptInPolicy(t, dir, sock, ""),
+		SocketEnv:  SocketEnv{HomeDir: dir, GOOS: "linux", Getenv: func(string) string { return "" }, Stat: os.Stat},
+		NodeName:   "node-1",
+	}
+
+	// Explicit --source transcript on a live shell pane returns transcript_unavailable (NOT pane_not_found).
+	r := svc.Read(context.Background(), ReadOptions{PaneID: "w1:p1", Source: SourceTranscript, Local: true})
+	if r.ErrorCode != ErrCodeTranscriptUnavailable || r.TerminalID != "term_live_shell" || r.TranscriptStatus != TranscriptAmbiguous {
+		t.Fatalf("expected transcript_unavailable with live TerminalID, got %+v", r)
+	}
+
+	// Unsafe session ID containing a secret never leaks unredacted into TranscriptNote or Error.
+	r2 := svc.Read(context.Background(), ReadOptions{PaneID: "w1:p2", Source: SourceTranscript, Local: true})
+	if r2.ErrorCode != ErrCodeTranscriptUnavailable {
+		t.Fatalf("expected transcript_unavailable on unsafe session id, got %+v", r2)
+	}
+	if strings.Contains(r2.TranscriptNote, fakeSK) || strings.Contains(r2.Error, fakeSK) {
+		t.Fatalf("secret leaked in TranscriptNote/Error: note=%q err=%q", r2.TranscriptNote, r2.Error)
 	}
 }

@@ -1,6 +1,9 @@
 // Package terminals provides read-only cross-machine terminal awareness over
 // local Herdr Unix sockets and AXIS's existing SSH transport.
 //
+// EXPERIMENTAL: new read-only terminal awareness surface; semantics and wire
+// schemas are stabilizing during the two-host pilot.
+//
 // Layer 2 (Snapshot): this package imports only Support packages and Layer 1
 // (internal/transport). It is strictly isolated from ClusterSnapshot,
 // internal/facts, internal/daemon, and internal/placement so terminal

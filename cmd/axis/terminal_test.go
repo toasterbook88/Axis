@@ -130,12 +130,37 @@ func TestTerminalCLILocalDefaultDenyAndOptIn(t *testing.T) {
 		t.Fatalf("unexpected read response: %+v", rd)
 	}
 
-	// 3. Reject --source recent-unwrapped in v1.
+	// 3. Reject --source recent-unwrapped in text mode, and serialize invalid_request JSON with exit 0 under --local --format json.
 	cmd = terminalCmd()
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"read", "--local", "--pane", "w1:p1", "--source", "recent-unwrapped"})
 	if err := cmd.Execute(); err == nil {
-		t.Fatal("expected --source recent-unwrapped to fail in v1")
+		t.Fatal("expected --source recent-unwrapped to fail in text mode")
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"list-bad-session", []string{"list", "--local", "--session", "../bad", "--format", "json"}},
+		{"status-bad-pane", []string{"status", "--local", "--pane", "bad;id", "--format", "json"}},
+		{"read-bad-source", []string{"read", "--local", "--pane", "w1:p1", "--source", "recent-unwrapped", "--format", "json"}},
+		{"read-bad-since", []string{"read", "--local", "--pane", "w1:p1", "--since", "not-a-time", "--format", "json"}},
+	} {
+		out.Reset()
+		cmd = terminalCmd()
+		cmd.SetOut(&out)
+		cmd.SetArgs(tc.args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s: expected exit 0 JSON invalid_request, got err=%v", tc.name, err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("%s: invalid JSON %q: %v", tc.name, out.String(), err)
+		}
+		if payload["error_code"] != terminals.ErrCodeInvalidRequest {
+			t.Fatalf("%s: expected error_code=invalid_request, got %+v", tc.name, payload)
+		}
 	}
 
 	// 4. Missing --node without --local fails on status/read.
