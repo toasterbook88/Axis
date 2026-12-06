@@ -1,3 +1,40 @@
+## v0.31.0 (2026-12-06)
+
+AXIS adds read-only cross-machine Herdr terminal awareness over its existing SSH transport, shared
+across the CLI, `axis agent`, and the MCP server without coupling to `ClusterSnapshot` or placement,
+and release tag pushes can now reuse a passing cross-platform dry run's Test Gate on the same SHA.
+
+### Features
+
+* `axis terminal list|status|read` inspects Herdr panes across enrolled AXIS nodes over SSH (or
+  directly over the local Herdr protocol-22 Unix socket with `--local`), backed by a new
+  experimental Layer 2 `internal/terminals` package isolated from `ClusterSnapshot`, `internal/facts`,
+  `internal/daemon`, and `internal/placement` (#704).
+* Host-local opt-in is default-deny via `~/.axis/terminals.yaml` (`allow_list`, `allow_read`,
+  `deny_list`, `deny_read`, and optional session/socket overrides; multi-document YAML and unknown
+  keys fail closed). Outbound metadata and content pass through host-local pattern redaction and a
+  hard 16 KiB final serialized JSON cap; pane reads enforce `--expect-terminal-id` (`pane_changed`)
+  with post-read buffer-and-recheck TOCTOU protection and ship strictly passive `visible` screen
+  reads in v1 (#704).
+* Transcript-first reads (`--source auto|transcript`) support `claude`, `codex`, `grok`, `omp`, and
+  `agy` using `os.OpenRoot`-confined file handles, a 2 MiB tail-scan window, `--since` timestamp
+  filtering (preserving `RFC3339Nano` precision over SSH), and newest-`limit` chronological slicing.
+  Metadata-only last-seen freshness caching lives in `~/.axis/terminals-cache.json` bound to
+  enrolled node identity (#704).
+* `axis agent` gains `axis_terminal_list`, `axis_terminal_status`, and `axis_terminal_read`
+  (registered in `deferredBuiltin` in `observe`/`edit`/`exec`, with `list`/`status` eager in
+  `cluster` scope and `read` restricted to `observe+`). The MCP server adds the read-only tools
+  `terminal_list`, `terminal_status`, and `terminal_read`, bringing the server to 26 tools: 23
+  read-only and 3 advisory lease primitives (#704).
+
+### Release and CI
+
+* Release tag pushes reuse a passing `workflow_dispatch` dry run's Test Gate when the dry run is
+  provably on the exact tag commit (`hack/release-dry-run-reuse.sh`, kill switch
+  `AXIS_RELEASE_REUSE_DRY_RUN=off`), while always running tag-checkout `verify-repo-truth.sh` and
+  `verify-doc-facts.sh` gates and enforcing workflow gating via `hack/verify-release-gating.go`
+  (#703).
+
 ## v0.30.0 (2026-12-04)
 
 `axis agent` can act as a supervisor: it delegates to reachable, scoped sub-agents placed on
