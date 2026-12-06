@@ -16,7 +16,7 @@ go run ./cmd/axis mcp serve
 
 - Resource: `cluster://snapshot`
 
-**Read-only diagnostic tools (20, all carry `readOnlyHint: true`):**
+**Read-only diagnostic tools (23, all carry `readOnlyHint: true`):**
 
 - Tool: `cluster_snapshot`
 - Tool: `placement_decision`
@@ -28,6 +28,9 @@ go run ./cmd/axis mcp serve
 - Tool: `axis_tools` (this MCP server’s catalog — not the HTTP `/tools` list)
 - Tool: `list_reservations`
 - Tool: `inspect_reservation`
+- Tool: `terminal_list`: list Herdr terminal panes across enrolled nodes over SSH (metadata only; requires host opt-in in `~/.axis/terminals.yaml`)
+- Tool: `terminal_status`: live metadata for one Herdr pane (`expect_terminal_id` detects restarts/reuse via `pane_changed`)
+- Tool: `terminal_read`: bounded, host-redacted transcript turns or passive `visible` screen output (`untrusted: true`; requires host `allow_read: true`)
 - Tool: `ip_addr`
 - Tool: `tailscale_status`
 - Tool: `tailscale_ping`
@@ -45,7 +48,7 @@ go run ./cmd/axis mcp serve
 - Tool: `triangle_release_lease`
 - Tool: `triangle_heartbeat_lease` (TTL refresh only: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 
-Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/reservations.go` (2 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
+Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/reservations.go` (2 read tools), `internal/mcp/terminals.go` (3 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
 
 External-agent recipe: `docs/runbooks/external-agent-substrate.md`.
 
@@ -59,6 +62,6 @@ go run ./cmd/axis mcp serve --transport stdio
 
 ## Safety
 
-- 20 of 23 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
+- 23 of 26 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
 - No MCP execution bypass; no secrets are exposed.
 - AXIS still uses the same discovery, snapshot, placement, and SSH transport code paths.

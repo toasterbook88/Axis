@@ -46,6 +46,12 @@ func formatToolResultSummary(toolName, result string) string {
 			}
 		}
 		return toolName + ": no active reservations"
+	case "axis_terminal_list":
+		return summarizeTerminalListTool(result)
+	case "axis_terminal_status":
+		return "axis_terminal_status: fetched pane metadata"
+	case "axis_terminal_read":
+		return "axis_terminal_read: read pane evidence"
 	case "read_file":
 		lines := strings.Count(result, "\n")
 		return fmt.Sprintf("%s: read %d lines (%d chars)", toolName, lines, len(result))

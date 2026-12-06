@@ -59,6 +59,7 @@ var packageStates = map[string]string{
 	"internal/snapshot":     Stable,
 	"internal/snapshotview": InternalOnly,
 	"internal/state":        Stable,
+	"internal/terminals":    Experimental,
 	"internal/transport":    Stable,
 	"internal/turboexec":    InternalOnly,
 	"internal/ui":           InternalOnly,

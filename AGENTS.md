@@ -82,7 +82,7 @@ Layer 4  Execution   internal/execution internal/safety internal/scripts interna
 Layer 3  Placement   internal/placement internal/workload internal/modelplan internal/llmrouter
                      internal/seatlease
 Layer 2  Snapshot    internal/snapshot internal/daemon internal/snapshotview internal/runtimectx
-                     internal/publication internal/reservation internal/skills
+                     internal/publication internal/reservation internal/skills internal/terminals
 Layer 1  Fact Plane  internal/facts internal/discovery internal/mesh internal/transport internal/multipath
 Support              internal/config internal/models internal/buildinfo internal/ui internal/persist
                      internal/repairs internal/turboexec internal/auth internal/failures internal/fleettest
@@ -90,9 +90,9 @@ Support              internal/config internal/models internal/buildinfo internal
                      internal/state internal/events internal/capability internal/procutil
 ```
 
-`cmd/axis/` — Cobra CLI, one file per subcommand (30 commands).
+`cmd/axis/` — Cobra CLI, one file per subcommand (31 commands).
 `internal/transport` is SSH; host-key verification must stay on.
-`internal/mcp`: 23 tools (20 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
+`internal/mcp`: 26 tools (23 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
 
 **Live wiring (do not describe as scaffolding):** `internal/mesh` runs from `axis serve` via the daemon
 (`WatchMesh`) and is exposed by `axis mesh` and HTTP handlers. `internal/reservation` backs the daemon
@@ -112,7 +112,7 @@ diagnostic only, never the sort key (`docs/decisions/placement-selection-contrac
 allocatable RAM → empirical observation → resident model locality → preferred backend → GPU score →
 effective headroom → TurboQuant → unified memory → pressure → model warmth → reservation ratio/share → node name.
 
-## 5. CLI (30 top-level commands registered in `cmd/axis/main.go`)
+## 5. CLI (31 top-level commands registered in `cmd/axis/main.go`)
 
 | Command | Purpose |
 | --- | --- |
@@ -146,6 +146,7 @@ effective headroom → TurboQuant → unified memory → pressure → model warm
 | `axis observations` | Execution observations |
 | `axis capability` | Evidence-backed capability record: list, show, check, record, ceiling, resolve, verify, export |
 | `axis tui` | Full-screen workspace: embedded agent console, cluster sidebar, dashboard (`--dashboard` alone) |
+| `axis terminal` | Read-only cross-machine Herdr terminal awareness: `list`, `status`, `read` (host opt-in via `~/.axis/terminals.yaml`) |
 
 Exit codes (`cmd/axis/exit.go`): 0 `ExitOK` · 1 `ExitErrGeneric` · 2 `ExitErrConfigLoad` ·
 3 `ExitErrNoNodesFit` · 4 `ExitErrCommandFail` · 5 `ExitErrContextWrite` · 6 `ExitErrIO` · 7 `ExitErrModelUnlisted` ·
