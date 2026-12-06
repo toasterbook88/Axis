@@ -77,37 +77,6 @@ func (c *Cache) writeLocked(disk *cacheDiskFormat) error {
 	return persist.WritePrivateFileAtomic(c.Path, data)
 }
 
-// Lookup returns the cached HostInventory for (node, session) ONLY if its
-// stored NodeIdentity matches ComputeNodeIdentity(nodeCfg). If a node name was
-// reassigned to a different host (identity mismatch), it returns (zero, false).
-func (c *Cache) Lookup(nodeCfg config.NodeConfig, session string) (HostInventory, bool) {
-	unlock, err := persist.LockFile(c.Path + ".lock")
-	if err != nil {
-		return HostInventory{}, false
-	}
-	defer unlock()
-
-	disk, err := c.readLocked()
-	if err != nil {
-		return HostInventory{}, false
-	}
-	key := cacheKey(nodeCfg.Name, session)
-	entry, ok := disk.Entries[key]
-	if !ok {
-		return HostInventory{}, false
-	}
-	wantID := ComputeNodeIdentity(nodeCfg)
-	if entry.NodeIdentity != wantID {
-		// Node re-enrolled / reassigned: purge stale mismatched entry immediately.
-		delete(disk.Entries, key)
-		_ = c.writeLocked(disk)
-		return HostInventory{}, false
-	}
-	entry.HostStatus = HostStatusCached
-	entry.Stale = true
-	return entry, true
-}
-
 // ReconcileLive updates the cache from a live probe result for nodeCfg and
 // returns the effective HostInventory to present to the caller:
 //   - live: replaces cached entry.
