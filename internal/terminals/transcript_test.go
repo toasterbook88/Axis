@@ -325,3 +325,18 @@ func TestTranscriptAgyPlannerResponseSchema(t *testing.T) {
 		t.Fatalf("unexpected agy assistant turn: %+v", res.Turns[1])
 	}
 }
+
+func TestReadConfinedTailBoundedBlocksSymlinkEscapeViaOpenRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "escape.jsonl")
+	if err := os.WriteFile(outside, []byte("secret-outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(root, "swapped.jsonl")
+	if err := os.Symlink(outside, linkPath); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, _, err := readConfinedTailBounded(root, "swapped.jsonl", MaxTranscriptScan); err == nil {
+		t.Fatal("expected os.OpenRoot to block symlink pointing outside harness root")
+	}
+}

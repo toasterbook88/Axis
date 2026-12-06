@@ -2,6 +2,7 @@ package terminals
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -268,6 +269,44 @@ func EnforceSerializedCap(resp *PaneReadResponse, maxBytes int) error {
 		if err := trimResponseStringPrefix(resp, &resp.TranscriptNote, maxBytes); err != nil {
 			return err
 		}
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
+	}
+	if resp.PaneID != "" {
+		if err := trimResponseStringPrefix(resp, &resp.PaneID, maxBytes); err != nil {
+			return err
+		}
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
+	}
+	if resp.Session != "" {
+		if err := trimResponseStringPrefix(resp, &resp.Session, maxBytes); err != nil {
+			return err
+		}
+		data, err = json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		if len(data) <= maxBytes {
+			return nil
+		}
+	}
+	data, err = json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBytes {
+		return fmt.Errorf("pane read response exceeds %d byte serialized cap (%d bytes)", maxBytes, len(data))
 	}
 	return nil
 }

@@ -2,11 +2,13 @@ package terminals
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDefaultDenyPolicyMissingAndOmittedKeys(t *testing.T) {
@@ -348,5 +350,67 @@ func TestPolicyRejectsEmptySessionMapKey(t *testing.T) {
 	raw := []byte("allow_list: true\nsessions:\n  \"\":\n    socket_path: /tmp/herdr.sock\n")
 	if _, err := ParseHostPolicy(raw); err == nil {
 		t.Fatal("expected empty session map key to fail closed with policy validation error")
+	}
+}
+
+func TestPolicyRejectsMultiDocumentYAML(t *testing.T) {
+	raw := []byte("allow_list: true\nallow_read: true\n---\ndeny_read:\n  - pane_id: w1:p1\n    reason: secret\n")
+	if _, err := ParseHostPolicy(raw); err == nil {
+		t.Fatal("expected multi-document YAML policy to fail closed")
+	}
+}
+
+func TestBuildPaneSummaryRedactsAgentSessionAndDeniedReason(t *testing.T) {
+	fakeGH := "ghp" + "_" + strings.Repeat("c3D4", 9)
+	fakeSK := "sk-" + "proj-" + strings.Repeat("xy98", 8)
+	rawAllowed := RawPane{
+		PaneID:       "w1:p1",
+		TerminalID:   "term_1",
+		AgentSession: &SessionRef{Source: "hook", Agent: "claude", Kind: "path", Value: "/tmp/" + fakeGH + ".jsonl"},
+	}
+	polAllow := HostPolicy{AllowList: true, AllowRead: true}
+	sum1 := buildPaneSummary("node-1", "default", rawAllowed, "", nil, polAllow, time.Now().UTC())
+	if sum1.AgentSession == nil || strings.Contains(sum1.AgentSession.Value, fakeGH) {
+		t.Fatalf("expected AgentSession.Value to be redacted on outbound metadata, got %+v", sum1.AgentSession)
+	}
+	// Verify raw.AgentSession was not mutated (host-local transcript resolution keeps raw ref).
+	if !strings.Contains(rawAllowed.AgentSession.Value, fakeGH) {
+		t.Fatal("buildPaneSummary unexpectedly mutated raw.AgentSession")
+	}
+
+	polDeny := HostPolicy{
+		AllowList: true,
+		AllowRead: true,
+		DenyRead:  []MatchRule{{PaneID: "w1:p1", Reason: "blocked due to " + fakeSK}},
+	}
+	sum2 := buildPaneSummary("node-1", "default", rawAllowed, "", nil, polDeny, time.Now().UTC())
+	if sum2.ReadAllowed || strings.Contains(sum2.ReadDeniedReason, fakeSK) {
+		t.Fatalf("expected ReadDeniedReason to be redacted, got %+v", sum2)
+	}
+}
+
+func TestOversizedInvalidPaneIDBoundedWithinSerializedCap(t *testing.T) {
+	dir := t.TempDir()
+	svc := &LocalService{
+		PolicyPath: filepath.Join(dir, "missing.yaml"),
+		NodeName:   "node-1",
+	}
+	hugeBadID := strings.Repeat(";", 20000)
+	resp := svc.Read(context.Background(), ReadOptions{PaneID: hugeBadID, Local: true})
+	if resp.ErrorCode != ErrCodeInvalidRequest || resp.PaneID != "" {
+		t.Fatalf("expected invalid_request with omitted invalid PaneID, got code=%q paneLen=%d", resp.ErrorCode, len(resp.PaneID))
+	}
+	b, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	if len(b) > MaxSerializedBytes {
+		t.Fatalf("oversized invalid PaneID response exceeded cap: %d > %d", len(b), MaxSerializedBytes)
+	}
+
+	// EnforceSerializedCap returns an error if fixed envelope cannot fit a tiny limit.
+	tiny := PaneReadResponse{Node: "node-1", Source: SourceUnavailable, Untrusted: true}
+	if err := EnforceSerializedCap(&tiny, 10); err == nil {
+		t.Fatal("expected EnforceSerializedCap to return error when fixed envelope exceeds tiny maxBytes")
 	}
 }

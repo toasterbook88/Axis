@@ -121,7 +121,9 @@ func (s *Service) readTimeout() time.Duration {
 func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, error) {
 	ts := s.now()
 	if opts.Local {
-		inv := s.localService(opts.Node).List(ctx, opts)
+		hctx, cancel := context.WithTimeout(ctx, s.listTimeout())
+		defer cancel()
+		inv := s.localService(opts.Node).List(hctx, opts)
 		return ListResponse{ObservedAt: ts, Hosts: []HostInventory{inv}}, nil
 	}
 	if err := ValidateSessionName(opts.Session); err != nil {
@@ -171,7 +173,9 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 // Status fetches live single-pane metadata from the target node.
 func (s *Service) Status(ctx context.Context, opts StatusOptions) (PaneStatusResponse, error) {
 	if opts.Local {
-		return s.localService(opts.Node).Status(ctx, opts), nil
+		hctx, cancel := context.WithTimeout(ctx, s.listTimeout())
+		defer cancel()
+		return s.localService(opts.Node).Status(hctx, opts), nil
 	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return PaneStatusResponse{}, err
@@ -202,7 +206,9 @@ func (s *Service) Status(ctx context.Context, opts StatusOptions) (PaneStatusRes
 // Read fetches a bounded, redacted pane content read from the target node.
 func (s *Service) Read(ctx context.Context, opts ReadOptions) (PaneReadResponse, error) {
 	if opts.Local {
-		return s.localService(opts.Node).Read(ctx, opts), nil
+		hctx, cancel := context.WithTimeout(ctx, s.readTimeout())
+		defer cancel()
+		return s.localService(opts.Node).Read(hctx, opts), nil
 	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return PaneReadResponse{}, err
@@ -299,7 +305,7 @@ func (s *Service) runRemote(ctx context.Context, node config.NodeConfig, args []
 
 	script := buildRemoteAxisScript(args)
 	out, runErr := exec.Run(ctx, script)
-	if strings.Contains(out, axisNotFoundSentinel) {
+	if runErr != nil && strings.TrimSpace(out) == axisNotFoundSentinel {
 		return out, false, true, fmt.Errorf("axis binary not found on remote node %q", node.Name)
 	}
 	if runErr != nil {
@@ -499,14 +505,13 @@ func (s *Service) remoteRead(ctx context.Context, node config.NodeConfig, opts R
 		args = append(args, "--limit", fmt.Sprintf("%d", opts.Limit))
 	}
 	if opts.Since != nil {
-		args = append(args, "--since", opts.Since.UTC().Format(time.RFC3339))
+		args = append(args, "--since", opts.Since.UTC().Format(time.RFC3339Nano))
 	}
 
 	finalize := func(r PaneReadResponse) PaneReadResponse {
 		r.Node = node.Name
 		r.Untrusted = true
-		_ = EnforceSerializedCap(&r, MaxSerializedBytes)
-		return r
+		return finalizeBoundedReadResponse(r)
 	}
 
 	out, unreach, missing, err := s.runRemote(ctx, node, args)

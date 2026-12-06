@@ -405,3 +405,149 @@ func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
 		t.Fatalf("remoteRead huge error exceeded 16 KiB cap: %d > %d", len(b2), MaxSerializedBytes)
 	}
 }
+
+func TestCoordinatorAliasRefreshLocalDeadlineSentinelAndSinceNano(t *testing.T) {
+	dir := t.TempDir()
+	cache := NewCache(filepath.Join(dir, "terminals-cache.json"))
+	now := time.Date(2026, 12, 5, 23, 0, 0, 0, time.UTC)
+
+	node := config.NodeConfig{
+		Name:     "node-alias",
+		Hostname: "198.51.100.41",
+		SSHUser:  "op",
+		StableID: "uuid-alias",
+	}
+	cfg := &config.Config{Nodes: []config.NodeConfig{node}}
+
+	var (
+		mu      sync.Mutex
+		mode    = "work-v1"
+		lastCmd string
+	)
+	svc := &Service{
+		Config:      cfg,
+		Cache:       cache,
+		Concurrency: 2,
+		ListTimeout: 100 * time.Millisecond,
+		ReadTimeout: 100 * time.Millisecond,
+		Now:         func() time.Time { return now },
+		NewRemote: func(n config.NodeConfig) transport.Executor {
+			return &stubRemoteExec{
+				runFn: func(ctx context.Context, cmd string) (string, error) {
+					mu.Lock()
+					lastCmd = cmd
+					m := mode
+					mu.Unlock()
+					switch m {
+					case "work-v1":
+						b, _ := json.Marshal(HostInventory{
+							Node:       "local",
+							Session:    "work",
+							HostStatus: HostStatusLive,
+							ObservedAt: now,
+							Panes: []PaneSummary{
+								{Node: "local", Session: "work", PaneID: "w1:p1", TerminalID: "term_1", Title: "contains " + axisNotFoundSentinel, ObservedAt: now},
+							},
+						})
+						return string(b), nil
+					case "work-v2-closed":
+						b, _ := json.Marshal(HostInventory{
+							Node:       "local",
+							Session:    "work",
+							HostStatus: HostStatusLive,
+							ObservedAt: now.Add(time.Minute),
+							Panes:      []PaneSummary{},
+						})
+						return string(b), nil
+					case "read-since":
+						b, _ := json.Marshal(PaneReadResponse{
+							Node:             "local",
+							Session:          "work",
+							PaneID:           "w1:p1",
+							Source:           SourceVisible,
+							ObservedAt:       now,
+							TranscriptStatus: TranscriptNotRequested,
+							Excerpt:          "output mentions " + axisNotFoundSentinel,
+							Untrusted:        true,
+						})
+						return string(b), nil
+					}
+					return "", nil
+				},
+			}
+		},
+	}
+
+	// 1. Default-session list caches node| and node|work, and sentinel text inside valid JSON is NOT misclassified as axis_not_found.
+	res1, err := svc.List(context.Background(), ListOptions{})
+	if err != nil || len(res1.Hosts) != 1 || res1.Hosts[0].HostStatus != HostStatusLive || len(res1.Hosts[0].Panes) != 1 {
+		t.Fatalf("work-v1 list failed (possible sentinel false positive): %+v, %v", res1, err)
+	}
+
+	// 2. Explicit --session work live update refreshes BOTH node|work AND existing node| alias.
+	mu.Lock()
+	mode = "work-v2-closed"
+	mu.Unlock()
+	if _, err := svc.List(context.Background(), ListOptions{Session: "work"}); err != nil {
+		t.Fatalf("work-v2 list err: %v", err)
+	}
+	cachedDefault, err := svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err != nil || len(cachedDefault.Hosts) != 1 || len(cachedDefault.Hosts[0].Panes) != 0 {
+		t.Fatalf("expected default-session alias to be refreshed (0 panes), got %+v", cachedDefault.Hosts)
+	}
+
+	// 3. Remote --since preserves sub-second fractional precision (RFC3339Nano) and sentinel in excerpt stays valid.
+	mu.Lock()
+	mode = "read-since"
+	mu.Unlock()
+	sinceNano := time.Date(2026, 12, 5, 22, 30, 0, 500000000, time.UTC)
+	rd, err := svc.Read(context.Background(), ReadOptions{Node: "node-alias", PaneID: "w1:p1", Source: SourceVisible, Since: &sinceNano})
+	if err != nil || rd.ErrorCode != "" || !strings.Contains(rd.Excerpt, axisNotFoundSentinel) {
+		t.Fatalf("read with sentinel excerpt failed: %+v, %v", rd, err)
+	}
+	mu.Lock()
+	gotCmd := lastCmd
+	mu.Unlock()
+	if !strings.Contains(gotCmd, "2026-12-05T22:30:00.5Z") {
+		t.Fatalf("expected RFC3339Nano timestamp in remote SSH args, got %q", gotCmd)
+	}
+
+	// 4. --local dispatch applies shared ListTimeout / ReadTimeout context deadlines.
+	deadlineSeen := make(chan bool, 1)
+	localSvc := NewLocalService("local")
+	localSvc.PolicyPath = filepath.Join(dir, "terminals.yaml")
+	if err := os.WriteFile(localSvc.PolicyPath, []byte("allow_list: true\nallow_read: true\nsocket_path: /tmp/unused.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	localSvc.Backend = deadlineCheckingBackend{onSnapshot: func(ctx context.Context) {
+		_, ok := ctx.Deadline()
+		select {
+		case deadlineSeen <- ok:
+		default:
+		}
+	}}
+	svc.Local = localSvc
+	_, _ = svc.List(context.Background(), ListOptions{Local: true})
+	if hasDeadline := <-deadlineSeen; !hasDeadline {
+		t.Fatal("expected Service.List --local to apply shared ListTimeout deadline")
+	}
+}
+
+type deadlineCheckingBackend struct {
+	onSnapshot func(ctx context.Context)
+}
+
+func (b deadlineCheckingBackend) Snapshot(ctx context.Context, _ string) (*RawSnapshot, error) {
+	if b.onSnapshot != nil {
+		b.onSnapshot(ctx)
+	}
+	return nil, ErrHerdrUnavailable
+}
+
+func (b deadlineCheckingBackend) ProcessInfo(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (b deadlineCheckingBackend) ReadVisible(context.Context, string, string, int) (*RawReadResult, error) {
+	return nil, ErrHerdrUnavailable
+}

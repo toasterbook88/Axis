@@ -48,12 +48,12 @@ func ResolveAndReadTranscript(homeDir, agent string, ref *SessionRef, since *tim
 	if harness == "" {
 		harness = strings.ToLower(strings.TrimSpace(agent))
 	}
-	path, status, note := resolveConfinedTranscriptPath(homeDir, harness, ref)
+	realRoot, relPath, status, note := resolveConfinedTranscriptPath(homeDir, harness, ref)
 	if status != TranscriptResolved {
 		return TranscriptResult{Status: status, Note: note}
 	}
 
-	data, scanTrunc, err := readTailBounded(path, MaxTranscriptScan)
+	data, scanTrunc, err := readConfinedTailBounded(realRoot, relPath, MaxTranscriptScan)
 	if err != nil {
 		return TranscriptResult{
 			Status: TranscriptUnavailable,
@@ -85,53 +85,58 @@ func ResolveAndReadTranscript(homeDir, agent string, ref *SessionRef, since *tim
 	}
 }
 
-func resolveConfinedTranscriptPath(homeDir, harness string, ref *SessionRef) (resolvedPath, status, note string) {
+func resolveConfinedTranscriptPath(homeDir, harness string, ref *SessionRef) (realRoot, relPath, status, note string) {
 	if strings.TrimSpace(homeDir) == "" {
-		return "", TranscriptUnavailable, "home directory unknown"
+		return "", "", TranscriptUnavailable, "home directory unknown"
 	}
 	root, ok := harnessStoreRoot(homeDir, harness)
 	if !ok {
-		return "", TranscriptUnavailable, fmt.Sprintf("unsupported harness transcript format %q", harness)
+		return "", "", TranscriptUnavailable, fmt.Sprintf("unsupported harness transcript format %q", harness)
 	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", TranscriptUnavailable, fmt.Sprintf("no confined transcript found for %s session", harness)
+	}
+	resolvedRoot = filepath.Clean(resolvedRoot)
 
 	var candidates []string
 	switch strings.ToLower(strings.TrimSpace(ref.Kind)) {
 	case "path":
 		rawPath := strings.TrimSpace(ref.Value)
 		if rawPath == "" {
-			return "", TranscriptAmbiguous, "empty transcript path"
+			return "", "", TranscriptAmbiguous, "empty transcript path"
 		}
 		candidates = []string{expandTilde(rawPath, homeDir)}
 	case "id":
 		id := strings.TrimSpace(ref.Value)
 		if err := ValidateSessionID(id); err != nil {
-			return "", TranscriptUnavailable, "rejected unsafe session id"
+			return "", "", TranscriptUnavailable, "rejected unsafe session id"
 		}
-		candidates = findSessionIDCandidates(root, harness, id)
+		candidates = findSessionIDCandidates(resolvedRoot, harness, id)
 	default:
-		return "", TranscriptUnavailable, "unsupported agent_session kind"
+		return "", "", TranscriptUnavailable, "unsupported agent_session kind"
 	}
 
 	confined := make([]string, 0, len(candidates))
 	seen := make(map[string]bool)
 	for _, cand := range candidates {
-		realPath, err := confineRegularFile(root, cand)
+		rel, err := confineRegularRelativePath(resolvedRoot, cand)
 		if err != nil {
 			continue
 		}
-		if !seen[realPath] {
-			seen[realPath] = true
-			confined = append(confined, realPath)
+		if !seen[rel] {
+			seen[rel] = true
+			confined = append(confined, rel)
 		}
 	}
 
 	switch len(confined) {
 	case 0:
-		return "", TranscriptUnavailable, fmt.Sprintf("no confined transcript found for %s session", harness)
+		return "", "", TranscriptUnavailable, fmt.Sprintf("no confined transcript found for %s session", harness)
 	case 1:
-		return confined[0], TranscriptResolved, ""
+		return resolvedRoot, confined[0], TranscriptResolved, ""
 	default:
-		return "", TranscriptAmbiguous, fmt.Sprintf("session matched %d candidate transcripts; refusing to guess", len(confined))
+		return "", "", TranscriptAmbiguous, fmt.Sprintf("session matched %d candidate transcripts; refusing to guess", len(confined))
 	}
 }
 
@@ -194,15 +199,10 @@ func findSessionIDCandidates(root, harness, id string) []string {
 	}
 }
 
-// confineRegularFile resolves symlinks on both root and candidate, checks that
-// candidate is a regular file, and verifies it sits strictly inside realRoot.
-func confineRegularFile(root, candidate string) (string, error) {
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	realRoot = filepath.Clean(realRoot)
-
+// confineRegularRelativePath resolves symlinks on candidate, verifies it sits
+// strictly inside realRoot, and returns its clean path relative to realRoot for
+// directory-confined opening via os.OpenRoot.
+func confineRegularRelativePath(realRoot, candidate string) (string, error) {
 	realCand, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		return "", err
@@ -212,6 +212,10 @@ func confineRegularFile(root, candidate string) (string, error) {
 	if !PathHasSegmentPrefix(realCand, realRoot) || realCand == realRoot {
 		return "", errors.New("path escapes harness root")
 	}
+	rel, err := filepath.Rel(realRoot, realCand)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", errors.New("path escapes harness root")
+	}
 	fi, err := os.Stat(realCand)
 	if err != nil {
 		return "", err
@@ -219,14 +223,22 @@ func confineRegularFile(root, candidate string) (string, error) {
 	if !fi.Mode().IsRegular() {
 		return "", errors.New("not a regular file")
 	}
-	return realCand, nil
+	return rel, nil
 }
 
-// readTailBounded reads at most maxBytes from the end of path. When seeking past
-// byte 0, it discards all bytes up to and including the first '\n' so parsing
+// readConfinedTailBounded opens relPath strictly inside realRoot using os.OpenRoot
+// (preventing check-then-open symlink replacement TOCTOU), confirms the opened
+// descriptor is a regular file, and reads at most maxBytes from EOF. When seeking
+// past byte 0, it discards all bytes up to and including the first '\n' so parsing
 // never starts mid-JSONL record.
-func readTailBounded(path string, maxBytes int64) ([]byte, bool, error) {
-	f, err := os.Open(path)
+func readConfinedTailBounded(realRoot, relPath string, maxBytes int64) ([]byte, bool, error) {
+	rootHandle, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rootHandle.Close()
+
+	f, err := rootHandle.Open(relPath)
 	if err != nil {
 		return nil, false, err
 	}
@@ -235,6 +247,9 @@ func readTailBounded(path string, maxBytes int64) ([]byte, bool, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, false, errors.New("not a regular file")
 	}
 	size := fi.Size()
 	if size == 0 {

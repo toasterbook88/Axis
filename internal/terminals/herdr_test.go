@@ -304,3 +304,42 @@ func TestResolveSocketPathPrecedenceAndMacOSFallback(t *testing.T) {
 		t.Fatalf("darwin named = (%q, %v)", namedSock, err)
 	}
 }
+
+func TestHerdrSocketRejectsOversizedResponse(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "axo-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "huge.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = bufio.NewReader(conn).ReadBytes('\n')
+		// Stream > maxHerdrResponseBytes without a newline to verify bounded reads.
+		chunk := make([]byte, 64*1024)
+		for i := range chunk {
+			chunk[i] = 'a'
+		}
+		for written := 0; written <= maxHerdrResponseBytes+len(chunk); written += len(chunk) {
+			if _, werr := conn.Write(chunk); werr != nil {
+				return
+			}
+		}
+	}()
+
+	client := NewHerdrSocketClient()
+	_, err = client.Snapshot(context.Background(), sock)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected oversized response limit error, got %v", err)
+	}
+}

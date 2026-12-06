@@ -121,10 +121,7 @@ func terminalStatusCmd() *cobra.Command {
 				return ExitCodeError{Code: ExitErrGeneric, Message: resp.Error}
 			}
 			if strings.EqualFold(format, "json") {
-				if localOnly {
-					return writeCompactJSON(cmd.OutOrStdout(), resp)
-				}
-				return printOutput(cmd.OutOrStdout(), resp, "json")
+				return writeCompactJSON(cmd.OutOrStdout(), resp)
 			}
 			return renderTerminalStatusText(cmd.OutOrStdout(), resp)
 		},
@@ -175,11 +172,17 @@ func terminalReadCmd() *cobra.Command {
 						effSess := strings.TrimSpace(session)
 						if effSess == "" {
 							effSess = terminals.DefaultSessionName
+						} else if terminals.ValidateSessionName(effSess) != nil {
+							effSess = ""
+						}
+						safePane := paneID
+						if terminals.ValidatePaneID(safePane) != nil {
+							safePane = ""
 						}
 						errResp := terminals.PaneReadResponse{
 							Node:             "local",
 							Session:          effSess,
-							PaneID:           paneID,
+							PaneID:           safePane,
 							Source:           terminals.SourceUnavailable,
 							ObservedAt:       time.Now().UTC(),
 							TranscriptStatus: terminals.TranscriptNotRequested,
@@ -187,7 +190,10 @@ func terminalReadCmd() *cobra.Command {
 							Error:            terminals.RedactError(err),
 							Untrusted:        true,
 						}
-						_ = terminals.EnforceSerializedCap(&errResp, terminals.MaxSerializedBytes)
+						if capErr := terminals.EnforceSerializedCap(&errResp, terminals.MaxSerializedBytes); capErr != nil {
+							errResp.Error = "invalid --since parameter"
+							_ = terminals.EnforceSerializedCap(&errResp, terminals.MaxSerializedBytes)
+						}
 						return writeCompactJSON(cmd.OutOrStdout(), errResp)
 					}
 					return ExitCodeError{Code: ExitErrGeneric, Message: err.Error()}
@@ -216,10 +222,7 @@ func terminalReadCmd() *cobra.Command {
 				return ExitCodeError{Code: ExitErrGeneric, Message: resp.Error}
 			}
 			if strings.EqualFold(format, "json") {
-				if localOnly {
-					return writeCompactJSON(cmd.OutOrStdout(), resp)
-				}
-				return printOutput(cmd.OutOrStdout(), resp, "json")
+				return writeCompactJSON(cmd.OutOrStdout(), resp)
 			}
 			return renderTerminalReadText(cmd.OutOrStdout(), resp)
 		},

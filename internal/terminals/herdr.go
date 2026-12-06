@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,10 @@ import (
 	"syscall"
 	"time"
 )
+
+// maxHerdrResponseBytes caps a single NDJSON response read from the Herdr Unix
+// socket to prevent unbounded memory growth on oversized or unterminated replies.
+const maxHerdrResponseBytes = 4 * 1024 * 1024
 
 // ErrHerdrUnavailable indicates the Herdr Unix socket is missing or refused connection.
 var ErrHerdrUnavailable = errors.New("herdr socket unavailable")
@@ -157,11 +162,18 @@ func (c *HerdrSocketClient) call(ctx context.Context, sockPath, method string, p
 		return nil, fmt.Errorf("write herdr request: %w", err)
 	}
 
-	// Allow large snapshots (up to 4 MiB) on busy multi-pane hosts.
-	reader := bufio.NewReaderSize(conn, 64*1024)
+	// Cap a single NDJSON response to maxHerdrResponseBytes (4 MiB) while reading
+	// so an oversized or unterminated socket reply cannot consume unbounded memory.
+	limited := io.LimitReader(conn, maxHerdrResponseBytes+1)
+	reader := bufio.NewReaderSize(limited, 64*1024)
 	line, err := reader.ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return nil, fmt.Errorf("read herdr response: %w", err)
+	if len(line) > maxHerdrResponseBytes {
+		return nil, fmt.Errorf("herdr response exceeds %d byte limit", maxHerdrResponseBytes)
+	}
+	if err != nil {
+		if !errors.Is(err, io.EOF) || len(line) == 0 {
+			return nil, fmt.Errorf("read herdr response: %w", err)
+		}
 	}
 	var env herdrEnvelope
 	if err := json.Unmarshal(line, &env); err != nil {

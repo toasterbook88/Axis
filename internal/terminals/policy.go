@@ -82,6 +82,14 @@ func ParseHostPolicy(data []byte) (HostPolicy, error) {
 	if err := dec.Decode(&p); err != nil && !errors.Is(err, io.EOF) {
 		return HostPolicy{}, fmt.Errorf("parse terminals policy: %w", err)
 	}
+	var extra any
+	if err := dec.Decode(&extra); err != nil {
+		if !errors.Is(err, io.EOF) {
+			return HostPolicy{}, fmt.Errorf("parse terminals policy: %w", err)
+		}
+	} else {
+		return HostPolicy{}, fmt.Errorf("parse terminals policy: multiple YAML documents are not supported")
+	}
 	if err := p.Validate(); err != nil {
 		return HostPolicy{}, err
 	}

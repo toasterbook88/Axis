@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/terminals"
 )
 
@@ -169,6 +170,36 @@ func TestTerminalCLILocalDefaultDenyAndOptIn(t *testing.T) {
 	cmd.SetArgs([]string{"read", "--pane", "w1:p1"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--node is required") {
 		t.Fatalf("expected --node required error, got %v", err)
+	}
+
+	// 5. Non-local enrolled-node `read --format json` uses compact JSON so 16 KiB-capped responses stay <= 16384 bytes.
+	bigPol := filepath.Join(dir, "big-terminals.yaml")
+	if err := os.WriteFile(bigPol, []byte("allow_list: true\nallow_read: true\nsocket_path: /tmp/unused.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newTerminalsService = func(localOnly bool) (*terminals.Service, error) {
+		cfg := &config.Config{Nodes: []config.NodeConfig{{Name: "local-node", Hostname: "localhost", SSHUser: "op"}}}
+		s := terminals.NewService(cfg)
+		s.Local.Backend = &stubTerminalBackend{
+			snap: &terminals.RawSnapshot{
+				Panes: []terminals.RawPane{{PaneID: "w1:p1", TerminalID: "term_big_1"}},
+			},
+			screen: strings.Repeat("line-of-terminal-output\n", 1000),
+		}
+		s.Local.PolicyPath = bigPol
+		s.Local.SocketEnv = terminals.SocketEnv{HomeDir: dir, GOOS: "linux", Getenv: func(string) string { return "" }, Stat: os.Stat}
+		return s, nil
+	}
+	out.Reset()
+	cmd = terminalCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"read", "--node", "local-node", "--pane", "w1:p1", "--source", "visible", "--format", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("enrolled-node read --format json err: %v", err)
+	}
+	trimmedOut := strings.TrimSpace(out.String())
+	if len(trimmedOut) > terminals.MaxSerializedBytes {
+		t.Fatalf("enrolled-node read --format json exceeded 16 KiB cap: %d > %d", len(trimmedOut), terminals.MaxSerializedBytes)
 	}
 }
 

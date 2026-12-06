@@ -68,19 +68,19 @@ func (s *LocalService) List(ctx context.Context, opts ListOptions) HostInventory
 	ts := s.now()
 	node := s.nodeLabel(opts.Node)
 	sess := strings.TrimSpace(opts.Session)
-	if sess == "" {
-		sess = DefaultSessionName
-	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return HostInventory{
 			Node:       node,
-			Session:    sess,
+			Session:    "",
 			HostStatus: HostStatusError,
 			ObservedAt: ts,
 			ErrorCode:  ErrCodeInvalidRequest,
 			Error:      RedactError(err),
 			Panes:      []PaneSummary{},
 		}
+	}
+	if sess == "" {
+		sess = DefaultSessionName
 	}
 
 	// Step 1: Load and validate terminals.yaml (fail closed on both allow_list and allow_read).
@@ -180,25 +180,25 @@ func (s *LocalService) Status(ctx context.Context, opts StatusOptions) PaneStatu
 	ts := s.now()
 	node := s.nodeLabel(opts.Node)
 	sess := strings.TrimSpace(opts.Session)
-	if sess == "" {
-		sess = DefaultSessionName
-	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return PaneStatusResponse{
 			Node:       node,
-			Session:    sess,
-			PaneID:     opts.PaneID,
+			Session:    "",
+			PaneID:     safeBoundedID(opts.PaneID),
 			HostStatus: HostStatusError,
 			ObservedAt: ts,
 			ErrorCode:  ErrCodeInvalidRequest,
 			Error:      RedactError(err),
 		}
 	}
+	if sess == "" {
+		sess = DefaultSessionName
+	}
 	if err := ValidatePaneID(opts.PaneID); err != nil {
 		return PaneStatusResponse{
 			Node:       node,
 			Session:    sess,
-			PaneID:     opts.PaneID,
+			PaneID:     "",
 			HostStatus: HostStatusError,
 			ObservedAt: ts,
 			ErrorCode:  ErrCodeInvalidRequest,
@@ -352,12 +352,12 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 	if sess == "" {
 		sess = DefaultSessionName
 	}
-	failResp := func(effSess, tid, code, msg string) PaneReadResponse {
+	failResp := func(effSess, paneID, tid, code, msg string) PaneReadResponse {
 		cleanMsg, _ := Redact(msg)
 		r := PaneReadResponse{
 			Node:             node,
 			Session:          effSess,
-			PaneID:           opts.PaneID,
+			PaneID:           paneID,
 			TerminalID:       tid,
 			Source:           SourceUnavailable,
 			ObservedAt:       ts,
@@ -366,21 +366,20 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 			Error:            cleanMsg,
 			Untrusted:        true,
 		}
-		_ = EnforceSerializedCap(&r, MaxSerializedBytes)
-		return r
+		return finalizeBoundedReadResponse(r)
 	}
 
 	if err := ValidateSessionName(opts.Session); err != nil {
-		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+		return failResp("", safeBoundedID(opts.PaneID), "", ErrCodeInvalidRequest, "invalid session name")
 	}
 	if err := ValidatePaneID(opts.PaneID); err != nil {
-		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+		return failResp(sess, "", "", ErrCodeInvalidRequest, "invalid pane id")
 	}
 	if err := ValidateTerminalID(opts.ExpectTerminalID); err != nil {
-		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+		return failResp(sess, opts.PaneID, "", ErrCodeInvalidRequest, "invalid terminal id")
 	}
 	if err := ValidateReadSource(opts.Source); err != nil {
-		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+		return failResp(sess, opts.PaneID, "", ErrCodeInvalidRequest, err.Error())
 	}
 	src := opts.Source
 	if src == "" {
@@ -390,7 +389,7 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 	// Step 1: Load and validate terminals.yaml.
 	policy, err := LoadHostPolicy(s.PolicyPath)
 	if err != nil {
-		return failResp(sess, "", ErrCodePolicyError, err.Error())
+		return failResp(sess, opts.PaneID, "", ErrCodePolicyError, err.Error())
 	}
 
 	// Step 2: Enforce host-level opt-in BEFORE dialing Herdr (read requires BOTH allow_list && allow_read).
@@ -399,16 +398,16 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 		if policy.Missing {
 			msg = "terminal read denied (missing ~/.axis/terminals.yaml; set allow_list: true and allow_read: true to opt in)"
 		}
-		return failResp(sess, "", ErrCodeReadDenied, msg)
+		return failResp(sess, opts.PaneID, "", ErrCodeReadDenied, msg)
 	}
 	if !policy.AllowRead {
-		return failResp(sess, "", ErrCodeReadDenied, "terminal read denied (allow_read not enabled in ~/.axis/terminals.yaml)")
+		return failResp(sess, opts.PaneID, "", ErrCodeReadDenied, "terminal read denied (allow_read not enabled in ~/.axis/terminals.yaml)")
 	}
 
 	// Step 3: Resolve socket and query Snapshot #1.
 	effSess, sockPath, err := ResolveSocketPath(opts.Session, policy, s.socketEnv())
 	if err != nil {
-		return failResp(sess, "", ErrCodeInvalidRequest, err.Error())
+		return failResp(sess, opts.PaneID, "", ErrCodeInvalidRequest, err.Error())
 	}
 	snap1, err := s.backend().Snapshot(ctx, sockPath)
 	if err != nil {
@@ -416,30 +415,30 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 		if !isUnavailableErr(err) {
 			code = ErrCodeRemoteExecFailed
 		}
-		return failResp(effSess, "", code, err.Error())
+		return failResp(effSess, opts.PaneID, "", code, err.Error())
 	}
 
 	// Step 4: Resolve pane_id and check deny_list (empty TerminalID on deny_list).
 	raw1, found := findPane(snap1.Panes, opts.PaneID)
 	if !found {
-		return failResp(effSess, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
+		return failResp(effSess, opts.PaneID, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
 	}
 	agent := firstNonEmptyPtr(raw1.Agent)
 	cwd := firstNonEmptyPtr(raw1.CWD)
 	fgCWD := firstNonEmptyPtr(raw1.ForegroundCWD)
 	if denied, _ := policy.MatchDenyList(raw1.PaneID, agent, cwd, fgCWD); denied {
-		return failResp(effSess, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
+		return failResp(effSess, opts.PaneID, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
 	}
 
 	// Step 5: Verify expected terminal_id before reading.
 	if opts.ExpectTerminalID != "" && raw1.TerminalID != opts.ExpectTerminalID {
-		return failResp(effSess, raw1.TerminalID, ErrCodePaneChanged,
+		return failResp(effSess, opts.PaneID, raw1.TerminalID, ErrCodePaneChanged,
 			fmt.Sprintf("pane %q terminal_id changed (expected %q, got %q)", opts.PaneID, opts.ExpectTerminalID, raw1.TerminalID))
 	}
 
 	// Step 6: Evaluate deny_read.
 	if denied, reason := policy.MatchDenyRead(raw1.PaneID, agent, cwd, fgCWD); denied {
-		return failResp(effSess, raw1.TerminalID, ErrCodeReadDenied, reason)
+		return failResp(effSess, opts.PaneID, raw1.TerminalID, ErrCodeReadDenied, reason)
 	}
 
 	preTerminalID := raw1.TerminalID
@@ -498,7 +497,7 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 			} else if isPaneNotFoundRPC(readErr) {
 				code = ErrCodePaneNotFound
 			}
-			return failResp(effSess, "", code, readErr.Error())
+			return failResp(effSess, opts.PaneID, "", code, readErr.Error())
 		}
 		clean, n := Redact(readRes.Text)
 		buffered.Source = SourceVisible
@@ -515,29 +514,58 @@ func (s *LocalService) Read(ctx context.Context, opts ReadOptions) PaneReadRespo
 		if !isUnavailableErr(err) {
 			code = ErrCodeRemoteExecFailed
 		}
-		return failResp(effSess, "", code, fmt.Sprintf("post-read identity recheck failed: %v", err))
+		return failResp(effSess, opts.PaneID, "", code, fmt.Sprintf("post-read identity recheck failed: %v", err))
 	}
 	raw2, found2 := findPane(snap2.Panes, opts.PaneID)
 	if !found2 {
-		return failResp(effSess, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q closed during read", opts.PaneID))
+		return failResp(effSess, opts.PaneID, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q closed during read", opts.PaneID))
 	}
 	agent2 := firstNonEmptyPtr(raw2.Agent)
 	cwd2 := firstNonEmptyPtr(raw2.CWD)
 	fgCWD2 := firstNonEmptyPtr(raw2.ForegroundCWD)
 	if denied, _ := policy.MatchDenyList(raw2.PaneID, agent2, cwd2, fgCWD2); denied {
-		return failResp(effSess, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
+		return failResp(effSess, opts.PaneID, "", ErrCodePaneNotFound, fmt.Sprintf("pane %q not found", opts.PaneID))
 	}
 	if raw2.TerminalID != preTerminalID {
-		return failResp(effSess, raw2.TerminalID, ErrCodePaneChanged,
+		return failResp(effSess, opts.PaneID, raw2.TerminalID, ErrCodePaneChanged,
 			fmt.Sprintf("pane %q changed during read (expected %q, got %q)", opts.PaneID, preTerminalID, raw2.TerminalID))
 	}
 	if denied, reason := policy.MatchDenyRead(raw2.PaneID, agent2, cwd2, fgCWD2); denied {
-		return failResp(effSess, raw2.TerminalID, ErrCodeReadDenied, reason)
+		return failResp(effSess, opts.PaneID, raw2.TerminalID, ErrCodeReadDenied, reason)
 	}
 
 	// Enforce final 16 KiB serialized JSON payload cap (accounting for JSON escaping).
-	_ = EnforceSerializedCap(&buffered, MaxSerializedBytes)
-	return buffered
+	return finalizeBoundedReadResponse(buffered)
+}
+
+func safeBoundedID(id string) string {
+	if err := ValidatePaneID(id); err != nil {
+		return ""
+	}
+	return id
+}
+
+func finalizeBoundedReadResponse(resp PaneReadResponse) PaneReadResponse {
+	if err := EnforceSerializedCap(&resp, MaxSerializedBytes); err == nil {
+		return resp
+	}
+	// Last-resort guaranteed-bounded fallback if fixed metadata exceeded cap.
+	fallback := PaneReadResponse{
+		Node:             resp.Node,
+		Session:          resp.Session,
+		Source:           SourceUnavailable,
+		ObservedAt:       resp.ObservedAt,
+		Truncated:        true,
+		TranscriptStatus: TranscriptNotRequested,
+		ErrorCode:        resp.ErrorCode,
+		Error:            "response exceeded serialized size cap",
+		Untrusted:        true,
+	}
+	if fallback.ErrorCode == "" {
+		fallback.ErrorCode = ErrCodeRemoteExecFailed
+	}
+	_ = EnforceSerializedCap(&fallback, MaxSerializedBytes)
+	return fallback
 }
 
 func findPane(panes []RawPane, paneID string) (RawPane, bool) {
@@ -584,12 +612,18 @@ func buildPaneSummary(node, sess string, raw RawPane, tabName string, liveProcs 
 	cleanTab, _ := Redact(tabName)
 	cleanCWD, _ := Redact(cwd)
 	cleanFGCWD, _ := Redact(fgCWD)
+	cleanDeniedReason, _ := Redact(readDeniedReason)
 
 	// Clear AgentSession when ReadAllowed == false so non-readable panes never
-	// leak native session IDs or transcript file paths.
+	// leak native session IDs or transcript file paths; redact outbound session
+	// strings when published while keeping raw.AgentSession intact for host-local reads.
 	var sessRef *SessionRef
 	if readAllowed && raw.AgentSession != nil {
 		cp := *raw.AgentSession
+		cp.Source, _ = Redact(cp.Source)
+		cp.Agent, _ = Redact(cp.Agent)
+		cp.Kind, _ = Redact(cp.Kind)
+		cp.Value, _ = Redact(cp.Value)
 		sessRef = &cp
 	}
 
@@ -610,7 +644,7 @@ func buildPaneSummary(node, sess string, raw RawPane, tabName string, liveProcs 
 		Revision:         raw.Revision,
 		AgentSession:     sessRef,
 		ReadAllowed:      readAllowed,
-		ReadDeniedReason: readDeniedReason,
+		ReadDeniedReason: cleanDeniedReason,
 		ObservedAt:       observedAt,
 	}
 }

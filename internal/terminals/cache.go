@@ -133,6 +133,11 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 		disk.Entries[reqKey] = stored
 		if reqSess == "" && stored.Session != "" {
 			disk.Entries[cacheKey(nodeCfg.Name, stored.Session)] = stored
+		} else if reqSess != "" {
+			defKey := cacheKey(nodeCfg.Name, "")
+			if defEntry, ok := disk.Entries[defKey]; ok && defEntry.Session == stored.Session {
+				disk.Entries[defKey] = stored
+			}
 		}
 		_ = c.writeLocked(disk)
 		return live
