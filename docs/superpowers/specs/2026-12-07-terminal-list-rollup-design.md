@@ -136,3 +136,23 @@ Verdict: approve-with-changes
 1. Minor: the list start and the time of the last inventory observation are distinct. Fixed in 1e7c765.
 
 Note: The reviewer exercised both tool entry points, the CLI, cache lock failure, observation timestamps, and the payload fixture.
+
+Kind: diff
+Reviewer: independent Codex reviewer A, final review
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 2512f41927fd93be1eb9f0da3b3c64fb4934b0d2
+Date: 2026-12-07
+Verdict: approve
+
+Note: Replayed the earlier oldest-pane failure, both row orderings, the empty-only case, tools, cache failure and clipping. The payload measurement and both boundary checks passed. No findings or open questions.
+
+Kind: diff
+Reviewer: independent Codex reviewer B, final review
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 2512f41927fd93be1eb9f0da3b3c64fb4934b0d2
+Date: 2026-12-07
+Verdict: approve
+
+Note: Reproduced 8028 detailed bytes and 1096 projected bytes. Checked timestamp semantics, the CLI, both handlers, import tiers and the public boundary. No findings or open questions.
