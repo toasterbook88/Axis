@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
@@ -72,11 +73,11 @@ func TestMCPTerminalToolsAnnotationsAndDefaultDenyOptIn(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("terminal_list missing policy: res=%+v err=%v", res, err)
 	}
-	var lr terminals.ListResponse
+	var lr terminals.ListToolResult
 	if err := json.Unmarshal([]byte(res.Content[0].(mcpproto.TextContent).Text), &lr); err != nil {
 		t.Fatalf("decode mcp list: %v", err)
 	}
-	if len(lr.Hosts) != 1 || lr.Hosts[0].HostStatus != terminals.HostStatusDisabled {
+	if lr.Summary.Totals.Disabled != 1 || len(lr.Summary.Hosts) != 1 || lr.Summary.Hosts[0].Status != terminals.HostStatusDisabled {
 		t.Fatalf("expected disabled host on missing policy, got %+v", lr)
 	}
 
@@ -84,6 +85,30 @@ func TestMCPTerminalToolsAnnotationsAndDefaultDenyOptIn(t *testing.T) {
 	listOnly := filepath.Join(dir, "list-only.yaml")
 	_ = os.WriteFile(listOnly, []byte("allow_list: true\n"), 0o600)
 	svc.Local.PolicyPath = listOnly
+
+	for _, node := range []string{"", "node-1"} {
+		req := mcpproto.CallToolRequest{}
+		req.Params.Arguments = map[string]any{"node": node}
+		list, err := terminalListMCPTool(context.Background(), req)
+		if err != nil || list.IsError {
+			t.Fatalf("list node=%q: %+v %v", node, list, err)
+		}
+		body := list.Content[0].(mcpproto.TextContent).Text
+		var result terminals.ListToolResult
+		if err := json.Unmarshal([]byte(body), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Summary.Totals.Panes != 1 || strings.Contains(body, "/tmp/work") {
+			t.Fatalf("unexpected list %s", body)
+		}
+		if node == "" {
+			if result.Panes != nil || strings.Contains(body, "term_mcp_1") {
+				t.Fatalf("unexpected fleet index: %s", body)
+			}
+		} else if len(result.Panes) != 1 || result.Panes[0].TerminalID != "term_mcp_1" || result.Panes[0].PaneID != "w1:p2" || result.Panes[0].ReadAllowed {
+			t.Fatalf("unexpected pane index: %s", body)
+		}
+	}
 
 	readReq := mcpproto.CallToolRequest{}
 	readReq.Params.Arguments = map[string]any{"node": "node-1", "pane": "w1:p2", "source": "visible"}

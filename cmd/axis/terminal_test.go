@@ -94,12 +94,43 @@ func TestTerminalCLILocalDefaultDenyAndOptIn(t *testing.T) {
 		t.Fatalf("expected disabled/0 panes on missing policy, got %+v", inv)
 	}
 
+	if strings.Contains(out.String(), `"summary"`) || strings.Contains(out.String(), `"hosts"`) {
+		t.Fatalf("--local JSON must remain a single HostInventory: %s", out.String())
+	}
+
 	// 2. Opt-in policy -> list, status, read all succeed without --node under --local.
 	optIn := filepath.Join(dir, "terminals.yaml")
 	if err := os.WriteFile(optIn, []byte("allow_list: true\nallow_read: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	svc.Local.PolicyPath = optIn
+
+	svc.Config = &config.Config{Nodes: []config.NodeConfig{{Name: "node-1", Hostname: "localhost", SSHUser: "user"}}}
+	svc.Cache = terminals.NewCache(filepath.Join(dir, "cache.json"))
+	out.Reset()
+	cmd = terminalCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"list", "--format", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var fleet terminals.ListResponse
+	if err := json.Unmarshal(out.Bytes(), &fleet); err != nil {
+		t.Fatal(err)
+	}
+	if fleet.Summary.Totals.Panes != 1 || len(fleet.Hosts) != 1 || len(fleet.Hosts[0].Panes) != 1 || fleet.Hosts[0].Panes[0].TerminalID != "term_cli_1" {
+		t.Fatalf("CLI JSON lost detailed inventory or summary: %s", out.String())
+	}
+	out.Reset()
+	cmd = terminalCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"list"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "TOTALS "+fleet.Summary.Report+"\nHOST node-1 ") {
+		t.Fatalf("CLI text lost totals or detail: %q", out.String())
+	}
 
 	out.Reset()
 	cmd = terminalCmd()

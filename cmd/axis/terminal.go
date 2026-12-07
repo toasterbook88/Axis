@@ -266,6 +266,9 @@ func writeCompactJSON(out io.Writer, v any) error {
 }
 
 func renderTerminalListText(out io.Writer, res terminals.ListResponse) error {
+	if res.Summary.Report != "" {
+		fmt.Fprintf(out, "TOTALS %s\n", res.Summary.Report)
+	}
 	for _, h := range res.Hosts {
 		staleTag := ""
 		if h.Stale {

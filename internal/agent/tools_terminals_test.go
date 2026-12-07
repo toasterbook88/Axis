@@ -80,14 +80,17 @@ func TestAgentTerminalToolsDefaultDenyOptInAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("axis_terminal_list err: %v", err)
 	}
-	var lr terminals.ListResponse
+	var lr terminals.ListToolResult
 	if err := json.Unmarshal([]byte(out), &lr); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(lr.Hosts) != 1 || lr.Hosts[0].HostStatus != terminals.HostStatusDisabled {
+	if lr.Summary.Totals.Hosts != 1 || lr.Summary.Totals.Disabled != 1 || len(lr.Summary.Hosts) != 1 || lr.Summary.Hosts[0].Status != terminals.HostStatusDisabled {
 		t.Fatalf("missing policy list = %+v", lr)
 	}
-	if sum := formatToolResultSummary("axis_terminal_list", out); !strings.Contains(sum, "0 panes across 1 hosts") {
+	if strings.Contains(out, `"pane_id"`) || strings.Contains(out, `"cwd"`) {
+		t.Fatalf("fleet list leaked pane bodies: %s", out)
+	}
+	if sum := formatToolResultSummary("axis_terminal_list", out); sum != "axis_terminal_list: "+lr.Summary.Report {
 		t.Fatalf("summary = %q", sum)
 	}
 
@@ -109,6 +112,25 @@ func TestAgentTerminalToolsDefaultDenyOptInAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.Local.PolicyPath = optIn
+
+	outNode, err := r.Execute(context.Background(), "axis_terminal_list", json.RawMessage(`{"node":"node-1"}`))
+	if err != nil {
+		t.Fatalf("node list err: %v", err)
+	}
+	var node terminals.ListToolResult
+	if err := json.Unmarshal([]byte(outNode), &node); err != nil {
+		t.Fatal(err)
+	}
+	if node.Summary.Totals.Panes != 1 || len(node.Panes) != 1 || node.Panes[0].PaneID != "w1:p1" || node.Panes[0].TerminalID != "term_ag_1" || strings.Contains(outNode, "/tmp/work") || strings.Contains(outNode, `"cwd"`) {
+		t.Fatalf("node list = %s", outNode)
+	}
+	outFleet, err := r.Execute(context.Background(), "axis_terminal_list", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(outFleet, "term_ag_1") || strings.Contains(outFleet, "/tmp/work") || formatToolResultSummary("axis_terminal_list", outFleet) != "axis_terminal_list: "+node.Summary.Report {
+		t.Fatalf("fleet result or completion lost its summary contract: %s", outFleet)
+	}
 
 	outRead, err = r.Execute(context.Background(), "axis_terminal_read", json.RawMessage(`{"node":"node-1","pane":"w1:p1","expect_terminal_id":"term_ag_1","source":"visible"}`))
 	if err != nil {

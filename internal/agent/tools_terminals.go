@@ -46,7 +46,7 @@ type terminalReadArgs struct {
 
 func (r *ToolRegistry) registerTerminalTools() {
 	r.add("axis_terminal_list",
-		"List Herdr terminal panes across enrolled AXIS nodes over SSH (read-only metadata only; requires host opt-in in ~/.axis/terminals.yaml). Returns per-host freshness, pane IDs, terminal_id values, agent status, and whether content reads are permitted.",
+		"List Herdr panes on enrolled nodes with host opt-in. Quote summary.report for the counts. Inspect summary.hosts for freshness. Set node for pane_id and terminal_id to use with status or read. Transcript references and read permission are counted separately.",
 		json.RawMessage(`{"type":"object","properties":{"node":{"type":"string","description":"Optional node name filter"},"session":{"type":"string","description":"Optional Herdr session name"},"cached_only":{"type":"boolean","description":"Read cached metadata without SSH"}}}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var a terminalListArgs
@@ -67,7 +67,7 @@ func (r *ToolRegistry) registerTerminalTools() {
 			if err != nil {
 				return "", err
 			}
-			b, err := json.Marshal(res)
+			b, err := json.Marshal(terminals.ToolListResult(res, strings.TrimSpace(a.Node) != ""))
 			if err != nil {
 				return "", err
 			}
@@ -164,16 +164,9 @@ func parseTerminalSince(raw string) (*time.Time, error) {
 }
 
 func summarizeTerminalListTool(result string) string {
-	var lr terminals.ListResponse
-	if err := json.Unmarshal([]byte(result), &lr); err != nil {
+	var view terminals.ListToolResult
+	if err := json.Unmarshal([]byte(result), &view); err != nil || view.Summary.Report == "" {
 		return "axis_terminal_list: completed"
 	}
-	panes, unreach := 0, 0
-	for _, h := range lr.Hosts {
-		panes += len(h.Panes)
-		if h.HostStatus == terminals.HostStatusUnreachable {
-			unreach++
-		}
-	}
-	return fmt.Sprintf("axis_terminal_list: %d panes across %d hosts (%d unreachable)", panes, len(lr.Hosts), unreach)
+	return "axis_terminal_list: " + view.Summary.Report
 }

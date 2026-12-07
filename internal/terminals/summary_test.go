@@ -1,0 +1,82 @@
+package terminals
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTerminalListSummaryCountsAndPrivacy(t *testing.T) {
+	observed := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	hosts := []HostInventory{
+		{Node: "node-a", HostStatus: HostStatusLive, ObservedAt: observed, Panes: []PaneSummary{
+			{PaneID: "w1:p1", TerminalID: "term_one", Agent: "agent-a", AgentStatus: "idle", Title: "hidden-title", CWD: "hidden-cwd", LiveProcs: []string{"hidden-process"}, AgentSession: &SessionRef{Kind: "id", Value: "hidden-id"}},
+			{PaneID: "w1:p2", Agent: "agent-a", ReadAllowed: true, AgentSession: &SessionRef{Kind: "path", Value: "/hidden/session"}},
+			{PaneID: "w1:p3", Agent: " ", ReadAllowed: true, AgentSession: &SessionRef{Kind: "id", Value: "  "}},
+		}},
+		{Node: "node-b", HostStatus: HostStatusCached, Stale: true},
+		{Node: "node-c", HostStatus: HostStatusDisabled},
+		{Node: "node-d", HostStatus: HostStatusUnreachable, Stale: true, ObservedAt: observed.Add(-time.Hour), ErrorCode: ErrCodeUnreachable, Error: "hidden-diagnostic", Panes: []PaneSummary{{PaneID: "w1:p4"}}},
+		{Node: "node-e", HostStatus: HostStatusHerdrUnavailable},
+		{Node: "node-f", HostStatus: HostStatusError},
+		{Node: "node-g"}, {Node: "node-h", HostStatus: "new_status"},
+	}
+
+	res := finishList(ListResponse{ObservedAt: observed, Hosts: hosts})
+	want := ListTotals{Hosts: 8, Live: 1, Cached: 1, Disabled: 1, Unreachable: 1, HerdrUnavailable: 1, Error: 1, Other: 2, Panes: 4, TranscriptRefs: 2, ReadAllowed: 2}
+	if res.Summary.Report != "8 hosts (1 live, 1 cached, 1 disabled, 1 unreachable, 1 Herdr unavailable, 1 error, 2 other), 4 panes, 2 with a transcript reference, 2 with read permission" {
+		t.Fatalf("unexpected report: %q", res.Summary.Report)
+	}
+	if res.Summary.Totals != want {
+		t.Fatalf("totals = %+v, want %+v", res.Summary.Totals, want)
+	}
+	if got := res.Summary.Hosts[0]; !reflect.DeepEqual(got.Agents, map[string]int{"agent-a": 2, "unlabeled": 1}) || got.TranscriptRefs != 2 || got.ReadAllowed != 2 {
+		t.Fatalf("live host = %+v", got)
+	}
+	if got := res.Summary.Hosts[3]; !got.Stale || got.ObservedAt != hosts[3].ObservedAt || got.ErrorCode != ErrCodeUnreachable || got.Panes != 1 {
+		t.Fatalf("stale host = %+v", got)
+	}
+	fleet := ToolListResult(res, false)
+	node := ToolListResult(finishList(ListResponse{ObservedAt: observed, Hosts: hosts[:1]}), true)
+	if len(node.Panes) != 3 || node.Panes[0] != (PaneIndex{PaneID: "w1:p1", TerminalID: "term_one", Agent: "agent-a", AgentStatus: "idle", HasTranscriptRef: true}) ||
+		!node.Panes[1].HasTranscriptRef || !node.Panes[1].ReadAllowed || node.Panes[2].HasTranscriptRef || !node.Panes[2].ReadAllowed {
+		t.Fatalf("node index = %+v", node.Panes)
+	}
+	for _, view := range []ListToolResult{fleet, node} {
+		payload, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leak := range []string{"hidden-", "/hidden/session", `"agent_session"`, `"live_procs"`, `"cwd"`, `"title"`} {
+			if strings.Contains(string(payload), leak) {
+				t.Fatalf("tool view exposes %q", leak)
+			}
+		}
+		if view.Panes == nil && strings.Contains(string(payload), "w1:p") {
+			t.Fatalf("fleet view exposes pane ID")
+		}
+	}
+}
+
+func TestTerminalListEmptyShape(t *testing.T) {
+	res := finishList(ListResponse{})
+	for _, named := range []bool{false, true} {
+		buf, err := json.Marshal(ToolListResult(res, named))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view map[string]json.RawMessage
+		if err := json.Unmarshal(buf, &view); err != nil {
+			t.Fatal(err)
+		}
+		index, hasIndex := view["panes"]
+		if hasIndex != named || (named && string(index) != "[]") {
+			t.Fatalf("empty index: named=%v view=%s", named, buf)
+		}
+		if res.Summary.Report == "" || res.Summary.Totals != (ListTotals{}) || res.Summary.Hosts == nil {
+			t.Fatalf("empty summary: %+v", res.Summary)
+		}
+	}
+}

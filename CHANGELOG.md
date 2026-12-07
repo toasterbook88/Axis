@@ -1,3 +1,12 @@
+## Unreleased
+
+### Breaking
+
+* The agent and MCP terminal list tools now return `observed_at` and `summary`.
+  Consumers of the previous `hosts[].panes` payload can list a specific `node`
+  for a compact `panes` index, then pass its IDs to the status or read tool.
+  The fleet CLI JSON still includes the detailed `hosts` array.
+
 ## v0.31.0 (2026-12-06)
 
 AXIS adds read-only cross-machine Herdr terminal awareness over its existing SSH transport, shared

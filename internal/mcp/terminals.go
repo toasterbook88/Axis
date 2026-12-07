@@ -29,7 +29,7 @@ func registerTerminalTools(s *mcpserver.MCPServer) {
 	s.AddTool(
 		mcpproto.NewTool(
 			"terminal_list",
-			mcpproto.WithDescription("List Herdr terminal panes across enrolled AXIS nodes over SSH (read-only metadata only; requires host-local opt-in in ~/.axis/terminals.yaml). Returns per-host freshness, pane IDs, terminal_id values, agent status, and read_allowed flags."),
+			mcpproto.WithDescription("List Herdr panes on enrolled nodes with host opt-in. Quote summary.report for the counts. Inspect summary.hosts for freshness. Set node for pane_id and terminal_id to use with status or read. Transcript references and read permission are counted separately."),
 			mcpproto.WithReadOnlyHintAnnotation(true),
 			mcpproto.WithString(
 				"node",
@@ -131,7 +131,7 @@ func terminalListMCPTool(ctx context.Context, req mcpproto.CallToolRequest) (*mc
 	if err != nil {
 		return mcpproto.NewToolResultError(err.Error()), nil
 	}
-	return jsonToolResult(res)
+	return jsonToolResult(terminals.ToolListResult(res, strings.TrimSpace(req.GetString("node", "")) != ""))
 }
 
 func terminalStatusMCPTool(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {

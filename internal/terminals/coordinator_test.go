@@ -116,7 +116,9 @@ func TestCoordinatorSSHLocalShortCircuitBashForcedAndCacheReconciliation(t *test
 					if curOnline == HostStatusLive {
 						inv.Panes = []PaneSummary{{Node: "node-2", Session: "default", PaneID: "w1:p2", TerminalID: "term_n2", Agent: "codex", AgentStatus: "working", ObservedAt: curNow}}
 					}
-					b, _ := json.Marshal(inv)
+					// Older peers can wrap their host record in a list. Ignore any
+					// summary field when reading a different version of that envelope.
+					b, _ := json.Marshal(map[string]any{"hosts": []HostInventory{inv}, "summary": "peer summary"})
 					return string(b), nil
 				}
 			case "node-3":
@@ -362,6 +364,10 @@ func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
 		t.Fatalf("cached-only omitted session = %+v, %v", resCached, err)
 	}
 
+	if resCached.Summary.Totals.Cached != 1 || resCached.Summary.Totals.Panes != 1 || !resCached.Summary.Hosts[0].Stale || !resCached.Summary.Hosts[0].ObservedAt.Equal(res1.Hosts[0].ObservedAt) {
+		t.Fatalf("cached-only summary lost its observation: %+v", resCached.Summary)
+	}
+
 	// 3. Post-connect Run deadline timeout classifies as HostStatusUnreachable and preserves cached panes.
 	setMode("run-timeout")
 	resTO, err := svc.List(context.Background(), ListOptions{})
@@ -370,6 +376,10 @@ func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
 	}
 	if resTO.Hosts[0].HostStatus != HostStatusUnreachable || !resTO.Hosts[0].Stale || len(resTO.Hosts[0].Panes) != 1 {
 		t.Fatalf("expected unreachable+stale with cached pane on Run timeout, got %+v", resTO.Hosts[0])
+	}
+
+	if resTO.Summary.Totals.Unreachable != 1 || resTO.Summary.Totals.Panes != 1 || !resTO.Summary.Hosts[0].Stale || !resTO.Summary.Hosts[0].ObservedAt.Equal(res1.Hosts[0].ObservedAt) {
+		t.Fatalf("timeout summary lost its cached observation: %+v", resTO.Summary)
 	}
 
 	// 4. Host opts out (HostStatusDisabled with Session="default") -> evicts BOTH default-query and "work" cached entries.
