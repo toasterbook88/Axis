@@ -34,6 +34,8 @@ Asking each client to count the raw records duplicates logic and still discloses
 
 The source contract in [the original terminal-awareness design](2026-12-05-axis-terminal-awareness-design.md) describes host-level freshness, node opt-in and pane targeting. The existing list, status and read split permits a summary without a new RPC or SSH probe. The optimization is structural: a fleet tool result has one summary row per host and no pane index. Test that adding another pane of the same agent changes totals without adding an identifier or copying its title/path. No latency claim is made.
 
+On the committed fixture of three synthetic hosts and ten panes per host, the previous full-inventory tool representation serialized to 8,028 bytes. The projected fleet representation at `6e67f4d` serialized to 1,096 bytes (86.3% smaller). Reproduce with `./hack/hermetic-go-test.sh ./internal/terminals -run TestTerminalListFleetPayloadSize -v -count=1`. Both tools use this projection. These are serialized bytes before model-context clipping.
+
 ## Tests
 
 Use synthetic host names. Exercise mixed host states, missing/unknown status, cached metadata and stale/error observations, zero hosts, an unlabeled pane and independent read/reference counts for both opaque IDs and paths. Check CLI text and JSON, including the local SSH wire shape. Feed a nonempty tool result to formatToolResultSummary and assert the recorded completion quotes the same sentence. Check fleet and node calls in both tool handlers, stable IDs for targeting, and absence of hidden metadata and free-form diagnostics. Verify import tiers and public-boundary checks on tracked candidate files.
