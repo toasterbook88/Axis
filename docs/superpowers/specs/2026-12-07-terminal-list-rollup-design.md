@@ -1,0 +1,30 @@
+# Terminal list summaries for the CLI, agent and MCP
+
+## Problem
+
+At base `6a77a490`, fleet-wide agent and MCP list calls serialize the full host inventories. Clients must add up host states and panes. A question about counts therefore places pane titles, working directories and process metadata in model context even when the caller only needs a count.
+
+## Non-goals
+
+The change concerns already collected terminal-list metadata. Enrollment, SSH, cache policy, opt-in, pane identity checks, status and content reads keep their existing behavior. The machine-to-machine output of `terminal list --local --format json` remains a single HostInventory.
+
+## Design
+
+1. Summarize the host inventories returned by Service.List after filtering and cache reconciliation. Count each host in one state bucket: live, cached, disabled, unreachable, Herdr unavailable, error, or other. Count panes present in the result, including cached observations, and preserve the host's stale marker and observation timestamp so a client can distinguish cached evidence from current evidence. Count a transcript identifier only when the pane has a nonempty agent-session value. Count read permission independently. An identifier alone does not establish that a transcript is readable.
+2. Produce one deterministic totals sentence and structured totals, plus one row per host with counts by agent label, transcript identifiers and read permission. An empty agent label groups as `unlabeled`. Host rows carry typed error codes. Omit free-form error text from model-facing host rows because remote diagnostics can include paths or other incidental detail.
+3. The interactive CLI text begins with the same totals sentence, then shows its existing inventory. Fleet CLI JSON gains a summary and keeps its existing host records. Agent and MCP listings intentionally change their output contract. Both return the observation time and summary. A nonblank node selector additionally returns a compact pane index with targeting identifiers, agent, agent status, read permission and transcript-identifier presence. Empty results must still expose zero totals. Omit titles, working directories, process lists, free-form host diagnostics and raw session identifier values from both tool forms.
+4. Update tool descriptions, changelog and operator runbook. Document the two-step discovery path: list the fleet for counts, then name a node to obtain pane and terminal identifiers for status or read.
+
+## Alternatives
+
+Asking each client to count the raw records duplicates logic and still discloses every pane's metadata. Adding a second summary tool preserves the old response shape, but leaves every existing model caller exposed to the original default payload. Keep detailed inspection in the CLI and node-specific status/read tools.
+
+## Research
+
+The source contract in [the original terminal-awareness design](2026-12-05-axis-terminal-awareness-design.md) describes host-level freshness, node opt-in and pane targeting. The existing list, status and read split permits a summary without a new RPC or SSH probe. The optimization is structural: a fleet tool result has one summary row per host and no pane index. Test that adding another pane of the same agent changes totals without adding an identifier or copying its title/path. No latency claim is made.
+
+## Tests
+
+Use synthetic host names. Exercise mixed host states, missing/unknown status, cached metadata and stale/error observations, zero hosts, an unlabeled pane and independent read/identifier counts. Check CLI text and JSON, including the local SSH wire shape. Check fleet and node calls in both tool handlers, stable IDs for targeting, and absence of hidden metadata and free-form diagnostics. Verify import tiers and public-boundary checks on tracked candidate files.
+
+## Review
