@@ -54,3 +54,50 @@ Verdict: approve-with-changes
 2. Minor: a session reference may be an opaque ID or a file path. Fixed in 4efe7d2.
 
 Note: The reviewer checked both handlers and independently reproduced the old formatter's zero result. The source declares both reference kinds.
+
+Kind: spec
+Reviewer: fresh Copilot CLI session
+Model: Claude Opus 5.5
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: d9d0d30d9c54ed46fb457e1da5d7a16375c7ba44
+Date: 2026-12-07
+Verdict: approve-with-changes
+
+1. Major: legacy completion events decode the old shape. Fixed in 6e67f4d.
+2. Major: an inclusive pane count can conceal stale or missing observations. Fixed in 6e67f4d.
+3. Minor: an omission list alone does not constrain which keys are disclosed. Fixed in 6e67f4d.
+4. Minor: a fleet caller cannot identify blocked agents without additional requests. Fixed in 6e67f4d.
+5. Minor: serialized output size was unmeasured. Fixed in cf6279c.
+6. Minor: the CLI calls an unlabeled pane a shell. Fixed in 6e67f4d.
+7. Minor: the breaking change and the node-scoped identity discovery path need documentation. Fixed in 6e67f4d.
+
+Questions:
+- Does the deferred bridge use the same formatter? Verified: the regression uses Agent.Run through the bridge and inspects the observer and persisted event.
+- Does first-use cached-only return zero rows? Verified: an absent file retains a row for each selected node. An unreadable cache had instead hidden the selected nodes.
+- Is default-deny remediation still exposed? Verified: the compact tool projection carries the typed code. The detailed CLI retains diagnostics and the runbook describes opt-in.
+- Can the conversation clip the result? Verified: the 2048-character conversation fixture clips host rows while preserving the report and totals.
+
+Note: The review was static. The tests and measurement above were run separately against the corrected implementation.
+
+Kind: spec
+Reviewer: fresh-context Codex reviewer
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 418ff73a1d8cdcfa09e5426d287fc7f412865bea
+Date: 2026-12-07
+Verdict: approve-with-changes
+
+1. Major: cache corruption lost the selected host count. Fixed in 6e67f4d.
+
+Note: A two-node corrupt-cache regression covers the failure at the service boundary.
+
+Kind: diff
+Reviewer: fresh-context Codex reviewer
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 0a9114b46a7e4da259cde3de642bde98c12c505c
+Date: 2026-12-07
+Verdict: revise
+
+1. Major: default deferred completion logged the result length instead of pane totals. Fixed in 6e67f4d.
+2. Minor: the report appeared after the host array and could be lost when the conversation clipped the response. Fixed in 6e67f4d.
