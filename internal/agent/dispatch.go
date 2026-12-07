@@ -17,6 +17,22 @@ import (
 	"github.com/toasterbook88/axis/internal/ui"
 )
 
+// completedToolSummary keeps the outer call identity for observer correlation,
+// but uses the terminal list report even when the deferred bridge ran the tool.
+func (a *Agent) completedToolSummary(tc chat.ToolCall, result string) string {
+	name := tc.Function.Name
+	if name == toolCallName {
+		var req deferredToolCallArgs
+		if json.Unmarshal(tc.Function.Arguments, &req) == nil && strings.EqualFold(strings.TrimSpace(req.Name), "axis_terminal_list") {
+			target, _ := resolveRegisteredToolName(req.Name, a.tools.registeredNames())
+			if target == "axis_terminal_list" {
+				name = target
+			}
+		}
+	}
+	return formatToolResultSummary(name, result)
+}
+
 func formatToolResultSummary(toolName, result string) string {
 	switch toolName {
 	case "axis_status":
@@ -289,11 +305,13 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 	return a.tools.Execute(ctx, name, args)
 }
 
+type deferredToolCallArgs struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
 func (a *Agent) dispatchDeferredToolCall(ctx context.Context, tc chat.ToolCall, args json.RawMessage) (string, error) {
-	var req struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
+	var req deferredToolCallArgs
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &req); err != nil {
 			return "", fmt.Errorf("invalid arguments for tool_call: %w", err)

@@ -3,8 +3,10 @@ package axismcp
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +96,7 @@ func TestMCPTerminalToolsAnnotationsAndDefaultDenyOptIn(t *testing.T) {
 			t.Fatalf("list node=%q: %+v %v", node, list, err)
 		}
 		body := list.Content[0].(mcpproto.TextContent).Text
+		assertTerminalListKeys(t, body, node != "")
 		var result terminals.ListToolResult
 		if err := json.Unmarshal([]byte(body), &result); err != nil {
 			t.Fatal(err)
@@ -149,4 +152,29 @@ func TestMCPTerminalToolsAnnotationsAndDefaultDenyOptIn(t *testing.T) {
 	if rd.Source != terminals.SourceVisible || rd.Excerpt != "mcp visible output" || !rd.Untrusted {
 		t.Fatalf("unexpected read: %+v", rd)
 	}
+}
+
+func assertTerminalListKeys(t *testing.T, body string, node bool) {
+	t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		t.Fatal(err)
+	}
+	check := func(v any, keys string) {
+		t.Helper()
+		obj, ok := v.(map[string]any)
+		if !ok || strings.Join(slices.Sorted(maps.Keys(obj)), " ") != keys {
+			t.Fatalf("unexpected fields for %s: %v", keys, v)
+		}
+	}
+	if node {
+		check(v, "observed_at panes summary")
+		check(v["panes"].([]any)[0], "agent agent_status has_transcript_ref pane_id read_allowed terminal_id")
+	} else {
+		check(v, "observed_at summary")
+	}
+	s := v["summary"].(map[string]any)
+	check(s, "hosts report totals")
+	check(s["hosts"].([]any)[0], "agent_statuses agents evidence node observed_at panes read_allowed stale status transcript_refs")
+	check(s["totals"], "cached current_panes disabled error herdr_unavailable hosts last_seen_panes live not_observed_hosts other panes read_allowed transcript_refs unreachable")
 }

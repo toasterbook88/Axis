@@ -43,7 +43,7 @@ func stubTerminalsSvc(t *testing.T, svc *terminals.Service) func() {
 
 func TestTerminalCLILocalDefaultDenyAndOptIn(t *testing.T) {
 	dir := t.TempDir()
-	agent := "codex"
+	agent := ""
 	cwd := "/tmp/project"
 	title := "Release check"
 	backend := &stubTerminalBackend{
@@ -128,7 +128,7 @@ func TestTerminalCLILocalDefaultDenyAndOptIn(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "TOTALS "+fleet.Summary.Report+"\nHOST node-1 ") {
+	if !strings.HasPrefix(out.String(), "TOTALS "+fleet.Summary.Report+"\nHOST node-1 ") || !strings.Contains(out.String(), "unlabeled/done") {
 		t.Fatalf("CLI text lost totals or detail: %q", out.String())
 	}
 

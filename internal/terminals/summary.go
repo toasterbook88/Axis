@@ -9,37 +9,45 @@ import (
 // ListTotals is the authoritative count of a terminal listing.
 // Callers report these numbers. They do not re-sum pane arrays.
 type ListTotals struct {
-	Hosts            int `json:"hosts"`
-	Live             int `json:"live"`
-	Cached           int `json:"cached"`
-	Disabled         int `json:"disabled"`
-	Unreachable      int `json:"unreachable"`
-	HerdrUnavailable int `json:"herdr_unavailable"`
-	Error            int `json:"error"`
-	Other            int `json:"other"`
-	Panes            int `json:"panes"`
-	TranscriptRefs   int `json:"transcript_refs"`
-	ReadAllowed      int `json:"read_allowed"`
+	Hosts            int       `json:"hosts"`
+	Live             int       `json:"live"`
+	Cached           int       `json:"cached"`
+	Disabled         int       `json:"disabled"`
+	Unreachable      int       `json:"unreachable"`
+	HerdrUnavailable int       `json:"herdr_unavailable"`
+	Error            int       `json:"error"`
+	Other            int       `json:"other"`
+	Panes            int       `json:"panes"`
+	CurrentPanes     int       `json:"current_panes"`
+	LastSeenPanes    int       `json:"last_seen_panes"`
+	NotObservedHosts int       `json:"not_observed_hosts"`
+	OldestLastSeen   time.Time `json:"oldest_last_seen,omitzero"`
+	TranscriptRefs   int       `json:"transcript_refs"`
+	ReadAllowed      int       `json:"read_allowed"`
 }
 
 // HostRollup is one enrolled computer, without pane titles or directories.
 type HostRollup struct {
 	Node           string         `json:"node"`
 	Status         string         `json:"status"`
+	Evidence       string         `json:"evidence"`
+	AgentStatuses  map[string]int `json:"agent_statuses,omitempty"`
 	Panes          int            `json:"panes"`
 	Agents         map[string]int `json:"agents,omitempty"`
 	TranscriptRefs int            `json:"transcript_refs"`
 	ReadAllowed    int            `json:"read_allowed"`
 	ErrorCode      string         `json:"error_code,omitempty"`
-	ObservedAt     time.Time      `json:"observed_at"`
+	ObservedAt     time.Time      `json:"observed_at,omitzero"`
 	Stale          bool           `json:"stale"`
 }
 
 // ListSummary is the count a model or a person should quote.
 type ListSummary struct {
+	// Keep the report and totals before variable-length host rows so a clipped
+	// conversation message still contains the figures.
+	Report string       `json:"report"`
 	Totals ListTotals   `json:"totals"`
 	Hosts  []HostRollup `json:"hosts"`
-	Report string       `json:"report"`
 }
 
 // PaneIndex is the smallest pane record that can target a later status or read.
@@ -84,18 +92,37 @@ func summarizeList(hosts []HostInventory) ListSummary {
 			s.Totals.Other++
 		}
 		roll := HostRollup{
-			Node:       h.Node,
-			Status:     h.HostStatus,
-			Panes:      len(h.Panes),
-			ErrorCode:  h.ErrorCode,
-			ObservedAt: h.ObservedAt,
-			Stale:      h.Stale,
+			Node:      h.Node,
+			Status:    h.HostStatus,
+			Panes:     len(h.Panes),
+			ErrorCode: h.ErrorCode,
+			Stale:     h.Stale,
+			Evidence:  inventoryEvidence(h),
+		}
+		switch roll.Evidence {
+		case "current":
+			roll.ObservedAt = h.ObservedAt
+			s.Totals.CurrentPanes += roll.Panes
+		case "last_seen":
+			roll.ObservedAt = h.ObservedAt
+			s.Totals.LastSeenPanes += roll.Panes
+			if s.Totals.OldestLastSeen.IsZero() || h.ObservedAt.Before(s.Totals.OldestLastSeen) {
+				s.Totals.OldestLastSeen = h.ObservedAt.UTC()
+			}
+		default:
+			s.Totals.NotObservedHosts++
 		}
 		if len(h.Panes) > 0 {
 			roll.Agents = make(map[string]int)
+			roll.AgentStatuses = make(map[string]int)
 		}
 		for _, p := range h.Panes {
-			roll.Agents[agentLabel(p)]++
+			roll.Agents[AgentLabel(p.Agent)]++
+			status := strings.TrimSpace(p.AgentStatus)
+			if status == "" {
+				status = "unknown"
+			}
+			roll.AgentStatuses[status]++
 			if p.ReadAllowed {
 				roll.ReadAllowed++
 			}
@@ -112,7 +139,22 @@ func summarizeList(hosts []HostInventory) ListSummary {
 	return s
 }
 
+func inventoryEvidence(h HostInventory) string {
+	if !h.ObservedAt.IsZero() {
+		switch {
+		case h.HostStatus == HostStatusLive && !h.Stale:
+			return "current"
+		case h.HostStatus == HostStatusCached, h.HostStatus == HostStatusUnreachable && h.Stale && len(h.Panes) > 0:
+			return "last_seen"
+		}
+	}
+	return "not_observed"
+}
+
 func formatListReport(t ListTotals) string {
+	if t.Hosts == 0 {
+		return "no hosts observed"
+	}
 	parts := []string{fmt.Sprintf("%d live", t.Live)}
 	for _, bucket := range []struct {
 		count int
@@ -131,8 +173,12 @@ func formatListReport(t ListTotals) string {
 		}
 		return fmt.Sprintf("%d %s", n, noun)
 	}
-	return fmt.Sprintf("%s (%s), %s, %d with a transcript reference, %d with read permission",
-		countNoun(t.Hosts, "host"), strings.Join(parts, ", "), countNoun(t.Panes, "pane"), t.TranscriptRefs, t.ReadAllowed)
+	history := countNoun(t.LastSeenPanes, "last-seen pane")
+	if !t.OldestLastSeen.IsZero() {
+		history += " (oldest " + t.OldestLastSeen.Format(time.RFC3339) + ")"
+	}
+	return fmt.Sprintf("%s (%s), %s, %s, %s without an observed inventory. Returned records include %d with a transcript reference and %d with read permission.",
+		countNoun(t.Hosts, "host"), strings.Join(parts, ", "), countNoun(t.CurrentPanes, "current pane"), history, countNoun(t.NotObservedHosts, "host"), t.TranscriptRefs, t.ReadAllowed)
 }
 
 func finishList(res ListResponse) ListResponse {
@@ -154,7 +200,7 @@ func ToolListResult(res ListResponse, includePanes bool) ListToolResult {
 			out.Panes = append(out.Panes, PaneIndex{
 				PaneID:           p.PaneID,
 				TerminalID:       p.TerminalID,
-				Agent:            agentLabel(p),
+				Agent:            AgentLabel(p.Agent),
 				AgentStatus:      p.AgentStatus,
 				ReadAllowed:      p.ReadAllowed,
 				HasTranscriptRef: hasTranscriptRef(p),
@@ -164,8 +210,9 @@ func ToolListResult(res ListResponse, includePanes bool) ListToolResult {
 	return out
 }
 
-func agentLabel(p PaneSummary) string {
-	if name := strings.TrimSpace(p.Agent); name != "" {
+// AgentLabel groups empty Herdr agent labels as unlabeled.
+func AgentLabel(value string) string {
+	if name := strings.TrimSpace(value); name != "" {
 		return name
 	}
 	return "unlabeled"

@@ -598,7 +598,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 					if err != nil {
 						a.emitToolFailed(tc.ID, tc.Function.Name, err, elapsed)
 					} else {
-						a.emitToolSucceeded(tc.ID, tc.Function.Name, formatToolResultSummary(tc.Function.Name, result), len(result), elapsed)
+						a.emitToolSucceeded(tc.ID, tc.Function.Name, a.completedToolSummary(tc, result), len(result), elapsed)
 					}
 					outMu.Unlock()
 					results[i] = toolResult{result: result, err: err}

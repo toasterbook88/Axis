@@ -181,7 +181,10 @@ func TestCoordinatorSSHLocalShortCircuitBashForcedAndCacheReconciliation(t *test
 	}
 
 	// Verify cached-only also sees node-2 cleared and node-3 preserved.
-	cached := svc.Cache.ListCached(svc.Config.Nodes, "default", t2)
+	cached, err := svc.Cache.ListCached(svc.Config.Nodes, "default", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cByName := map[string]HostInventory{}
 	for _, h := range cached.Hosts {
 		cByName[h.Node] = h
@@ -560,4 +563,20 @@ func (b deadlineCheckingBackend) ProcessInfo(context.Context, string, string) ([
 
 func (b deadlineCheckingBackend) ReadVisible(context.Context, string, string, int) (*RawReadResult, error) {
 	return nil, ErrHerdrUnavailable
+}
+
+func TestCoordinatorCacheMissingAndUnreadable(t *testing.T) {
+	cache := NewCache(filepath.Join(t.TempDir(), "terminals.json"))
+	svc := &Service{Cache: cache, Config: &config.Config{Nodes: []config.NodeConfig{{Name: "node-a"}, {Name: "node-b"}}}}
+	res, err := svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err != nil || len(res.Summary.Hosts) != 2 || res.Summary.Totals.NotObservedHosts != 2 {
+		t.Fatalf("missing cache: %+v, %v", res, err)
+	}
+	if err := os.WriteFile(cache.Path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err == nil || err.Error() != "terminal inventory cache unavailable" {
+		t.Fatalf("corrupt cache: %v", err)
+	}
 }

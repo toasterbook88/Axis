@@ -284,10 +284,7 @@ func renderTerminalListText(out io.Writer, res terminals.ListResponse) error {
 			fmt.Fprintf(out, "  error (%s): %s\n", h.ErrorCode, h.Error)
 		}
 		for _, p := range h.Panes {
-			agent := p.Agent
-			if agent == "" {
-				agent = "shell"
-			}
+			agent := terminals.AgentLabel(p.Agent)
 			readState := "read=ok"
 			if !p.ReadAllowed {
 				readState = "read=denied(" + p.ReadDeniedReason + ")"

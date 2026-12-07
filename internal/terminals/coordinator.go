@@ -135,7 +135,11 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 		return ListResponse{}, err
 	}
 	if opts.CachedOnly {
-		return finishList(s.cache().ListCached(nodes, opts.Session, ts)), nil
+		cached, err := s.cache().ListCached(nodes, opts.Session, ts)
+		if err != nil {
+			return ListResponse{}, err
+		}
+		return finishList(cached), nil
 	}
 
 	results := make([]HostInventory, len(nodes))

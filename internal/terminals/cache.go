@@ -193,7 +193,7 @@ func (c *Cache) ReconcileLive(nodeCfg config.NodeConfig, session string, live Ho
 
 // ListCached returns cached inventories for the given enrolled nodes, skipping
 // any entry whose NodeIdentity no longer matches the current NodeConfig.
-func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.Time) ListResponse {
+func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.Time) (ListResponse, error) {
 	reqSess := strings.TrimSpace(session)
 	displaySess := reqSess
 	if displaySess == "" {
@@ -201,13 +201,13 @@ func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.T
 	}
 	unlock, err := persist.LockFile(c.Path + ".lock")
 	if err != nil {
-		return ListResponse{ObservedAt: now.UTC(), Hosts: []HostInventory{}}
+		return ListResponse{}, errors.New("terminal inventory cache unavailable")
 	}
 	defer unlock()
 
 	disk, err := c.readLocked()
 	if err != nil {
-		return ListResponse{ObservedAt: now.UTC(), Hosts: []HostInventory{}}
+		return ListResponse{}, errors.New("terminal inventory cache unavailable")
 	}
 
 	dirty := false
@@ -258,5 +258,5 @@ func (c *Cache) ListCached(nodes []config.NodeConfig, session string, now time.T
 	return ListResponse{
 		ObservedAt: now.UTC(),
 		Hosts:      hosts,
-	}
+	}, nil
 }
