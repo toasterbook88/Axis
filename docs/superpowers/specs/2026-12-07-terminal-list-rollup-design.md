@@ -101,3 +101,38 @@ Verdict: revise
 
 1. Major: default deferred completion logged the result length instead of pane totals. Fixed in 6e67f4d.
 2. Minor: the report appeared after the host array and could be lost when the conversation clipped the response. Fixed in 6e67f4d.
+
+Kind: diff
+Reviewer: fresh-context Codex reviewer A
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 6e67f4d88f49a4094ac5212e3b19671641708d95
+Date: 2026-12-07
+Verdict: revise
+
+1. Major: an empty cached host set the reported age of panes from a different host. Fixed in 177dbb2.
+2. Major: the revised freshness contract needs a recorded independent spec review. Fixed in the spec review record below.
+3. Minor: the payload measurement needed a reproduction command. Fixed in cf6279c.
+
+Kind: diff
+Reviewer: fresh-context Codex reviewer B
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 6e67f4d88f49a4094ac5212e3b19671641708d95
+Date: 2026-12-07
+Verdict: approve-with-changes
+
+1. Major: the recorded review predated the expanded evidence contract. Fixed in the spec review record below.
+2. Minor: the measurement lacked a documented reproduction command. Fixed in cf6279c.
+
+Kind: spec
+Reviewer: fresh-context Codex reviewer of the complete amended contract
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: e9e7619c1a6546fda154b3f671b13be186fdb6b5
+Date: 2026-12-07
+Verdict: approve-with-changes
+
+1. Minor: the list start and the time of the last inventory observation are distinct. Fixed in 1e7c765.
+
+Note: The reviewer exercised both tool entry points, the CLI, cache lock failure, observation timestamps, and the payload fixture.
