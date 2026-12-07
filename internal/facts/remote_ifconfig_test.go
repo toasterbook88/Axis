@@ -43,6 +43,7 @@ printf '%s\n' 'en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500' \
   '    inet 192.0.2.5 netmask invalid' \
   '    inet 192.0.2.6 netmask 0x0' \
   '    inet 192.0.2.7 netmask 255.255.255.255' \
+  '    inet 192.0.2.8 netmask ::ffff:ffff:ff00' \
   '    inet6 2001:db8:abcd::1 prefixlen 64 autoconf' \
   '    inet6 2001:db8::2 prefixlen 129' \
   '    inet6 2001:db8::3' \
@@ -71,6 +72,7 @@ printf '%s\n' 'en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500' \
 				{"en0", "192.0.2.5", ""},
 				{"en0", "192.0.2.6", "0.0.0.0/0"},
 				{"en0", "192.0.2.7", "192.0.2.7/32"},
+				{"en0", "192.0.2.8", ""},
 				{"en0", "2001:db8:abcd::1", "2001:db8:abcd::/64"},
 				{"en0", "2001:db8::2", ""},
 				{"en0", "2001:db8::3", ""},

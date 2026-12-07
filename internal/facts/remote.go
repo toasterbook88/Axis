@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -825,7 +826,11 @@ func ifconfigSubnet(ip net.IP, attrs []string) string {
 			}
 			mask = binary.BigEndian.AppendUint32(nil, uint32(n))
 		} else {
-			mask = net.IPMask(net.ParseIP(value).To4())
+			addr, err := netip.ParseAddr(value)
+			if err != nil || !addr.Is4() {
+				return ""
+			}
+			mask = net.IPMask(addr.AsSlice())
 		}
 	} else {
 		prefix, err := strconv.ParseUint(value, 10, 8)
