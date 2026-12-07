@@ -2,9 +2,12 @@ package facts
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -385,12 +388,20 @@ func (c *RemoteCollector) remotePressureSignal(ctx context.Context, osName strin
 	}
 }
 
+// Prefix each BSD address row with its interface and preserve its netmask or
+// prefixlen. Filter on the address itself so e.g. a global IPv6 address
+// ending in ::1 is retained.
+const ifconfigAddresses = `ifconfig 2>/dev/null | awk '
+/^[^[:space:]]/ { iface=$1; sub(/:$/, "", iface) }
+$1 == "inet" && $2 !~ /^127[.]/ { print iface, $0 }
+$1 == "inet6" && $2 != "::1" && $2 !~ /^fe80:/ { print iface, $0 }
+'`
+
+const remoteAddressCommand = `if command -v ip >/dev/null 2>&1; then ip -o addr show scope global 2>/dev/null || ip addr show scope global | awk '/inet/ {print $2}'; else ` + ifconfigAddresses + `; fi`
+
 func (c *RemoteCollector) remoteAddresses(ctx context.Context) []models.NetworkAddress {
 	var addrs []models.NetworkAddress
-	// Try `ip -o addr` first (outputs: "2: eth0 inet 192.168.1.5/24 ..."), fallback to basic ip/ifconfig
-	cmd := `if command -v ip >/dev/null 2>&1; then ip -o addr show scope global 2>/dev/null || ip addr show scope global | awk '/inet/ {print $2}'; else ifconfig 2>/dev/null | awk '/^[a-z]/ {iface=$1} /inet / && !/127.0.0.1/ {print iface, $2}; /inet6 / && !/::1/ && !/fe80/ {print iface, $2}' | sed 's/://'; fi`
-
-	out, err := c.Exec.Run(ctx, cmd)
+	out, err := c.Exec.Run(ctx, remoteAddressCommand)
 	if err != nil {
 		return addrs
 	}
@@ -752,7 +763,9 @@ func parseRemoteAddrLine(line string) models.NetworkAddress {
 			if i+1 < len(fields) {
 				addrField = fields[i+1]
 			}
-			if i >= 2 {
+			if i == 1 { // interface-prefixed ifconfig row
+				ifName = fields[0]
+			} else if i >= 2 {
 				ifName = strings.TrimSuffix(fields[1], ":")
 			}
 			break
@@ -774,6 +787,10 @@ func parseRemoteAddrLine(line string) models.NetworkAddress {
 		return models.NetworkAddress{}
 	}
 
+	if len(fields) >= 3 && (fields[1] == "inet" || fields[1] == "inet6") && subnet == "" {
+		subnet = ifconfigSubnet(ip, fields[3:])
+	}
+
 	kind := "ipv4"
 	if ip.To4() == nil {
 		kind = "ipv6"
@@ -785,4 +802,40 @@ func parseRemoteAddrLine(line string) models.NetworkAddress {
 		Subnet:     subnet,
 		SpeedClass: classifyInterfaceSpeed(ifName, ip),
 	}
+}
+
+// ifconfigSubnet returns a canonical network only when ifconfig reported
+// a valid mask. A non-contiguous IPv4 mask cannot be represented by a CIDR.
+func ifconfigSubnet(ip net.IP, attrs []string) string {
+	key := "prefixlen"
+	if ip.To4() != nil {
+		key = "netmask"
+	}
+	i := slices.Index(attrs, key)
+	if i < 0 || i+1 == len(attrs) {
+		return ""
+	}
+	value := attrs[i+1]
+	var mask net.IPMask
+	if key == "netmask" {
+		if raw, ok := strings.CutPrefix(strings.ToLower(value), "0x"); ok {
+			n, err := strconv.ParseUint(raw, 16, 32)
+			if err != nil {
+				return ""
+			}
+			mask = binary.BigEndian.AppendUint32(nil, uint32(n))
+		} else {
+			mask = net.IPMask(net.ParseIP(value).To4())
+		}
+	} else {
+		prefix, err := strconv.ParseUint(value, 10, 8)
+		if err != nil {
+			return ""
+		}
+		mask = net.CIDRMask(int(prefix), net.IPv6len*8)
+	}
+	if _, bits := mask.Size(); bits == 0 {
+		return ""
+	}
+	return subnetFromIPNet(&net.IPNet{IP: ip, Mask: mask})
 }
