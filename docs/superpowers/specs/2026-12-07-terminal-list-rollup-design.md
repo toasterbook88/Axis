@@ -28,3 +28,16 @@ The source contract in [the original terminal-awareness design](2026-12-05-axis-
 Use synthetic host names. Exercise mixed host states, missing/unknown status, cached metadata and stale/error observations, zero hosts, an unlabeled pane and independent read/reference counts for both opaque IDs and paths. Check CLI text and JSON, including the local SSH wire shape. Feed a nonempty tool result to formatToolResultSummary and assert the recorded completion quotes the same sentence. Check fleet and node calls in both tool handlers, stable IDs for targeting, and absence of hidden metadata and free-form diagnostics. Verify import tiers and public-boundary checks on tracked candidate files.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context Codex reviewer
+Model: OpenAI
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: d9d0d30d9c54ed46fb457e1da5d7a16375c7ba44
+Date: 2026-12-07
+Verdict: approve-with-changes
+
+1. Major: the completion formatter would report an empty fleet when consuming the proposed output. Fixed in 4efe7d2.
+2. Minor: a session reference may be an opaque ID or a file path. Fixed in 4efe7d2.
+
+Note: The reviewer checked both handlers and independently reproduced the old formatter's zero result. The source declares both reference kinds.
