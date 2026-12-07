@@ -106,7 +106,7 @@ func summarizeList(hosts []HostInventory) ListSummary {
 		case "last_seen":
 			roll.ObservedAt = h.ObservedAt
 			s.Totals.LastSeenPanes += roll.Panes
-			if s.Totals.OldestLastSeen.IsZero() || h.ObservedAt.Before(s.Totals.OldestLastSeen) {
+			if roll.Panes > 0 && (s.Totals.OldestLastSeen.IsZero() || h.ObservedAt.Before(s.Totals.OldestLastSeen)) {
 				s.Totals.OldestLastSeen = h.ObservedAt.UTC()
 			}
 		default:

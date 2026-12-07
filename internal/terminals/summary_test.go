@@ -138,3 +138,20 @@ func TestTerminalListEvidenceClassifiesObservationTime(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalListOldestLastSeenCountsOnlyRowsWithPanes(t *testing.T) {
+	earlier := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	later := earlier.Add(time.Hour)
+	empty := HostInventory{Node: "node-a", HostStatus: HostStatusCached, Stale: true, ObservedAt: earlier}
+	withPane := HostInventory{Node: "node-b", HostStatus: HostStatusCached, Stale: true, ObservedAt: later, Panes: []PaneSummary{{PaneID: "w1:p1"}}}
+	emptyOnly := summarizeList([]HostInventory{empty})
+	if !emptyOnly.Totals.OldestLastSeen.IsZero() || strings.Contains(emptyOnly.Report, "oldest") || !emptyOnly.Hosts[0].ObservedAt.Equal(earlier) {
+		t.Fatalf("cached empty inventory must keep its host timestamp only: %+v", emptyOnly)
+	}
+	for _, rows := range [][]HostInventory{{empty, withPane}, {withPane, empty}} {
+		summary := summarizeList(rows)
+		if !summary.Totals.OldestLastSeen.Equal(later) || !strings.Contains(summary.Report, "1 last-seen pane (oldest "+later.Format(time.RFC3339)+")") {
+			t.Fatalf("oldest pane observation = %v, report = %q", summary.Totals.OldestLastSeen, summary.Report)
+		}
+	}
+}
