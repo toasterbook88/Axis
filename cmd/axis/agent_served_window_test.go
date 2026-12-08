@@ -299,6 +299,16 @@ func TestWindowConfigReadHonorsCancellation(t *testing.T) {
 func TestNamedModelCommandProbesBeforeLauncherCommit(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			fmt.Fprint(w, `{"data":[{"id":"new"}]}`)
+			return
+		case "/props":
+		default:
+			http.NotFound(w, r)
+			return
+		}
+
 		close(entered)
 		select {
 		case <-release:
@@ -338,8 +348,8 @@ func TestNamedModelCommandProbesBeforeLauncherCommit(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if l.currentModelGen() != 1 || a.Model() != "new" {
-		t.Fatal("operator selection did not commit")
+	if l.currentModelGen() != 1 || a.Model() != "new" || a.MaxTokens() != 7168 {
+		t.Fatalf("operator commit generation=%d model=%q usable=%d", l.currentModelGen(), a.Model(), a.MaxTokens())
 	}
 }
 
