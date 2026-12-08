@@ -2,6 +2,10 @@ package agent
 
 import (
 	"io"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/toasterbook88/axis/internal/chat"
 	"testing"
 )
 
@@ -53,6 +57,37 @@ func TestBudgetUsesSmallestKnownWindow(t *testing.T) {
 				t.Fatalf("budget = (%d, %d), want (%d, %d)", b, u, tc.wantB, tc.wantU)
 			}
 		})
+	}
+}
+
+func TestFollowModelWindowTracksTheServedWindow(t *testing.T) {
+	a := New(Config{
+		Backend:           noopChatBackend{},
+		MaxTurns:          1,
+		MaxTokens:         32768,
+		ContextWindow:     131072,
+		FollowModelWindow: true,
+		Output:            io.Discard,
+		ToolContext:       NewToolContext(&RuntimeView{}, nil),
+	})
+	b, u := a.budget()
+	if b != 131072 || u != 131072-4096 {
+		t.Fatalf("budget = (%d, %d), want (131072, %d)", b, u, 131072-4096)
+	}
+	a.SetBackend(noopChatBackend{}, BackendLocal, 8192)
+	if b, _ = a.budget(); b != 8192 {
+		t.Fatalf("after switch B = %d, want 8192", b)
+	}
+	a.SetBackend(noopChatBackend{}, BackendLocal, 65536)
+	if b, _ = a.budget(); b != 65536 {
+		t.Fatalf("after larger switch B = %d, want 65536", b)
+	}
+}
+
+func TestExplicitMaxTokensStaysACeiling(t *testing.T) {
+	a := newBudgetAgent(8192, 131072)
+	if b, _ := a.budget(); b != 8192 {
+		t.Fatalf("B = %d, want the explicit ceiling 8192", b)
 	}
 }
 
@@ -111,4 +146,61 @@ func TestEstimateFactorRatchetsAndIsCapped(t *testing.T) {
 	if k := a.estimateFactor(); k != 1.4 {
 		t.Fatalf("k = %v after absurd ratio, want 1.4", k)
 	}
+}
+
+// The parent and each new child share the registry's startup byte limit even
+// as the history budget follows larger and smaller bindings.
+func TestWindowSwitchKeepsToolResultCap(t *testing.T) {
+	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 4096, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
+	payload := strings.Repeat("中文", 8192)
+	check := func(subject *Agent, wantRaw int) {
+		t.Helper()
+		if got, _ := subject.budget(); got != wantRaw {
+			t.Fatalf("raw budget=%d want %d", got, wantRaw)
+		}
+		subject.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "fixture", Content: payload})
+		messages := subject.conv.Messages()
+		kept := messages[len(messages)-1].Content
+		limit := subject.tools.toolSearchCapBytes()
+		if limit != 4096 || len(kept) > limit || len(kept) < limit-10 || !utf8.ValidString(kept) || !strings.Contains(kept, "truncated: tool output was") {
+			t.Fatalf("result=%d bytes, registry=%d", len(kept), limit)
+		}
+	}
+	for _, window := range []int{131072, 8192, 1024, 65536} {
+		a.SetBackend(noopChatBackend{}, BackendLocal, window)
+		check(a, window)
+		child := a.buildChildAgent(childSpec{MaxTurns: 1})
+		check(child, window)
+		child.sessionCancel()
+	}
+}
+
+// A spawned child must capture the request budget associated with its own backend.
+func TestWindowSwitchChildSnapshot(t *testing.T) {
+	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 32768, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
+	large, small := &budgetIdentity{window: 131072}, &budgetIdentity{window: 8192}
+	a.SetBackend(large, BackendLocal, large.window)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			a.SetBackend(small, BackendLocal, small.window)
+			a.SetBackend(large, BackendLocal, large.window)
+		}
+	}()
+	for range 32 {
+		child := a.buildChildAgent(childSpec{MaxTurns: 1})
+		backend, _, bud := child.backendState()
+		raw, _ := child.limitsOf(bud)
+		if raw != backend.(*budgetIdentity).window {
+			t.Fatalf("child got %d for backend %+v", raw, backend)
+		}
+		child.sessionCancel()
+	}
+	<-done
+}
+
+type budgetIdentity struct {
+	noopChatBackend
+	window int
 }

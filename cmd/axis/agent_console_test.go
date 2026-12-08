@@ -940,7 +940,7 @@ func TestConsoleModelPickerInstallsOverlayAndSwitches(t *testing.T) {
 	l := newConsoleLauncher(nil, time.Minute, consoleClock)
 	l.prog = rec
 	l.loader = func(context.Context) (*runtimectx.Context, error) { return rt, nil }
-	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"})
+	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"}, nil)
 
 	doneCh := make(chan tea.Msg, 1)
 	go func() {
@@ -986,7 +986,7 @@ func TestConsoleModelPickerCancelKeepsModel(t *testing.T) {
 	l := newConsoleLauncher(nil, time.Minute, consoleClock)
 	l.prog = rec
 	l.loader = func(context.Context) (*runtimectx.Context, error) { return rt, nil }
-	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"})
+	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"}, nil)
 
 	doneCh := make(chan tea.Msg, 1)
 	go func() {
@@ -1112,7 +1112,7 @@ func TestConsoleModelPickerCancelDuringCatalogLoad(t *testing.T) {
 		<-release
 		return rt, nil
 	}
-	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"})
+	l.modelSwitch = consoleModelSwitch(a, l.loader, ModelChoice{Model: "granite3.1-moe:1b"}, nil)
 
 	doneCh := make(chan tea.Msg, 1)
 	go func() {

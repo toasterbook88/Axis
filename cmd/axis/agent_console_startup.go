@@ -88,6 +88,7 @@ type agentStartupInputs struct {
 	model, role, provider, cloudModel, cheapModel string
 	systemMsg                                     string
 	maxTurns, maxTokens                           int
+	followModelWindow                             bool
 	timeout                                       time.Duration
 	autoApprove                                   bool
 	autonomy                                      string

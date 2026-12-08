@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -116,10 +115,7 @@ func (l *consoleLauncher) bind(a *agent.Agent, mcpReg *mcpclient.Registry, targe
 		run = a.RunWithSinks
 		safety = a.SafetyGate()
 	}
-	switcher := consoleModelSwitch(a, loader, target)
-	modelSwitch := func(choice ModelChoice, out io.Writer) error {
-		return l.commitOperatorModel(func() error { return switcher(choice, out) })
-	}
+	modelSwitch := consoleModelSwitch(a, loader, target, l.commitOperatorModel)
 	skillEffect := func(ctx context.Context, _ console.TurnID, command string, out io.Writer) error {
 		if a == nil {
 			return fmt.Errorf("agent is not available in this console")
@@ -134,7 +130,7 @@ func (l *consoleLauncher) bind(a *agent.Agent, mcpReg *mcpclient.Registry, targe
 		mcpRegistry = func() *mcpclient.Registry { return mcpReg }
 		mcpAction = consoleMCPAction(mcpReg)
 	}
-	slash := l.guardModelSlash(consoleSlashRunner(a, mcpReg, target, loader))
+	slash := consoleSlashRunner(a, mcpReg, target, loader, l.commitOperatorModel)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -171,30 +167,9 @@ func consoleMCPAction(mcpReg *mcpclient.Registry) func(server, action string, ou
 	}
 }
 
-// guardModelSlash routes `/model <name>` through the operator commit so a
-// slower startup resolution can never overwrite it. Other commands pass
-// straight through.
-func (l *consoleLauncher) guardModelSlash(base func(string) (string, error)) func(string) (string, error) {
-	return func(line string) (string, error) {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "/model") {
-			return base(line)
-		}
-		var out string
-		err := l.commitOperatorModel(func() error {
-			var err error
-			out, err = base(line)
-			return err
-		})
-		return out, err
-	}
-}
-
 // commitOperatorModel runs an operator model switch under l.modelMu. A
 // successful switch retires any in-flight startup resolution (modelGen++) and
-// marks the model ready, which also lifts a "no model" state. modelMu is held
-// across routing on purpose: it is never taken by the UI loop, only by model
-// switches and the startup job, and serializing those is the point.
+// marks the model ready, which also lifts a "no model" state. Routing and probing finish before this commit.
 func (l *consoleLauncher) commitOperatorModel(apply func() error) error {
 	err := func() error {
 		l.modelMu.Lock()
@@ -251,8 +226,8 @@ func (l *consoleLauncher) startupTunnelInstall(gen uint64) func(func()) {
 // is the one place a model change reaches the agent, shared by /model
 // (applyModelChoice) and background startup resolution: guarded runners are
 // rebuilt so OwnerLabel provenance tracks the live model.
-func bindAgentModelChoice(a *agent.Agent, choice ModelChoice, backend agent.ChatBackend, loader func(context.Context) (*runtimectx.Context, error)) {
-	a.SetBackend(backend, choice.SecurityClass, choice.ContextWindow)
+func bindAgentModelChoice(a *agent.Agent, choice ModelChoice, backend agent.ChatBackend, loader func(context.Context) (*runtimectx.Context, error), window int) {
+	a.SetBackend(backend, choice.SecurityClass, window)
 	a.SetModel(choice.Model)
 	a.SetSessionLogTarget(choice)
 	a.SetRunShell(guardedAgentShellRunner(choice.Model, loader))

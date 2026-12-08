@@ -26,13 +26,25 @@ func switchAgentToModelChoice(session *agentREPLSession, choice ModelChoice) err
 	if err != nil {
 		return err
 	}
-	if err := applyModelChoice(session, routed); err != nil {
+	window := modelWindowLimit(context.Background(), routed, rt, session.Agent.ConfiguredTokenLimit())
+	apply := func() error {
+		if err := applyModelChoice(session, routed, window); err != nil {
+			return err
+		}
+		installModelTunnel(tunnel)
+		return nil
+	}
+	if session.commitModel != nil {
+		err = session.commitModel(apply)
+	} else {
+		err = apply()
+	}
+	if err != nil {
 		if tunnel != nil {
 			tunnel()
 		}
 		return err
 	}
-	installModelTunnel(tunnel)
 	return nil
 }
 

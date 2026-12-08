@@ -15,7 +15,7 @@ func TestConsoleExitCommandsQuitBeforeAndAfterStartup(t *testing.T) {
 				l := newConsoleLauncher(nil, time.Minute, consoleClock)
 				l.pending = pending
 				l.prog = &capture{}
-				l.slash = consoleSlashRunner(nil, nil, ModelChoice{})
+				l.slash = consoleSlashRunner(nil, nil, ModelChoice{}, nil, nil)
 				msg := l.submit(context.Background())(1, line)()
 				if _, ok := msg.(tea.QuitMsg); !ok {
 					t.Fatalf("%q returned %T, want tea.QuitMsg (pending=%t)", line, msg, pending)

@@ -32,13 +32,16 @@ func (a *Agent) MaxTokens() int {
 	return u
 }
 
+// ConfiguredTokenLimit is the normalized, immutable limit supplied at startup.
+func (a *Agent) ConfiguredTokenLimit() int { return a.maxTokens }
+
 // MCPRegistry returns the connected MCP client registry.
 func (a *Agent) MCPRegistry() *mcpclient.Registry {
 	return a.mcpRegistry
 }
 
 // SetBackend changes the active LLM backend, its trust classification and
-// its served context window (0 = unknown). All change under one write lock
+// its effective context limit (0 = unknown). All change under one write lock
 // so readers never observe a backend paired with the previous backend's
 // classification or budget. The window and estimate factor learned from the
 // previous backend are dropped.
@@ -48,6 +51,9 @@ func (a *Agent) SetBackend(client ChatBackend, securityClass BackendSecurityClas
 	a.client = client
 	a.securityClass = securityClass
 	a.bud = budgetState{targetWindow: max(0, contextWindow), gen: a.bud.gen + 1, warned: a.bud.warned}
+	if a.followModelWindow && a.conv != nil {
+		a.conv.SetTokenBudget(historyLimit(a.maxTokens, contextWindow, true))
+	}
 }
 
 // Backend returns the active LLM backend.

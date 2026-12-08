@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"sync"
 )
@@ -50,13 +51,36 @@ type Message struct {
 type Conversation struct {
 	mu       sync.RWMutex
 	messages []Message
+	entryCap int // immutable byte limit shared with the tool registry
 	maxChars int // approximate token budget expressed as chars (4 chars ≈ 1 token)
 }
 
 // NewConversation creates a conversation with an approximate token limit.
 // A limit of 0 disables truncation.
 func NewConversation(maxTokens int) *Conversation {
-	return &Conversation{maxChars: maxTokens * 4}
+	return &Conversation{maxChars: historyChars(maxTokens), entryCap: ToolResultCap(maxTokens)}
+}
+
+func historyChars(tokens int) int {
+	if tokens <= 0 {
+		return 0
+	}
+	if tokens > math.MaxInt/4 {
+		return math.MaxInt
+	}
+	return tokens * 4
+}
+
+// SetTokenBudget changes the approximate token limit. The next append compacts
+// to the new cap. A non-positive limit is ignored so a missing window cannot
+// disable truncation.
+func (c *Conversation) SetTokenBudget(maxTokens int) {
+	if c == nil || maxTokens <= 0 {
+		return
+	}
+	c.mu.Lock()
+	c.maxChars = historyChars(maxTokens)
+	c.mu.Unlock()
 }
 
 // Append adds a message and compacts older tool-result payloads when the

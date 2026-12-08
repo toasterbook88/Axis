@@ -64,10 +64,13 @@ type Agent struct {
 	scopeRefused []string
 	maxTurns     int
 	maxTokens    int
-	verbose      bool
-	dryRun       bool
-	toolContext  *ToolContext
-	model        string
+	// followModelWindow is set when the operator did not pass --max-tokens.
+	// The request ceiling and the conversation cap then track the served window.
+	followModelWindow bool
+	verbose           bool
+	dryRun            bool
+	toolContext       *ToolContext
+	model             string
 	// sessionSummary is the cluster summary taken when the agent was built.
 	// It is sent with each user message, not in the system prompt.
 	sessionSummary string
@@ -185,6 +188,7 @@ func New(cfg Config) *Agent {
 		client = chat.NewClient(cfg.Endpoint, cfg.Model)
 	}
 	conv := chat.NewConversation(cfg.MaxTokens)
+	conv.SetTokenBudget(historyLimit(cfg.MaxTokens, cfg.ContextWindow, cfg.FollowModelWindow))
 
 	// Build system prompt.
 	// The session-start cluster summary (free RAM changes every session) goes
@@ -278,6 +282,7 @@ func New(cfg Config) *Agent {
 		output:                  cfg.Output,
 		maxTurns:                cfg.MaxTurns,
 		maxTokens:               cfg.MaxTokens,
+		followModelWindow:       cfg.FollowModelWindow,
 		verbose:                 cfg.Verbose,
 		dryRun:                  cfg.DryRun,
 		toolContext:             tc,

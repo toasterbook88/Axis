@@ -239,7 +239,7 @@ func isPrivateLAN(ip netip.Addr) bool {
 	return b[0]&0xfe == 0xfc
 }
 
-func applyModelChoice(session *agentREPLSession, choice ModelChoice) error {
+func applyModelChoice(session *agentREPLSession, choice ModelChoice, window int) error {
 	opts, err := cloudOptsForTarget(context.Background(), session.Runtime, &choice)
 	if err != nil {
 		return err
@@ -250,7 +250,7 @@ func applyModelChoice(session *agentREPLSession, choice ModelChoice) error {
 	}
 	// Also refreshes guarded runners so OwnerLabel provenance tracks the live
 	// model after /model (Layer 4 contract — not the startup-captured name).
-	bindAgentModelChoice(session.Agent, choice, backend, session.Runtime)
+	bindAgentModelChoice(session.Agent, choice, backend, session.Runtime, window)
 	session.ActiveTarget = choice
 	errW := session.ErrOut
 	switch choice.Protocol {

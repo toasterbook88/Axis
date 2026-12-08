@@ -16,8 +16,9 @@ type Config struct {
 	Model                   string               // Ollama model name
 	Backend                 ChatBackend          // Optional custom backend override
 	MaxTurns                int                  // Maximum agent loop iterations (default: 10)
-	MaxTokens               int                  // Conversation token budget (default: 32768)
-	ContextWindow           int                  // Served context of the active model in tokens; 0 = unknown
+	MaxTokens               int                  // Conversation token budget (default: 32768). An explicit --max-tokens stays a ceiling.
+	ContextWindow           int                  // Effective window limit for the binding in tokens; 0 = unknown
+	FollowModelWindow       bool                 // When --max-tokens was omitted, the ceiling is the served window.
 	AutoApprove             bool                 // Auto-approve safe commands (score < 70)
 	Autonomy                AutonomyMode         // Autonomy mode: cluster, default, edit, or full (controls tool scope and auto-approval)
 	EagerTools              []string             // Optional allowlist of permitted tool names kept eager in Defs()

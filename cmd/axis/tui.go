@@ -59,12 +59,13 @@ Examples:
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			a, err := runAgentConsoleStartup(ctx, agentStartupInputs{
-				model:     model,
-				provider:  "auto",
-				maxTurns:  25,
-				maxTokens: 32768,
-				timeout:   5 * time.Minute,
-				autonomy:  autonomy,
+				model:             model,
+				provider:          "auto",
+				maxTurns:          25,
+				maxTokens:         defaultAgentMaxTokens,
+				followModelWindow: true,
+				timeout:           5 * time.Minute,
+				autonomy:          autonomy,
 				// The workspace owns the screen; nothing may write to it
 				// outside the renderer.
 				out:     io.Discard,

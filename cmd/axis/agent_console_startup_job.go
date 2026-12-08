@@ -346,7 +346,8 @@ func (j *consoleStartupJob) buildAgent(ctx context.Context, rt *runtimectx.Conte
 		Backend:                 backend,
 		MaxTurns:                j.in.maxTurns,
 		MaxTokens:               j.in.maxTokens,
-		ContextWindow:           target.ContextWindow,
+		ContextWindow:           modelWindowLimit(ctx, target, rt, j.in.maxTokens),
+		FollowModelWindow:       j.in.followModelWindow,
 		AutoApprove:             j.in.autoApprove,
 		Autonomy:                agent.AutonomyMode(j.in.autonomy),
 		EagerTools:              j.in.eagerTools,
@@ -417,6 +418,13 @@ func (j *consoleStartupJob) resolveModel(ctx context.Context, a *agent.Agent, rt
 	down := err == nil && res.Readiness == modelDown
 	j.startupNotes(notes.String(), down, res.ActiveTarget)
 
+	window := 0
+	if err == nil && !down && gen == j.launcher.currentModelGen() {
+		window = modelWindowLimit(ctx, res.ActiveTarget, rt, a.ConfiguredTokenLimit())
+	}
+	if j.stopped(ctx) {
+		return
+	}
 	// Decide and report under modelMu, so an operator switch is either
 	// fully before this (and wins) or fully after (and its Ready follows).
 	j.launcher.finishStartupModel(gen, func(current bool) {
@@ -434,7 +442,7 @@ func (j *consoleStartupJob) resolveModel(ctx context.Context, a *agent.Agent, rt
 			installModelTunnel(nil)
 			j.settleNoModel()
 		default:
-			bindAgentModelChoice(a, res.ActiveTarget, res.Backend, j.loader)
+			bindAgentModelChoice(a, res.ActiveTarget, res.Backend, j.loader, window)
 			j.settleModel(console.ModelReady, startupModelLine(res.ActiveTarget, res.Readiness))
 		}
 	})

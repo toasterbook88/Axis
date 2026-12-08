@@ -301,7 +301,7 @@ func TestConsoleSlashRunnerHonorsInjectedRuntimeLoader(t *testing.T) {
 		}, nil
 	}
 
-	slash := consoleSlashRunner(nil, nil, ModelChoice{}, mockLiveLoader)
+	slash := consoleSlashRunner(nil, nil, ModelChoice{}, mockLiveLoader, nil)
 	out, err := slash("/facts")
 	if err != nil {
 		t.Fatalf("slash /facts: %v", err)
