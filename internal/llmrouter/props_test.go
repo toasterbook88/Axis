@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,5 +309,38 @@ func TestConfiguredContextKeyFileAndEnvironmentOrder(t *testing.T) {
 		if got != 8192 || incomplete {
 			t.Errorf("window=%d incomplete=%t", got, incomplete)
 		}
+	}
+}
+
+func TestConfiguredContextEquivalentIPv6Deployments(t *testing.T) {
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	var hits atomic.Int32
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, propsBody(131072))
+	}))
+	up.Listener.Close()
+	up.Listener = listener
+	up.Start()
+	defer up.Close()
+	expanded := strings.Replace(up.URL, "[::1]", "[0:0:0:0:0:0:0:1]", 1)
+	for _, tc := range []struct {
+		name, secondModel string
+		window            int
+		incomplete        bool
+		hits              int32
+	}{{"one identity", "openai/a", 131072, false, 1}, {"two identities", "openai/b", 0, true, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits.Store(0)
+			hub := namedHub(t, nil, entry("m", "openai/a", up.URL+"/v1", nil), entry("m", tc.secondModel, expanded, nil))
+			b := hubBackend("hub", hub)
+			n, incomplete := llmrouter.ConfiguredContext(t.Context(), b, nil, "m")
+			if n != tc.window || incomplete != tc.incomplete || hits.Load() != tc.hits {
+				t.Fatalf("window=%d incomplete=%t props requests=%d", n, incomplete, hits.Load())
+			}
+		})
 	}
 }

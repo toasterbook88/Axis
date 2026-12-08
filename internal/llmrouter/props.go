@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -41,6 +42,31 @@ func metadataRoot(baseURL string) string {
 	path := strings.TrimSuffix(strings.TrimRight(u.EscapedPath(), "/"), "/v1")
 	u.Host, u.Path, u.RawPath = host, "", ""
 	return u.String() + path
+}
+
+// deploymentIdentity compares literal addresses numerically. Keep the
+// configured URL spelling for the actual request, including its Host header.
+func deploymentIdentity(root string) string {
+	u, err := url.Parse(root)
+	if err != nil {
+		return root
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil {
+		return root
+	}
+	if ip.Zone() == "" {
+		ip = ip.Unmap()
+	}
+	host := ip.String()
+	if ip.Is6() {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" {
+		host += ":" + port
+	}
+	u.Host = host
+	return u.String()
 }
 
 // Read one extra byte so a valid JSON prefix of an oversized response
@@ -125,31 +151,34 @@ func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *con
 	// Only the exact group is eligible. Other groups can still reveal that
 	// an eligible /props URL serves more than one forwarded model.
 	identities := map[string]string{}
-	eligible := map[string]bool{}
+	eligible := map[string]string{} // identity to a reported URL
 	for _, raw := range listing.Data {
 		if ctx.Err() != nil {
 			return 0, true
 		}
 		alias, dep := windowDeployment(raw)
 		root := metadataRoot(dep.apiBase)
+		id := deploymentIdentity(root)
 		if alias == model {
-			eligible[root] = true
+			if previous, ok := eligible[id]; !ok || root < previous {
+				eligible[id] = root
+			}
 		}
-		if previous, ok := identities[root]; ok && previous != dep.model {
-			identities[root] = "" // ambiguous, even if a later row repeats one ID
+		if previous, ok := identities[id]; ok && previous != dep.model {
+			identities[id] = "" // ambiguous, even if a later row repeats one ID
 		} else {
-			identities[root] = dep.model
+			identities[id] = dep.model
 		}
 	}
-	for _, root := range slices.Sorted(maps.Keys(eligible)) {
+	for _, id := range slices.Sorted(maps.Keys(eligible)) {
 		if ctx.Err() != nil {
 			return window, true
 		}
-		if root == "" || identities[root] == "" {
+		if id == "" || identities[id] == "" {
 			incompleteRoute = true
 			continue
 		}
-		n := propsContext(ctx, root, "")
+		n := propsContext(ctx, eligible[id], "")
 		if n == 0 {
 			incompleteRoute = true
 		} else if window == 0 || n < window {
