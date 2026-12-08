@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -44,26 +45,31 @@ func metadataRoot(baseURL string) string {
 	return u.String() + path
 }
 
-// deploymentIdentity compares literal addresses numerically. Keep the
+// deploymentIdentity compares ports and literal addresses numerically. Keep the
 // configured URL spelling for the actual request, including its Host header.
 func deploymentIdentity(root string) string {
 	u, err := url.Parse(root)
 	if err != nil {
 		return root
 	}
-	ip, err := netip.ParseAddr(u.Hostname())
-	if err != nil {
-		return root
-	}
-	if ip.Zone() == "" {
-		ip = ip.Unmap()
-	}
-	host := ip.String()
-	if ip.Is6() {
-		host = "[" + host + "]"
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() == "" {
+			ip = ip.Unmap()
+		}
+		host = ip.String()
+		if ip.Is6() {
+			host = "[" + host + "]"
+		}
 	}
 	if port := u.Port(); port != "" {
-		host += ":" + port
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return ""
+		}
+		if !(u.Scheme == "http" && n == 80 || u.Scheme == "https" && n == 443) {
+			host += ":" + strconv.FormatUint(n, 10)
+		}
 	}
 	u.Host = host
 	return u.String()

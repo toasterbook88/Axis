@@ -327,6 +327,26 @@ func TestConfiguredContextEquivalentIPv6Deployments(t *testing.T) {
 	up.Start()
 	defer up.Close()
 	expanded := strings.Replace(up.URL, "[::1]", "[0:0:0:0:0:0:0:1]", 1)
+	checkEquivalentDeploymentURLs(t, up.URL, expanded, &hits)
+}
+
+func TestConfiguredContextEquivalentPortDeployments(t *testing.T) {
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, propsBody(131072))
+	}))
+	defer up.Close()
+	host, port, err := net.SplitHostPort(up.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	padded := "http://" + net.JoinHostPort(host, "0"+port)
+	checkEquivalentDeploymentURLs(t, up.URL, padded, &hits)
+}
+
+func checkEquivalentDeploymentURLs(t *testing.T, first, second string, hits *atomic.Int32) {
+	t.Helper()
 	for _, tc := range []struct {
 		name, secondModel string
 		window            int
@@ -335,7 +355,7 @@ func TestConfiguredContextEquivalentIPv6Deployments(t *testing.T) {
 	}{{"one identity", "openai/a", 131072, false, 1}, {"two identities", "openai/b", 0, true, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits.Store(0)
-			hub := namedHub(t, nil, entry("m", "openai/a", up.URL+"/v1", nil), entry("m", tc.secondModel, expanded, nil))
+			hub := namedHub(t, nil, entry("m", "openai/a", first+"/v1", nil), entry("m", tc.secondModel, second, nil))
 			b := hubBackend("hub", hub)
 			n, incomplete := llmrouter.ConfiguredContext(t.Context(), b, nil, "m")
 			if n != tc.window || incomplete != tc.incomplete || hits.Load() != tc.hits {
