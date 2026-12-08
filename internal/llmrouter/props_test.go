@@ -364,3 +364,17 @@ func checkEquivalentDeploymentURLs(t *testing.T, first, second string, hits *ato
 		})
 	}
 }
+
+func TestSameMetadataEndpointKeepsServicePrefixAndOrigin(t *testing.T) {
+	const base = "http://gateway.example/service"
+	for _, endpoint := range []string{base, base + "/v1", base + "/v1/"} {
+		if !llmrouter.SameMetadataEndpoint(base, endpoint) {
+			t.Errorf("%s should match %s", endpoint, base)
+		}
+	}
+	for _, endpoint := range []string{"https://gateway.example/service/v1", "http://gateway.example:81/service", "http://peer.example/service", "http://gateway.example/Service/v1", "http://gateway.example/v1", base + "/extra/v1", base + "/v1?view=fixture", ""} {
+		if llmrouter.SameMetadataEndpoint(base, endpoint) {
+			t.Errorf("%s must not match %s", endpoint, base)
+		}
+	}
+}

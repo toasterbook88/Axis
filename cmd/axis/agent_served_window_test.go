@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -394,5 +396,50 @@ func TestMaxTokensHelpExplainsPartialGroup(t *testing.T) {
 	usage := agentCmd().Flags().Lookup("max-tokens").Usage
 	if !strings.Contains(usage, "incomplete model group") || !strings.Contains(usage, "explicit limit at 32768") {
 		t.Fatalf("missing incomplete-group flag behavior: %s", usage)
+	}
+}
+
+func TestRoleBindingAcceptsEquivalentAdvertisedEndpoint(t *testing.T) {
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := "http://" + hostname + ":18471/service"
+	var metadata []string
+	oldPath, oldTransport := inferenceAIPathFn, http.DefaultTransport
+	defer func() { inferenceAIPathFn, http.DefaultTransport = oldPath, oldTransport }()
+	path := filepath.Join(t.TempDir(), "ai.yaml")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("backends:\n  - name: service\n    kind: openai-compatible\n    base_url: %s/v1\n    advertise_url: %s\nroles:\n  default:\n    prefer: [service]\n    model: fixture\n", root, root)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inferenceAIPathFn = func() string { return path }
+	http.DefaultTransport = explicitModelTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/service/v1/models":
+			body = `{"data":[{"id":"fixture"}]}`
+		case "/service/model/info":
+			metadata = append(metadata, req.URL.Path)
+			body = `{"data":[{"model_name":"fixture","litellm_params":{"model":"openai/fixture","api_base":"http://up.example/v1"}}]}`
+		case "/props":
+			metadata = append(metadata, req.URL.Path)
+			body = `{"default_generation_settings":{"n_ctx":8192}}`
+		default:
+			return nil, fmt.Errorf("unexpected fixture path %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	rows := modelChoicesFromAIConfig(nil)
+	if len(rows) != 1 || rows[0].Disabled || rows[0].Endpoint != root {
+		t.Fatalf("unable to select advertised endpoint, rows=%d", len(rows))
+	}
+	a := agent.New(agent.Config{MaxTokens: 65536, Output: io.Discard})
+	sess := &agentREPLSession{Agent: a, ErrOut: io.Discard}
+	if err := switchAgentToModelChoice(sess, rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("selected advertised URL=true metadata=%v usable=%d", metadata, a.MaxTokens())
+	if a.MaxTokens() != 7168 {
+		t.Fatalf("usable=%d want=7168", a.MaxTokens())
 	}
 }

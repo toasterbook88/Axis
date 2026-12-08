@@ -75,6 +75,13 @@ func deploymentIdentity(root string) string {
 	return u.String()
 }
 
+// SameMetadataEndpoint compares configured and bound endpoints, preserving the
+// origin and service path while accepting the optional final OpenAI /v1.
+func SameMetadataEndpoint(a, b string) bool {
+	first := deploymentIdentity(metadataRoot(a))
+	return first != "" && first == deploymentIdentity(metadataRoot(b))
+}
+
 // Read one extra byte so a valid JSON prefix of an oversized response
 // cannot be mistaken for a complete measurement.
 func metadataGet(ctx context.Context, endpoint, key string) ([]byte, error) {

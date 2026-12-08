@@ -69,10 +69,10 @@ func probeModelWindow(ctx context.Context, target ModelChoice, nodes *config.Con
 		if !ok || (target.ConfiguredBackendKind != "" && target.ConfiguredBackendKind != b.Kind) {
 			return config.AIBackendConfig{}, errors.New("backend configuration changed")
 		}
-		selected := strings.TrimRight(chooseAICatalogEndpoint(b, nodes), "/")
+		selected := chooseAICatalogEndpoint(b, nodes)
 		// Advertised URLs belong to peers. A key for the private base is never
 		// sent to that address, even if its hostname resolves on this machine.
-		if selected == "" || selected != strings.TrimRight(target.Endpoint, "/") || selected != strings.TrimRight(b.BaseURL, "/") {
+		if !llmrouter.SameMetadataEndpoint(selected, target.Endpoint) || !llmrouter.SameMetadataEndpoint(selected, b.BaseURL) {
 			return config.AIBackendConfig{}, errors.New("bound endpoint is not the configured base")
 		}
 		return b, nil
