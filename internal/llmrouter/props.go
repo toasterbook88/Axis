@@ -78,8 +78,13 @@ func deploymentIdentity(root string) string {
 // SameMetadataEndpoint compares configured and bound endpoints, preserving the
 // origin and service path while accepting the optional final OpenAI /v1.
 func SameMetadataEndpoint(a, b string) bool {
-	first := deploymentIdentity(metadataRoot(a))
-	return first != "" && first == deploymentIdentity(metadataRoot(b))
+	// Preserve the HTTP Host header spelling. Two virtual hosts can serve
+	// different windows even when their addresses map to the same TCP socket.
+	withoutVersion := func(raw string) string {
+		return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), "/"), "/v1")
+	}
+	return withoutVersion(a) == withoutVersion(b) && metadataRoot(a) != "" && metadataRoot(b) != ""
+
 }
 
 // Read one extra byte so a valid JSON prefix of an oversized response

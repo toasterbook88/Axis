@@ -377,4 +377,11 @@ func TestSameMetadataEndpointKeepsServicePrefixAndOrigin(t *testing.T) {
 			t.Errorf("%s must not match %s", endpoint, base)
 		}
 	}
+	if llmrouter.SameMetadataEndpoint("http://127.0.0.1:8000/service/v1", "http://[::ffff:127.0.0.1]:8000/service") {
+		t.Fatal("IPv4-mapped spelling changes the HTTP Host header")
+	}
+	if llmrouter.SameMetadataEndpoint(base, "http://gateway.example:80/service/v1") {
+		t.Fatal("explicit port changes HTTP authority")
+	}
+
 }
