@@ -31,3 +31,68 @@ The existing catalog reads llama.cpp's reported serving configuration, which is 
 Use protocol fixtures through the normal startup and model-bind paths. Cover a single window, both orders of 131072 and 8192, both orders for one failed deployment plus each of those windows, absent api_base, no matching exact name, unknown-only, direct endpoint, and a smaller catalog cap. Check status and resizing for a larger and smaller window, known to unknown, explicit 32768, and an explicit lower ceiling. For an unchanged alias, change its reported window and replace an eligible deployment between binds. Test missing config, remote-hub addressing, endpoint mismatch, bounded/cancelled probes, credential separation, oversized window arithmetic, and detached generation behavior. Add fixtures for conflicting forwarded model names at a shared URL, exact vs tag-alias duplicates, and malformed catalog-only evidence. Verify that a large multibyte tool result is capped to the same bytes before and after increasing and decreasing history limits, in parent and child conversations. Test explicit zero and a negative value with a large observation. With --max-tokens=65536 and a 131072 catalog value, an unobserved direct target keeps 65536 while a hub with one 131072 deployment and a missing api_base yields 32768. Also test a hub returning HTTP 500. A 401 or 500 listing response must keep the fallback even if the gateway advertises 131072 at /props. Test prefix handling for root, /v1 and /service/v1, generation-consistent child inheritance when switching, and a delayed console binding on resumed history. Run the affected package suites and focused race tests.
 
 ## Review
+
+Kind: spec
+Reviewer: independent specification reviewer
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 80a6fa18b6f5b996c88b9a187dfe4cdc5d9e16fe
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: distinguish forwarded models behind a shared endpoint. Fixed in 6b101bbb.
+2. Major: a catalog snapshot cannot establish a larger window by itself. Fixed in 6b101bbb.
+3. Minor: test that tool registration and conversation truncation agree after switches. Fixed in 6b101bbb.
+
+Kind: spec
+Reviewer: independent specification reviewer
+Model: Anthropic Claude Opus 5.5
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 80a6fa18b6f5b996c88b9a187dfe4cdc5d9e16fe
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: explain the fallback cap on explicit flags. Fixed in 6b101bbb.
+2. Major: specify resume ordering, tool entry caps and retained history after a bind. Fixed in 6b101bbb.
+3. Minor: define the metadata URL under a path prefix. Fixed in 6b101bbb.
+4. Minor: correct the baseline problem statement. Fixed in 6b101bbb.
+5. Minor: cover child inheritance and failed hub listing in validation. Fixed in 6b101bbb.
+
+Questions:
+- Does the metadata endpoint retain the API version segment? Verified: the design uses the documented server-level properties endpoint and preserves its mounting prefix.
+- Is model-info configuration sufficient evidence of a served window? Verified: the research and alternatives sections distinguish per-deployment input configuration from runtime serving properties.
+- Can an unqualified observation identify differently named models at a shared address? Verified: the design counts that address as unknown.
+- What bounds a selection? Verified: the design specifies a shared two-second deadline.
+- Can model-switch metadata use a caller context? Verified: startup has a caller context and ordinary REPL selection uses the fixed deadline.
+- Does redirect handling include port changes? Verified: all metadata redirects are disabled by the design.
+- What happens after both the direct listing and properties are unavailable? Verified: a 404 or 405 at the listing permits the direct-target policy, including retaining an explicit larger ceiling.
+
+Kind: spec
+Reviewer: independent revised specification reviewer
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 6b101bbb0991ad2c7f5888e1102bcc0c6907f6ea
+Date: 2026-12-08
+Verdict: approve-with-changes
+
+1. Minor: pair the 65536 explicit ceiling test for an unmeasured direct binding and an incompletely measured hub. Fixed in dd014495.
+
+Kind: spec
+Reviewer: independent specification reviewer
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: a394d7d24e1a00965d5c2f2ad0e3151de29126ee
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: qualify the coverage of the minimum on cross-group fallback. Fixed in dd014495.
+2. Minor: define nonpositive explicit values using existing normalization. Fixed in dd014495.
+3. Minor: describe existing model-qualified properties and the decision to defer them. Fixed in dd014495.
+
+Kind: spec
+Reviewer: specification disposition reviewer
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: dd014495c5e5a85305e439061f65592f3bbbac2c
+Date: 2026-12-08
+Verdict: approve
