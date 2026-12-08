@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,7 +59,8 @@ func TestModelWindowLimitRefreshesBoundRoute(t *testing.T) {
 	t.Cleanup(func() { inferenceAILoadFn = prev })
 	inferenceAILoadFn = func(string) (*config.AIConfig, error) { return cfg, nil }
 	a := agent.New(agent.Config{MaxTokens: defaultAgentMaxTokens, FollowModelWindow: true, ToolContext: agent.NewToolContext(&agent.RuntimeView{}, nil), Output: io.Discard})
-	sess := &agentREPLSession{Agent: a, ErrOut: io.Discard}
+	var status bytes.Buffer
+	sess := &agentREPLSession{Agent: a, ErrOut: &status}
 	bind := func(wantRaw int) {
 		t.Helper()
 		if err := switchAgentToModelChoice(sess, target); err != nil {
@@ -67,6 +69,12 @@ func TestModelWindowLimitRefreshesBoundRoute(t *testing.T) {
 		if got, want := a.MaxTokens(), wantRaw-min(4096, wantRaw/8); got != want {
 			t.Fatalf("usable=%d want %d, raw=%d", got, want, wantRaw)
 		}
+		status.Reset()
+		_, _, err := slashContext(sess, nil)
+		if err != nil || !strings.Contains(status.String(), fmt.Sprintf("/ %d budget", a.MaxTokens())) {
+			t.Fatalf("unexpected context display %q: %v", status.String(), err)
+		}
+
 	}
 	bind(8192)
 	deployments.Store([]string{smallServer.URL, bigServer.URL})
@@ -205,4 +213,139 @@ func TestDeferredConsoleBindsWindowAfterResume(t *testing.T) {
 		}
 	}
 	t.Fatal("resumed conversation missing after bind")
+}
+
+func TestConfiguredHubWithLocalNodeAndDNSAlias(t *testing.T) {
+	var window atomic.Int64
+	window.Store(8192)
+	up := windowServer(t, &window)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"data":[{"model_name":"fixture","litellm_params":{"model":"openai/example","api_base":%q}}]}`, up.URL)
+	}))
+	t.Cleanup(hub.Close)
+	b := config.AIBackendConfig{Name: "gateway", Node: "local-node", Kind: config.AIBackendOpenAICompatible, BaseURL: "http://gateway.example.test/v1"}
+	rt := &runtimectx.Context{Config: &config.Config{Nodes: []config.NodeConfig{{Name: b.Node, Hostname: "localhost"}}}}
+	previous := http.DefaultTransport
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasPrefix(addr, "gateway.example.test:") {
+			addr = hub.Listener.Addr().String()
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous; transport.CloseIdleConnections() })
+	prev := inferenceAILoadFn
+	t.Cleanup(func() { inferenceAILoadFn = prev })
+	inferenceAILoadFn = func(string) (*config.AIConfig, error) {
+		return &config.AIConfig{Backends: []config.AIBackendConfig{b}}, nil
+	}
+	target := ModelChoice{Model: "fixture", ProviderName: "ai-backend:gateway", Endpoint: b.BaseURL, Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendRemote}
+	if got := modelWindowLimit(t.Context(), target, rt, 32768); got != 8192 {
+		t.Fatalf("bound DNS alias limit=%d", got)
+	}
+}
+
+func TestAdvertisedDirectPeerRetainsExplicitLimit(t *testing.T) {
+	var requests atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(origin.Close)
+	b := config.AIBackendConfig{Name: "peer", Node: "peer.example", BaseURL: origin.URL, AdvertiseURL: "http://peer.example/v1", Kind: config.AIBackendLlamaCPP}
+	prev := inferenceAILoadFn
+	t.Cleanup(func() { inferenceAILoadFn = prev })
+	inferenceAILoadFn = func(string) (*config.AIConfig, error) {
+		return &config.AIConfig{Backends: []config.AIBackendConfig{b}}, nil
+	}
+	target := ModelChoice{Model: "fixture", ProviderName: "ai-backend:peer", Endpoint: chooseAICatalogEndpoint(b, nil), Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, ContextWindow: 131072}
+	if got := modelWindowLimit(t.Context(), target, nil, 65536); got != 65536 || requests.Load() != 0 {
+		t.Fatalf("bound limit=%d; private endpoint receives %d requests", got, requests.Load())
+	}
+}
+
+func TestWindowConfigReadHonorsCancellation(t *testing.T) {
+	entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	prev := inferenceAILoadFn
+	t.Cleanup(func() { inferenceAILoadFn = prev })
+	inferenceAILoadFn = func(string) (*config.AIConfig, error) {
+		close(entered)
+		defer close(exited)
+		<-release
+		return nil, nil
+	}
+	target := ModelChoice{Model: "fixture", ProviderName: "ai-backend:gateway", Endpoint: "http://fixture.example", Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- modelWindowLimit(ctx, target, nil, 65536) }()
+	<-entered
+	cancel()
+	select {
+	case got := <-done:
+		if got != 32768 {
+			t.Errorf("canceled binding limit=%d", got)
+		}
+	case <-time.After(time.Second):
+		t.Error("metadata config read blocked cancellation")
+	}
+	close(release)
+	<-exited
+}
+
+func TestOperatorWindowProbeReleasesLauncherSelectionLock(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, `{"default_generation_settings":{"n_ctx":8192}}`)
+	}))
+	defer srv.Close()
+	a := agent.New(agent.Config{Model: "old", Backend: resumeTestBackend{}, Output: io.Discard})
+	l := newStartupConsoleLauncher(time.Second, consoleClock)
+	l.loader = func(context.Context) (*runtimectx.Context, error) { return nil, nil }
+	l.bind(a, nil, ModelChoice{})
+	target := ModelChoice{Model: "new", Protocol: agent.ProtocolOpenAI, Endpoint: srv.URL, SecurityClass: agent.BackendLocal}
+	done := make(chan error, 1)
+	go func() { done <- l.modelSwitch(target, io.Discard) }()
+	<-entered
+	checked := make(chan bool, 1)
+	go l.finishStartupModel(0, func(current bool) { checked <- current })
+	select {
+	case current := <-checked:
+		if !current {
+			t.Error("operator advanced generation before probe returned")
+		}
+	case <-time.After(time.Second):
+		t.Error("metadata probe held the launcher model-selection lock")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if l.currentModelGen() != 1 || a.Model() != "new" {
+		t.Fatal("operator selection did not commit")
+	}
+}
+
+func TestCloudModelSelectionLoadsRuntimeOnceBeforeCommit(t *testing.T) {
+	l := newStartupConsoleLauncher(time.Second, consoleClock)
+	a := agent.New(agent.Config{Backend: resumeTestBackend{}, Output: io.Discard})
+	calls := 0
+	loader := func(context.Context) (*runtimectx.Context, error) {
+		calls++
+		if !l.modelMu.TryLock() {
+			t.Fatal("runtime lookup under commit lock")
+		}
+		l.modelMu.Unlock()
+		return readyRuntime(), nil
+	}
+	sess := &agentREPLSession{Agent: a, Runtime: loader, commitModel: l.commitOperatorModel, ErrOut: io.Discard}
+	if err := switchAgentToModelChoice(sess, ModelChoice{Model: "fixture", Protocol: agent.ProtocolCloud, ProviderName: "unconfigured"}); err == nil {
+		t.Fatal("expected unconfigured provider error")
+	}
+	if calls != 1 || l.currentModelGen() != 0 {
+		t.Fatalf("loader calls=%d gen=%d", calls, l.currentModelGen())
+	}
 }

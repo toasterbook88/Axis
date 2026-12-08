@@ -260,7 +260,7 @@ type switchingBackend struct {
 
 func (s *switchingBackend) ChatStream(context.Context, []chat.Message, []chat.ToolDef, io.Writer) (chat.Message, error) {
 	s.calls++
-	s.a.SetBackend(noopChatBackend{}, BackendLocal, 0)
+	s.a.SetBackend(noopChatBackend{}, BackendLocal, 0, s.a.Model())
 	return chat.Message{}, errors.New(loggedOverflow)
 }
 
@@ -282,8 +282,8 @@ func TestOverflowAfterSwitchBeforeSendIsNotLearned(t *testing.T) {
 	old := &budgetBackend{fail: alwaysOverflow}
 	a := newRoundAgent(t, 65536, AutonomyDefault, old, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	backend, _, bud := a.backendState()
-	a.SetBackend(noopChatBackend{}, BackendLocal, 0)
+	backend, _, bud, _ := a.backendState()
+	a.SetBackend(noopChatBackend{}, BackendLocal, 0, a.Model())
 	if _, err := a.sendRound(context.Background(), backend, bud, "go", nil); err == nil {
 		t.Fatal("overflow not returned")
 	}
@@ -297,15 +297,15 @@ func TestOverflowAfterSwitchBeforeSendIsNotLearned(t *testing.T) {
 func TestRoundUsesCapturedBackendBudget(t *testing.T) {
 	old := &budgetBackend{}
 	a := newRoundAgent(t, 65536, AutonomyDefault, old, io.Discard)
-	a.SetBackend(old, BackendRemote, 16384)
+	a.SetBackend(old, BackendRemote, 16384, a.Model())
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	// About 15,000 tokens of results plus the fixed prompt: over 16K, under
 	// 64K, and trimmable to fit 16K outside the newest 4 messages.
 	for i := 0; i < 10; i++ {
 		addRound(a, fmt.Sprintf("t%d", i), 6000)
 	}
-	backend, _, bud := a.backendState()
-	a.SetBackend(noopChatBackend{}, BackendLocal, 65536)
+	backend, _, bud, _ := a.backendState()
+	a.SetBackend(noopChatBackend{}, BackendLocal, 65536, a.Model())
 	if _, err := a.sendRound(context.Background(), backend, bud, "go", nil); err != nil {
 		t.Fatal(err)
 	}

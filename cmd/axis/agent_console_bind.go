@@ -227,8 +227,7 @@ func (l *consoleLauncher) startupTunnelInstall(gen uint64) func(func()) {
 // (applyModelChoice) and background startup resolution: guarded runners are
 // rebuilt so OwnerLabel provenance tracks the live model.
 func bindAgentModelChoice(a *agent.Agent, choice ModelChoice, backend agent.ChatBackend, loader func(context.Context) (*runtimectx.Context, error), window int) {
-	a.SetBackend(backend, choice.SecurityClass, window)
-	a.SetModel(choice.Model)
+	a.SetBackend(backend, choice.SecurityClass, window, choice.Model)
 	a.SetSessionLogTarget(choice)
 	a.SetRunShell(guardedAgentShellRunner(choice.Model, loader))
 	a.SetRunOnNode(func(ctx context.Context, node, command string) (string, error) {

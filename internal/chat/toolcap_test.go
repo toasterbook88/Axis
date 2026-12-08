@@ -249,3 +249,12 @@ func TestHistoryWindowSaturatesAndPreservesEntryCap(t *testing.T) {
 		t.Fatalf("resized chars=%d cap=%d", c.maxChars, c.entryCap)
 	}
 }
+
+func TestReplaceRangeHonorsEntryCapAfterWindowChange(t *testing.T) {
+	c := NewConversation(4096)
+	c.SetTokenBudget(131072)
+	original := strings.Repeat("中文", 8192)
+	msg := Message{Role: RoleTool, ToolCallID: "fixture", Content: original}
+	c.ReplaceRange(0, 0, []Message{msg})
+	requireCapped(t, lastTool(t, c), original, 4096)
+}

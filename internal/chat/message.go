@@ -217,7 +217,9 @@ func (c *Conversation) ReplaceRange(start, end int, replacement []Message) {
 	head := c.messages[:start]
 	merged := make([]Message, 0, len(head)+len(replacement)+len(tail))
 	merged = append(merged, head...)
-	merged = append(merged, replacement...)
+	for _, m := range replacement {
+		merged = append(merged, c.capToolMessage(m))
+	}
 	merged = append(merged, tail...)
 	c.messages = merged
 }

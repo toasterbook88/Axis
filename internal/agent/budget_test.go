@@ -13,7 +13,7 @@ import (
 // code passes the state a round captured with its backend instead.
 
 func curBudget(a *Agent) budgetState {
-	_, _, bud := a.backendState()
+	_, _, bud, _ := a.backendState()
 	return bud
 }
 
@@ -74,11 +74,11 @@ func TestFollowModelWindowTracksTheServedWindow(t *testing.T) {
 	if b != 131072 || u != 131072-4096 {
 		t.Fatalf("budget = (%d, %d), want (131072, %d)", b, u, 131072-4096)
 	}
-	a.SetBackend(noopChatBackend{}, BackendLocal, 8192)
+	a.SetBackend(noopChatBackend{}, BackendLocal, 8192, a.Model())
 	if b, _ = a.budget(); b != 8192 {
 		t.Fatalf("after switch B = %d, want 8192", b)
 	}
-	a.SetBackend(noopChatBackend{}, BackendLocal, 65536)
+	a.SetBackend(noopChatBackend{}, BackendLocal, 65536, a.Model())
 	if b, _ = a.budget(); b != 65536 {
 		t.Fatalf("after larger switch B = %d, want 65536", b)
 	}
@@ -106,7 +106,7 @@ func TestLearnedWindowNeverRises(t *testing.T) {
 func TestLearnedWindowIgnoresOldBackend(t *testing.T) {
 	a := newBudgetAgent(65536, 0)
 	old := a.backendGeneration()
-	a.SetBackend(noopChatBackend{}, BackendLocal, 0)
+	a.SetBackend(noopChatBackend{}, BackendLocal, 0, a.Model())
 	a.learnWindow(old, 8192)
 	if b, _ := a.budget(); b != 65536 {
 		t.Fatalf("B = %d, want 65536", b)
@@ -118,7 +118,7 @@ func TestSetBackendResetsLearnedState(t *testing.T) {
 	gen := a.backendGeneration()
 	a.learnWindow(gen, 20000)
 	a.learnFactor(gen, 1.5)
-	a.SetBackend(noopChatBackend{}, BackendLocal, 16384)
+	a.SetBackend(noopChatBackend{}, BackendLocal, 16384, a.Model())
 	if b, _ := a.budget(); b != 16384 {
 		t.Fatalf("B = %d, want 16384", b)
 	}
@@ -167,7 +167,7 @@ func TestWindowSwitchKeepsToolResultCap(t *testing.T) {
 		}
 	}
 	for _, window := range []int{131072, 8192, 1024, 65536} {
-		a.SetBackend(noopChatBackend{}, BackendLocal, window)
+		a.SetBackend(noopChatBackend{}, BackendLocal, window, a.Model())
 		check(a, window)
 		child := a.buildChildAgent(childSpec{MaxTurns: 1})
 		check(child, window)
@@ -179,20 +179,20 @@ func TestWindowSwitchKeepsToolResultCap(t *testing.T) {
 func TestWindowSwitchChildSnapshot(t *testing.T) {
 	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 32768, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
 	large, small := &budgetIdentity{window: 131072}, &budgetIdentity{window: 8192}
-	a.SetBackend(large, BackendLocal, large.window)
+	a.SetBackend(large, BackendLocal, large.window, "large")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for range 1000 {
-			a.SetBackend(small, BackendLocal, small.window)
-			a.SetBackend(large, BackendLocal, large.window)
+			a.SetBackend(small, BackendLocal, small.window, "small")
+			a.SetBackend(large, BackendLocal, large.window, "large")
 		}
 	}()
 	for range 32 {
 		child := a.buildChildAgent(childSpec{MaxTurns: 1})
-		backend, _, bud := child.backendState()
+		backend, _, bud, _ := child.backendState()
 		raw, _ := child.limitsOf(bud)
-		if raw != backend.(*budgetIdentity).window {
+		if raw != backend.(*budgetIdentity).window || (backend == large) != (child.Model() == "large") {
 			t.Fatalf("child got %d for backend %+v", raw, backend)
 		}
 		child.sessionCancel()
@@ -203,4 +203,40 @@ func TestWindowSwitchChildSnapshot(t *testing.T) {
 type budgetIdentity struct {
 	noopChatBackend
 	window int
+}
+
+func TestWindowSwitchResizesParentAndChildHistory(t *testing.T) {
+	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 4096, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
+	payload := strings.Repeat("x", 4000)
+	fill := func(subject *Agent) {
+		t.Helper()
+		for range 10 {
+			subject.conv.Append(chat.Message{Role: chat.RoleTool, Content: payload})
+		}
+	}
+	retained := func(subject *Agent) int {
+		count := 0
+		for _, m := range subject.conv.Messages() {
+			if m.Role == chat.RoleTool && m.Content == payload {
+				count++
+			}
+		}
+		return count
+	}
+	a.SetBackend(noopChatBackend{}, BackendLocal, 131072, "large")
+	fill(a)
+	large := a.buildChildAgent(childSpec{MaxTurns: 1})
+	defer large.sessionCancel()
+	fill(large)
+	if retained(a) != 10 || retained(large) != 10 {
+		t.Fatalf("large history retained %d parent and %d child payloads", retained(a), retained(large))
+	}
+	a.SetBackend(noopChatBackend{}, BackendLocal, 9000, "small")
+	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "next turn"})
+	small := a.buildChildAgent(childSpec{MaxTurns: 1})
+	defer small.sessionCancel()
+	fill(small)
+	if retained(a) >= 10 || retained(small) >= 10 || retained(large) != 10 {
+		t.Fatalf("after switch retained %d parent %d new child %d detached child", retained(a), retained(small), retained(large))
+	}
 }

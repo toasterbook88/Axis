@@ -239,15 +239,7 @@ func isPrivateLAN(ip netip.Addr) bool {
 	return b[0]&0xfe == 0xfc
 }
 
-func applyModelChoice(session *agentREPLSession, choice ModelChoice, window int) error {
-	opts, err := cloudOptsForTarget(context.Background(), session.Runtime, &choice)
-	if err != nil {
-		return err
-	}
-	backend, err := agent.BuildBackend(choice, opts)
-	if err != nil {
-		return err
-	}
+func applyModelChoice(session *agentREPLSession, choice ModelChoice, backend agent.ChatBackend, window int) {
 	// Also refreshes guarded runners so OwnerLabel provenance tracks the live
 	// model after /model (Layer 4 contract — not the startup-captured name).
 	bindAgentModelChoice(session.Agent, choice, backend, session.Runtime, window)
@@ -269,7 +261,6 @@ func applyModelChoice(session *agentREPLSession, choice ModelChoice, window int)
 			fmt.Fprintf(errW, "Switched to local Ollama model %q (%s)\n", choice.Model, choice.Endpoint)
 		}
 	}
-	return nil
 }
 
 // cloudOptsForTarget resolves cloud credentials when target.Protocol is cloud.

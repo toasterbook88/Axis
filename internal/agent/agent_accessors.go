@@ -24,9 +24,8 @@ func (a *Agent) ContextTokens() int {
 	return a.conv.EstimateTokens()
 }
 
-// MaxTokens returns the usable request budget: the smallest of --max-tokens,
-// the served window and a window learned from an overflow error, minus the
-// reply reserve.
+// MaxTokens is the binding's current usable request budget after applying any
+// explicit or learned ceiling and reserving room for a reply.
 func (a *Agent) MaxTokens() int {
 	_, u := a.budget()
 	return u
@@ -40,15 +39,16 @@ func (a *Agent) MCPRegistry() *mcpclient.Registry {
 	return a.mcpRegistry
 }
 
-// SetBackend changes the active LLM backend, its trust classification and
+// SetBackend changes the active model name, LLM backend, trust classification and
 // its effective context limit (0 = unknown). All change under one write lock
 // so readers never observe a backend paired with the previous backend's
 // classification or budget. The window and estimate factor learned from the
 // previous backend are dropped.
-func (a *Agent) SetBackend(client ChatBackend, securityClass BackendSecurityClass, contextWindow int) {
+func (a *Agent) SetBackend(client ChatBackend, securityClass BackendSecurityClass, contextWindow int, model string) {
 	a.clientMu.Lock()
 	defer a.clientMu.Unlock()
 	a.client = client
+	a.model = model
 	a.securityClass = securityClass
 	a.bud = budgetState{targetWindow: max(0, contextWindow), gen: a.bud.gen + 1, warned: a.bud.warned}
 	if a.followModelWindow && a.conv != nil {
@@ -66,15 +66,15 @@ func (a *Agent) Backend() ChatBackend {
 // backendState returns the backend, its classification and its budget state
 // from one read, so a model round or a subagent never pairs one backend with
 // another's generation or learned window.
-func (a *Agent) backendState() (ChatBackend, BackendSecurityClass, budgetState) {
+func (a *Agent) backendState() (ChatBackend, BackendSecurityClass, budgetState, string) {
 	a.clientMu.RLock()
 	defer a.clientMu.RUnlock()
-	return a.client, a.securityClass, a.bud
+	return a.client, a.securityClass, a.bud, a.model
 }
 
 // Model returns the current active model name.
 func (a *Agent) Model() string {
-	a.modelMu.RLock()
-	defer a.modelMu.RUnlock()
+	a.clientMu.RLock()
+	defer a.clientMu.RUnlock()
 	return a.model
 }

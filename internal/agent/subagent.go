@@ -547,7 +547,7 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 
 	// One read lock for the pair so a concurrent SetBackend cannot hand the
 	// child a backend with the previous backend's trust classification.
-	parentClient, parentClass, parentBud := a.backendState()
+	parentClient, parentClass, parentBud, parentModel := a.backendState()
 	conv := chat.NewConversation(a.maxTokens)
 	conv.SetTokenBudget(historyLimit(a.maxTokens, parentBud.targetWindow, a.followModelWindow))
 
@@ -572,7 +572,7 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 		verbose:                 a.verbose,
 		dryRun:                  a.dryRun, // cascade --dry-run so children do not execute for real
 		toolContext:             tc,
-		model:                   a.Model(),
+		model:                   parentModel,
 		allowRawCommandEvidence: a.allowRawCommandEvidence,
 		securityClass:           parentClass,
 		mcpRegistry:             a.mcpRegistry,

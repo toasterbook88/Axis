@@ -12,6 +12,10 @@ This document provides user-friendly summaries of recent AXIS releases, highligh
 
 These changes are on `main` but not yet in a tagged release.
 
+### Agent budgets follow the selected model window
+
+Omitting `--max-tokens` lets `axis agent` use the serving window reported by a local llama.cpp endpoint. For a configured hub on this machine, the smallest observed deployment in the exact model group controls the budget. An incomplete group is capped at 32768 tokens or a smaller known limit, even with a larger explicit flag. Selecting the model again refreshes the observation. `/context` and the console footer show the usable budget after reserving room for the reply.
+
 ### `axis agent` can delegate to sub-agents again
 
 `spawn_subagent`, `check_task` and `list_background_tasks` were hidden in every

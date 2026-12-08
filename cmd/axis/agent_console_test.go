@@ -1086,7 +1086,7 @@ func TestConsoleFooterModelFollowsAgent(t *testing.T) {
 	if got := consoleFooterModel(a, ModelChoice{Model: "target-model"}); got != "startup-model" {
 		t.Fatalf("live agent model should win, got %q", got)
 	}
-	a.SetModel("switched-model")
+	a.SetBackend(a.Backend(), agent.BackendLocal, 0, "switched-model")
 	if got := consoleFooterModel(a, ModelChoice{Model: "target-model"}); got != "switched-model" {
 		t.Fatalf("footer must track switches, got %q", got)
 	}

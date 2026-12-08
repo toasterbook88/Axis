@@ -343,7 +343,7 @@ func TestDailySessionLogUpdatesModelAttribution(t *testing.T) {
 	}
 	l.SetProvenance(SessionLogProvenance{Provider: "provider-a", TargetModel: "test-model", ProjectCommit: "abc123", CWD: "/work/example"})
 	a := newSessionLogAgent(t, l, nil, &scriptedBackend{})
-	a.SetModel("model-b")
+	a.SetBackend(a.Backend(), BackendLocal, 0, "model-b")
 	a.SetSessionLogTarget(ModelTarget{Model: "model-b", ProviderName: "provider-b", Protocol: ProtocolOpenAI, Node: "node.example"})
 	l.beginTurn(a, "check switched provider")
 	raw, _, _ := readSessionSegments(t, l.dir)
