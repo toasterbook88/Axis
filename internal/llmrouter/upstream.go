@@ -151,6 +151,10 @@ func isAuthRefusal(err error) bool {
 }
 
 func upstreamGet(ctx context.Context, client *http.Client, url, key string) ([]byte, error) {
+	return limitedUpstreamGet(ctx, client, url, key, maxProbeResponseBytes)
+}
+
+func limitedUpstreamGet(ctx context.Context, client *http.Client, url, key string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -165,7 +169,7 @@ func upstreamGet(ctx context.Context, client *http.Client, url, key string) ([]b
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeResponseBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, err
 	}
@@ -182,22 +186,34 @@ type upstreamDeployment struct {
 	model   string
 }
 
+// modelInfoEntry records the hub alias and the deployment it forwards to.
+type modelInfoEntry struct {
+	ModelName     string `json:"model_name"`
+	LiteLLMParams struct {
+		APIBase           string `json:"api_base"`
+		Model             string `json:"model"`
+		CustomLLMProvider string `json:"custom_llm_provider"`
+	} `json:"litellm_params"`
+}
+
+func (d modelInfoEntry) deployment() upstreamDeployment {
+	return upstreamDeployment{
+		apiBase: strings.TrimSpace(d.LiteLLMParams.APIBase),
+		model:   forwardedModel(d.LiteLLMParams.Model, d.LiteLLMParams.CustomLLMProvider),
+	}
+}
+
+type modelInfo struct {
+	Data []modelInfoEntry `json:"data"`
+}
+
 // modelDeployments returns the distinct (api_base, forwarded model) pairs for
 // model in a /model/info body, in order of first appearance, and how many of
 // model's entries have no api_base. LiteLLM routes on the exact model_name, so
 // exact entries are used when any exist; the tag-insensitive ModelListed match
 // is only a fallback for a hub whose names differ from the request by a tag.
 func modelDeployments(body []byte, model string) (deployments []upstreamDeployment, unset int, err error) {
-	var payload struct {
-		Data []struct {
-			ModelName     string `json:"model_name"`
-			LiteLLMParams struct {
-				APIBase           string `json:"api_base"`
-				Model             string `json:"model"`
-				CustomLLMProvider string `json:"custom_llm_provider"`
-			} `json:"litellm_params"`
-		} `json:"data"`
-	}
+	var payload modelInfo
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, 0, err
 	}
@@ -216,12 +232,11 @@ func modelDeployments(body []byte, model string) (deployments []upstreamDeployme
 		if !exact && !ModelListed([]string{d.ModelName}, model) {
 			continue
 		}
-		apiBase := strings.TrimSpace(d.LiteLLMParams.APIBase)
-		if apiBase == "" {
+		dep := d.deployment()
+		if dep.apiBase == "" {
 			unset++
 			continue
 		}
-		dep := upstreamDeployment{apiBase: apiBase, model: forwardedModel(d.LiteLLMParams.Model, d.LiteLLMParams.CustomLLMProvider)}
 		if seen[dep] {
 			continue
 		}
