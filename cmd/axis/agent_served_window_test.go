@@ -243,6 +243,11 @@ func TestConfiguredHubWithLocalNodeAndDNSAlias(t *testing.T) {
 	if got := modelWindowLimit(t.Context(), target, rt, 32768); got != 8192 {
 		t.Fatalf("bound DNS alias limit=%d", got)
 	}
+	inferenceAILoadFn = func(string) (*config.AIConfig, error) { return nil, nil }
+	if got := modelWindowLimit(t.Context(), target, rt, 65536); got != 32768 {
+		t.Fatalf("missing config on DNS hub gives limit=%d", got)
+	}
+
 }
 
 func TestAdvertisedDirectPeerRetainsExplicitLimit(t *testing.T) {

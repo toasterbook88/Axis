@@ -70,7 +70,7 @@ func probeModelWindow(ctx context.Context, target ModelChoice, nodes *config.Con
 		return config.AIBackendConfig{}, errors.New("configured backend is unavailable")
 	})
 	if err != nil {
-		return 0, target.SecurityClass == agent.BackendLocal
+		return 0, true
 	}
 	selected := chooseAICatalogEndpoint(b, nodes)
 	if target.Endpoint == "" || strings.TrimRight(target.Endpoint, "/") != strings.TrimRight(selected, "/") {
