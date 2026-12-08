@@ -125,8 +125,8 @@ func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *con
 		return 0, routed
 	}
 	key, err := config.ReadMetadata(ctx, func() (string, error) {
-		if routed && !hubOnThisMachine(b, nodes) {
-			return "", errors.New("deployment addresses belong to another machine")
+		if !hubOnThisMachine(b, nodes) {
+			return "", errors.New("configured backend has no same-machine locality proof")
 		}
 		if err := ctx.Err(); err != nil {
 			return "", err
