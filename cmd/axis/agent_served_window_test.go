@@ -18,6 +18,7 @@ import (
 	"github.com/toasterbook88/axis/internal/chat"
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/console"
+	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
@@ -295,7 +296,7 @@ func TestWindowConfigReadHonorsCancellation(t *testing.T) {
 	<-exited
 }
 
-func TestOperatorWindowProbeReleasesLauncherSelectionLock(t *testing.T) {
+func TestNamedModelCommandProbesBeforeLauncherCommit(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(entered)
@@ -309,12 +310,20 @@ func TestOperatorWindowProbeReleasesLauncherSelectionLock(t *testing.T) {
 	defer srv.Close()
 	a := agent.New(agent.Config{Model: "old", Backend: resumeTestBackend{}, Output: io.Discard})
 	l := newStartupConsoleLauncher(time.Second, consoleClock)
-	l.loader = func(context.Context) (*runtimectx.Context, error) { return nil, nil }
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	rt := &runtimectx.Context{Snapshot: &models.ClusterSnapshot{Nodes: []models.NodeFacts{{Name: "localhost", Hostname: "localhost", Status: models.StatusComplete, ResidentModels: []models.ResidentModel{{Name: "new", Runtime: "llama.cpp", Port: port, State: models.ModelCatalogLoaded, LoadSignal: "health-ok"}}}}}}
+	l.loader = func(context.Context) (*runtimectx.Context, error) { return rt, nil }
 	l.bind(a, nil, ModelChoice{})
-	target := ModelChoice{Model: "new", Protocol: agent.ProtocolOpenAI, Endpoint: srv.URL, SecurityClass: agent.BackendLocal}
 	done := make(chan error, 1)
-	go func() { done <- l.modelSwitch(target, io.Discard) }()
-	<-entered
+	go func() { _, err := l.slash("/model new"); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("slash command returned before probe entered: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("slash selection did not reach properties probe")
+	}
+
 	checked := make(chan bool, 1)
 	go l.finishStartupModel(0, func(current bool) { checked <- current })
 	select {
