@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/toasterbook88/axis/internal/config"
 )
@@ -81,19 +84,29 @@ func ServedContext(ctx context.Context, baseURL string) int {
 func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *config.Config, model string) (window int, incompleteRoute bool) {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
-	root := metadataRoot(b.BaseURL)
-	switch b.Kind {
-	case config.AIBackendLlamaCPP:
-		return propsContext(ctx, root, resolveBackendAPIKey(b)), false
-	case config.AIBackendOpenAICompatible:
-		if root == "" || !hubOnThisMachine(b, nodes) {
-			return 0, true
-		}
-	default:
+	routed := b.Kind == config.AIBackendOpenAICompatible
+	if !routed && b.Kind != config.AIBackendLlamaCPP {
 		return 0, false
 	}
-
-	key := resolveBackendAPIKey(b)
+	root := metadataRoot(b.BaseURL)
+	if ctx.Err() != nil || root == "" {
+		return 0, routed
+	}
+	key, err := config.ReadMetadata(ctx, func() (string, error) {
+		if routed && !hubOnThisMachine(b, nodes) {
+			return "", errors.New("deployment addresses belong to another machine")
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return metadataKey(b)
+	})
+	if err != nil {
+		return 0, routed
+	}
+	if !routed {
+		return propsContext(ctx, root, key), false
+	}
 	body, err := metadataGet(ctx, root+"/model/info", key)
 	if err != nil {
 		var se statusError
@@ -164,4 +177,45 @@ func windowDeployment(raw json.RawMessage) (string, upstreamDeployment) {
 	_ = json.Unmarshal(raw, &group)
 	_ = json.Unmarshal(raw, &address)
 	return group.ModelName, upstreamDeployment{apiBase: address.LiteLLMParams.APIBase}
+}
+
+// Match the configured environment-then-file lookup while keeping optional
+// metadata sampling independent of slow mounts and blocking special files.
+func metadataKey(b config.AIBackendConfig) (string, error) {
+	key := strings.TrimSpace(os.Getenv(b.APIKeyEnv))
+	if key != "" || b.APIKeyFile == "" {
+		return key, nil
+	}
+	path := b.APIKeyFile
+	if relative, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = home + string(os.PathSeparator) + relative
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("credential source is not a regular file")
+	}
+	// Beyond this size the key itself exceeds the metadata response bound.
+	body, err := io.ReadAll(io.LimitReader(f, maxProbeResponseBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > maxProbeResponseBytes {
+		return "", errors.New("credential file exceeds metadata size limit")
+	}
+	return strings.TrimSpace(string(body)), nil
 }

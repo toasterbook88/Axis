@@ -7,9 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -239,5 +242,71 @@ func TestConfiguredContextSharesDeadline(t *testing.T) {
 	cancel()
 	if got, partial = llmrouter.ConfiguredContext(ctx, b, nil, "m"); got != 0 || !partial || starts.Load() != 2 {
 		t.Errorf("canceled lookup: window=%d incomplete=%t starts=%d", got, partial, starts.Load())
+	}
+}
+
+func TestConfiguredContextCredentialDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("lookup should stop before metadata request")
+	}))
+	defer server.Close()
+	for _, kind := range []string{config.AIBackendLlamaCPP, config.AIBackendOpenAICompatible} {
+		for _, canceled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/canceled=%t", kind, canceled), func(t *testing.T) {
+				keyPath := filepath.Join(t.TempDir(), "key")
+				if err := syscall.Mkfifo(keyPath, 0600); err != nil {
+					t.Fatal(err)
+				}
+				// An open writer with no data blocks a normal file read until it closes.
+				writer, err := os.OpenFile(keyPath, os.O_RDWR|syscall.O_NONBLOCK, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				release := time.AfterFunc(500*time.Millisecond, func() { writer.Close() })
+				defer func() {
+					release.Stop()
+					writer.Close()
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+				defer cancel()
+				if canceled {
+					cancel()
+				}
+				b := hubBackend("hub", server)
+				b.Kind, b.APIKeyFile = kind, keyPath
+				start := time.Now()
+				window, incomplete := llmrouter.ConfiguredContext(ctx, b, nil, "m")
+				if elapsed := time.Since(start); elapsed > 250*time.Millisecond || window != 0 || incomplete != (kind == config.AIBackendOpenAICompatible) {
+					t.Fatalf("window=%d incomplete=%t elapsed=%s", window, incomplete, elapsed)
+				}
+			})
+		}
+	}
+}
+
+func TestConfiguredContextKeyFileAndEnvironmentOrder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "key"), []byte(" file-fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("key", filepath.Join(dir, "managed-key")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	for _, tc := range []struct{ env, want string }{{"", "file-fixture"}, {" env-fixture ", "env-fixture"}} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+tc.want {
+				t.Error("unexpected credential")
+			}
+			_, _ = io.WriteString(w, propsBody(8192))
+		}))
+		b := hubBackend("direct", server)
+		b.Kind, b.APIKeyFile, b.APIKeyEnv = config.AIBackendLlamaCPP, "~/managed-key", "AXIS_TEST_WINDOW_KEY"
+		t.Setenv(b.APIKeyEnv, tc.env)
+		got, incomplete := llmrouter.ConfiguredContext(t.Context(), b, nil, "m")
+		server.Close()
+		if got != 8192 || incomplete {
+			t.Errorf("window=%d incomplete=%t", got, incomplete)
+		}
 	}
 }
