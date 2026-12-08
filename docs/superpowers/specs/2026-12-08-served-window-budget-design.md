@@ -24,7 +24,7 @@ Keeping 32768 everywhere wastes observed capacity on direct and fully known rout
 
 ## Research
 
-The existing catalog reads llama.cpp's reported serving configuration, which is distinct from its training window. The router already reads deployment records when verifying upstream availability. The change only needs read-only metadata from those surfaces. See the [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) and [LiteLLM deployment routing documentation](https://docs.litellm.ai/docs/routing). The fixture replay supplies two model-info entries for the same alias, each pointing to an HTTP server returning its own default_generation_settings.n_ctx, then reverses the array. There is no claimed throughput improvement. Record the number of metadata requests per distinct endpoint and verify the total deadline with deterministic fixtures.
+The existing catalog reads llama.cpp's reported serving configuration, which is distinct from its training window. The router already reads deployment records when verifying upstream availability. The change only needs read-only metadata from those surfaces. The two protocol shapes appear in the [llama.cpp server properties example](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and the [upstream LiteLLM model-info response report](https://github.com/BerriAI/litellm/issues/51810). The [LiteLLM routing documentation](https://docs.litellm.ai/docs/routing) describes model group deployments. The fixture replay supplies two model-info entries for the same alias, each pointing to an HTTP server returning its own default_generation_settings.n_ctx, then reverses the array. There is no claimed throughput improvement. Record the number of metadata requests per distinct endpoint and verify the total deadline with deterministic fixtures.
 
 ## Validation
 
@@ -96,3 +96,102 @@ Base: 6a77a4900495f8c1834357f41310e63e4c136d61
 Head: dd014495c5e5a85305e439061f65592f3bbbac2c
 Date: 2026-12-08
 Verdict: approve
+
+Kind: spec
+Reviewer: independent revised specification reviewer
+Model: Anthropic Claude Opus 5.5
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: a394d7d24e1a00965d5c2f2ad0e3151de29126ee
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: explain why the fallback caps explicit flags and how remote and absent groups are treated. Fixed in d98ffe7.
+2. Minor: scope growth to backends exposing verified llama.cpp properties. Fixed in d98ffe7.
+3. Minor: specify the model selection preparation/commit boundary and exercise its lock. Fixed in d98ffe7 and c698424.
+4. Minor: label the source in the budget display. Declined: the agreed scope keeps the existing output. The context-display fixture at c698424 verifies the usable budget across known and unknown bindings, and the flag help and release notes explain the fallback.
+
+Questions:
+- What controls the registered tool-result byte cap? Verified: both startup paths pass the normalized caller value to the registry and conversation constructor. The window-switch test exercises their byte agreement in parent and child.
+- How do non-llama compatible implementations answer model-info? Open: this change did not sample third-party deployments. Fixtures cover 401, 500, malformed bodies, and direct 404/405 handling.
+- Are remote and tunneled direct targets probed? Verified: direct peers retain catalog-only limits. See TestAdvertisedDirectPeerRetainsExplicitLimit and the locality guard.
+- Can router-mode llama.cpp report a model-specific window via an unqualified request? Open: no router-mode server was sampled. A conflicting identity known from the hub is classified as unknown.
+- Which configured backend kinds are measured? Verified: ConfiguredContext probes llama.cpp directly and compatible hubs through exact groups, and leaves other kinds unobserved.
+- What is the added latency on a healthy hub? Verified: twelve alternating repetitions of a plain piped fixture with a scripted reply measured a 27.1 ms median with a healthy loopback hub and 26.5 ms with a non-probed backend. Deployment latency was not measured.
+- What establishes the meaning of the metadata fields? Verified: the llama.cpp server README documents default_generation_settings.n_ctx. LiteLLM routing describes deployment configurations, and the upstream model-info report documents the response fields. See Research.
+
+Kind: diff
+Reviewer: fresh-context reviewer A
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 7566fc4bf5dacb9a6597f1f93565b2aa4602b370
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: configured same-machine DNS aliases bypassed the hub probe. Fixed in c698424.
+2. Major: a viewer-selected advertised direct address incorrectly received the hub fallback. Fixed in c698424.
+3. Major: a child could copy an old model name with the new backend. Fixed in c698424.
+4. Minor: ReplaceRange skipped the tool-result cap. Fixed in c698424.
+5. Minor: slow key and config reads outlasted the metadata deadline. Fixed in df46f0f and c698424.
+
+Kind: diff
+Reviewer: fresh-context reviewer B
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 7566fc4bf5dacb9a6597f1f93565b2aa4602b370
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: same-machine DNS aliases bypassed the hub probe. Fixed in c698424.
+2. Major: viewer-selected advertised addresses incorrectly looked like changed direct endpoints. Fixed in c698424.
+3. Major: equivalent IPv6 literals falsely established distinct deployment addresses. Fixed in 64aab3c.
+4. Major: child backend, name and budget needed a single generation. Fixed in c698424.
+5. Major: resolving a cloud selection ran the runtime loader under the launcher lock. Fixed in c698424.
+6. Major: configuration and credential reads needed the same deadline as HTTP metadata. Fixed in df46f0f and c698424.
+7. Minor: ReplaceRange needed the same entry cap as append and resume. Fixed in c698424.
+8. Minor: tests needed to detect disabled parent and child history resizing. Fixed in c698424.
+
+Kind: diff
+Reviewer: reviewer A checking first corrections
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: c69842424b6d2ceafa85f562d6a9011769e7d7c1
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: losing the configuration for a previously confirmed DNS-named hub restored a larger explicit ceiling. Fixed in 4de85d8.
+
+Kind: diff
+Reviewer: reviewer A checking final corrections
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 4de85d8599817b62664287f9dfd314eb4ca9e6e5
+Date: 2026-12-08
+Verdict: approve
+
+All five original reviewer fixtures passed under race, including configuration loss after an 8192-token DNS-named deployment was observed.
+
+Kind: diff
+Reviewer: reviewer B checking the first corrections
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: c69842424b6d2ceafa85f562d6a9011769e7d7c1
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: a missing configuration or a replacement with a different kind could lift a previously selected hub's fallback cap. Fixed in 4de85d8 and 98cf79e.
+2. Major: configured direct llama.cpp targets must use machine locality independently of chat disclosure. Fixed in c54d0cf and 98cf79e.
+3. Major: alternate decimal spellings of the same TCP port bypassed the shared endpoint check. Fixed in 276f13e.
+4. Major: expensive machine-locality checks needed the same metadata deadline. Fixed in c54d0cf and 98cf79e.
+5. Minor: a vLLM catalog target could issue a llama.cpp properties request. Fixed in 98cf79e.
+6. Minor: require retention testing at initial construction, before any backend switch. Fixed in 98cf79e.
+7. Minor: flag help must explain why incomplete routes can cap an explicit value. Fixed in 98cf79e.
+
+Kind: diff
+Reviewer: reviewer A checking the incremental port and lock fixtures
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 039f303f65217bdd54d1c18700152a2d770df03e
+Date: 2026-12-08
+Verdict: revise
+
+1. Minor: the named selection test blocked its readiness request and could pass without observing properties. Fixed in 6e158c3. The fixture blocks only its properties request and asserts a usable budget of 7168.
