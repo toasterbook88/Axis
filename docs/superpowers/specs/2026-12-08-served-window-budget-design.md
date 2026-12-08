@@ -168,7 +168,7 @@ Head: 4de85d8599817b62664287f9dfd314eb4ca9e6e5
 Date: 2026-12-08
 Verdict: approve
 
-All five original reviewer fixtures passed under race, including configuration loss after an 8192-token DNS-named deployment was observed.
+Note: All five original reviewer fixtures passed under race, including configuration loss after an 8192-token DNS-named deployment was observed.
 
 Kind: diff
 Reviewer: reviewer B checking the first corrections
@@ -195,3 +195,60 @@ Date: 2026-12-08
 Verdict: revise
 
 1. Minor: the named selection test blocked its readiness request and could pass without observing properties. Fixed in 6e158c3. The fixture blocks only its properties request and asserts a usable budget of 7168.
+
+Kind: spec
+Reviewer: follow-up on the independent revised specification
+Model: Anthropic Claude Opus 5.5
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: d98ffe79ded4f66299e96ec3dbe95f41eb788a39
+Date: 2026-12-08
+Verdict: approve-with-changes
+
+1. Minor: require a blocked /model probe while deferred startup can take the selection lock. Fixed in 039f303 and 6e158c3.
+2. Minor: record the prior Opus findings and the reason for retaining the existing display. Fixed in 1db8842.
+
+Questions:
+- How do non-llama implementations respond to the listing probe? Open: server-specific live behavior was outside the fixture run. Covered failure statuses are listed in the previous review.
+- Does an unqualified direct router-mode endpoint identify the selected model? Open: no router-mode deployment was sampled. Model-qualified queries remain out of scope.
+- What time did a healthy loopback hub add? Verified: the paired local startup fixture medians were 27.1 ms and 26.5 ms, with twelve measured runs per route.
+- Are the metadata fields present in upstream references? Verified: the server README and upstream model-info report linked under Research show the two response fields.
+
+Kind: diff
+Reviewer: reviewer A checking the integrated candidate
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 98cf79e0ed30a16d6528ce2d78de5f37d6269561
+Date: 2026-12-08
+Verdict: approve
+
+Note: Independent race-enabled runs checked the named selection, backend kind, locality, and decimal port regressions.
+
+Kind: diff
+Reviewer: reviewer B checking the integrated candidate
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 98cf79e0ed30a16d6528ce2d78de5f37d6269561
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: a configured base and advertised URL differing only in a final /v1 lost the measured limit on the selected service. Fixed in 74813db.
+
+Kind: diff
+Reviewer: reviewer A checking versioned URL equivalence
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 74813dbcaf8767f2fdb8278d2cbfb3ec3d1e182d
+Date: 2026-12-08
+Verdict: revise
+
+1. Major: grouping aliases that reach the same socket is too broad for binding authorization, because HTTP virtual hosts can report different windows. Fixed in 93f8b49. Binding preserves the original scheme and authority while normalizing the final API version path segment.
+
+Kind: diff
+Reviewer: reviewer A checking binding authority
+Model: OpenAI Codex
+Base: 6a77a4900495f8c1834357f41310e63e4c136d61
+Head: 93f8b49140a93176d0b7515c0760f8a49b3cf765
+Date: 2026-12-08
+Verdict: approve
+
+Note: The two virtual hosts retain separate binding identities. Equivalent /service and /service/v1 still yield 7168 usable tokens. Both fixtures passed three race-enabled runs.
