@@ -206,7 +206,7 @@ type budgetIdentity struct {
 }
 
 func TestWindowSwitchResizesParentAndChildHistory(t *testing.T) {
-	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 4096, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
+	a := New(Config{Backend: noopChatBackend{}, MaxTokens: 4096, ContextWindow: 131072, FollowModelWindow: true, Output: io.Discard, ToolContext: NewToolContext(&RuntimeView{}, nil)})
 	payload := strings.Repeat("x", 4000)
 	fill := func(subject *Agent) {
 		t.Helper()
@@ -223,7 +223,6 @@ func TestWindowSwitchResizesParentAndChildHistory(t *testing.T) {
 		}
 		return count
 	}
-	a.SetBackend(noopChatBackend{}, BackendLocal, 131072, "large")
 	fill(a)
 	large := a.buildChildAgent(childSpec{MaxTurns: 1})
 	defer large.sessionCancel()
@@ -239,4 +238,11 @@ func TestWindowSwitchResizesParentAndChildHistory(t *testing.T) {
 	if retained(a) >= 10 || retained(small) >= 10 || retained(large) != 10 {
 		t.Fatalf("after switch retained %d parent %d new child %d detached child", retained(a), retained(small), retained(large))
 	}
+	a.conv.ReplaceRange(0, a.conv.Len(), nil)
+	a.SetBackend(noopChatBackend{}, BackendLocal, 131072, "large")
+	fill(a)
+	if retained(a) != 10 {
+		t.Fatalf("large rebound history retained %d payloads", retained(a))
+	}
+
 }

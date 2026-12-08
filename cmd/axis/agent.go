@@ -367,7 +367,7 @@ func agentCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&roleFlag, "role", "", "Inference role from ~/.axis/ai.yaml (sets model from that role when --model is empty)")
 	cmd.Flags().DurationVarP(&timeout, "timeout", "t", 5*time.Minute, "Per-request timeout")
-	cmd.Flags().IntVar(&maxTokens, "max-tokens", defaultAgentMaxTokens, "Maximum context tokens (when omitted, follows the observed window of the selected model group)")
+	cmd.Flags().IntVar(&maxTokens, "max-tokens", defaultAgentMaxTokens, "Maximum context tokens. Omit to follow the observed model window. An incomplete model group caps even an explicit limit at 32768 or a smaller known window.")
 	cmd.Flags().IntVar(&maxTurns, "max-turns", 25, "Maximum agent loop iterations per query")
 	cmd.Flags().BoolVar(&autoApprove, "auto-approve", false, "Auto-approve safe commands (safety score < 70). consult_model still asks")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "default", "Autonomy mode: cluster (AXIS cluster reads only), default (prompt for mutations), edit (auto-approve file edits, prompt commands), full (auto-approve all but specific safety risks, safety-blocked commands, unlisted MCP tools, and consult_model)")

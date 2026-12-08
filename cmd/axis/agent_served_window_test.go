@@ -54,7 +54,7 @@ func TestModelWindowLimitRefreshesBoundRoute(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"data": rows})
 	}))
 	t.Cleanup(hub.Close)
-	target := ModelChoice{Model: "hub-model", Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, ProviderName: "ai-backend:fixture", Endpoint: hub.URL + "/v1"}
+	target := ModelChoice{Model: "hub-model", Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, ProviderName: "ai-backend:fixture", ConfiguredBackendKind: config.AIBackendOpenAICompatible, Endpoint: hub.URL + "/v1"}
 	cfg := &config.AIConfig{Backends: []config.AIBackendConfig{{Name: "fixture", Kind: config.AIBackendOpenAICompatible, BaseURL: target.Endpoint}}}
 	prev := inferenceAILoadFn
 	t.Cleanup(func() { inferenceAILoadFn = prev })
@@ -94,6 +94,9 @@ func TestModelWindowLimitRefreshesBoundRoute(t *testing.T) {
 	bind(4096)
 	target.ContextWindow = 131072
 	cfg.Backends[0].BaseURL = bigServer.URL
+	bind(32768)
+	cfg.Backends[0].Kind = config.AIBackendLlamaCPP
+	cfg.Backends[0].BaseURL = target.Endpoint
 	bind(32768)
 	cfg = nil
 	bind(32768)
@@ -151,7 +154,7 @@ func TestPipedAgentFollowsWindowOnlyWhenMaxTokensOmitted(t *testing.T) {
 			backend := &scriptedBackend{steps: []chat.Message{answer("done")}}
 			agentStartupBackendFn = func(agentStartupBackendParams) (agentStartupBackendResult, error) {
 				return agentStartupBackendResult{
-					ActiveTarget: ModelChoice{Model: "fixture", ContextWindow: 131072, Endpoint: server.URL, Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal},
+					ActiveTarget: ModelChoice{Model: "fixture", ContextWindow: 131072, ProviderName: "llama.cpp", Endpoint: server.URL, Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal},
 					Backend:      backend,
 				}, nil
 			}
@@ -189,7 +192,7 @@ func TestDeferredConsoleBindsWindowAfterResume(t *testing.T) {
 	window.Store(131072)
 	srv := windowServer(t, &window)
 	result := readyResult("fixture", &stubBackend{name: "fixture"})
-	result.ActiveTarget = ModelChoice{Model: "fixture", Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, Endpoint: srv.URL}
+	result.ActiveTarget = ModelChoice{Model: "fixture", ProviderName: "llama.cpp", Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, Endpoint: srv.URL}
 	res := newBlockingResolver(result, nil)
 	consoleSetupBackendFn = res.fn
 	in := defaultStartupInputs()
@@ -261,7 +264,7 @@ func TestAdvertisedDirectPeerRetainsExplicitLimit(t *testing.T) {
 	inferenceAILoadFn = func(string) (*config.AIConfig, error) {
 		return &config.AIConfig{Backends: []config.AIBackendConfig{b}}, nil
 	}
-	target := ModelChoice{Model: "fixture", ProviderName: "ai-backend:peer", Endpoint: chooseAICatalogEndpoint(b, nil), Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, ContextWindow: 131072}
+	target := ModelChoice{Model: "fixture", ProviderName: "ai-backend:peer", ConfiguredBackendKind: config.AIBackendLlamaCPP, Endpoint: chooseAICatalogEndpoint(b, nil), Protocol: agent.ProtocolOpenAI, SecurityClass: agent.BackendLocal, ContextWindow: 131072}
 	if got := modelWindowLimit(t.Context(), target, nil, 65536); got != 65536 || requests.Load() != 0 {
 		t.Fatalf("bound limit=%d; private endpoint receives %d requests", got, requests.Load())
 	}
@@ -371,5 +374,25 @@ func TestCloudModelSelectionLoadsRuntimeOnceBeforeCommit(t *testing.T) {
 	}
 	if calls != 1 || l.currentModelGen() != 0 {
 		t.Fatalf("loader calls=%d gen=%d", calls, l.currentModelGen())
+	}
+}
+
+func TestDirectCatalogVLLMUsesCatalogOnly(t *testing.T) {
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		fmt.Fprint(w, `{"default_generation_settings":{"n_ctx":131072}}`)
+	}))
+	defer srv.Close()
+	target := ModelChoice{Model: "fixture", Protocol: agent.ProtocolOpenAI, ProviderName: "vllm", SecurityClass: agent.BackendLocal, Endpoint: srv.URL, ContextWindow: 131072}
+	if n := modelWindowLimit(t.Context(), target, nil, 32768); n != 32768 || requests.Load() != 0 {
+		t.Fatalf("vLLM window=%d properties requests=%d", n, requests.Load())
+	}
+}
+
+func TestMaxTokensHelpExplainsPartialGroup(t *testing.T) {
+	usage := agentCmd().Flags().Lookup("max-tokens").Usage
+	if !strings.Contains(usage, "incomplete model group") || !strings.Contains(usage, "explicit limit at 32768") {
+		t.Fatalf("missing incomplete-group flag behavior: %s", usage)
 	}
 }

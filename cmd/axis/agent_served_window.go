@@ -47,7 +47,7 @@ func probeModelWindow(ctx context.Context, target ModelChoice, nodes *config.Con
 	defer cancel()
 	name, configured := strings.CutPrefix(target.ProviderName, "ai-backend:")
 	if !configured {
-		if target.SecurityClass != agent.BackendLocal || (target.Node != "" && !llmrouter.BackendIsLocal(config.AIBackendConfig{Node: target.Node, BaseURL: target.Endpoint}, nodes)) {
+		if target.ProviderName != "llama.cpp" || target.SecurityClass != agent.BackendLocal || target.Node != "" {
 			return 0, false
 		}
 		return llmrouter.ServedContext(ctx, target.Endpoint), false
@@ -62,30 +62,26 @@ func probeModelWindow(ctx context.Context, target ModelChoice, nodes *config.Con
 		if err != nil {
 			return config.AIBackendConfig{}, err
 		}
-		if cfg != nil {
-			if b, ok := cfg.FindBackend(name); ok {
-				return b, nil
-			}
+		if cfg == nil {
+			return config.AIBackendConfig{}, errors.New("configured backend is unavailable")
 		}
-		return config.AIBackendConfig{}, errors.New("configured backend is unavailable")
+		b, ok := cfg.FindBackend(name)
+		if !ok || (target.ConfiguredBackendKind != "" && target.ConfiguredBackendKind != b.Kind) {
+			return config.AIBackendConfig{}, errors.New("backend configuration changed")
+		}
+		selected := strings.TrimRight(chooseAICatalogEndpoint(b, nodes), "/")
+		// Advertised URLs belong to peers. A key for the private base is never
+		// sent to that address, even if its hostname resolves on this machine.
+		if selected == "" || selected != strings.TrimRight(target.Endpoint, "/") || selected != strings.TrimRight(b.BaseURL, "/") {
+			return config.AIBackendConfig{}, errors.New("bound endpoint is not the configured base")
+		}
+		return b, nil
 	})
 	if err != nil {
-		return 0, true
+		// In the absence of a verified binding, only the kind selected originally
+		// can distinguish a known direct target from a potentially incomplete hub.
+		kind := target.ConfiguredBackendKind
+		return 0, kind == "" || kind == config.AIBackendOpenAICompatible
 	}
-	selected := chooseAICatalogEndpoint(b, nodes)
-	if target.Endpoint == "" || strings.TrimRight(target.Endpoint, "/") != strings.TrimRight(selected, "/") {
-		return 0, b.Kind == config.AIBackendOpenAICompatible
-	}
-	if b.Node != "" && !llmrouter.BackendIsLocal(b, nodes) {
-		// Deployment addresses belong to the peer. A known direct peer keeps its
-		// caller limit, and a peer hub cannot certify its model group here.
-		return 0, b.Kind == config.AIBackendOpenAICompatible
-	}
-	if target.SecurityClass != agent.BackendLocal && b.Node == "" && b.Kind != config.AIBackendOpenAICompatible {
-		return 0, false
-	}
-	// The active endpoint has been verified. Never use or forward a credential
-	// to a different advertised address.
-	b.BaseURL = selected
 	return llmrouter.ConfiguredContext(ctx, b, nodes, target.Model)
 }
