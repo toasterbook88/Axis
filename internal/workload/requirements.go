@@ -63,7 +63,7 @@ func Apply(match models.WorkloadProfileMatch, reqs *models.TaskRequirements) {
 		if floor := inferLocalLLMMinRAMMB(view); floor > reqs.MinFreeRAMMB {
 			reqs.MinFreeRAMMB = floor
 		}
-		if shouldRequireOllama(view, match.Class) {
+		if signals.explicitOllama {
 			addTools(reqs, "ollama")
 		}
 	}
@@ -185,28 +185,6 @@ func inferLocalLLMMinRAMMB(d descriptionView) int64 {
 		return 6144
 	default:
 		return 0
-	}
-}
-
-func shouldRequireOllama(d descriptionView, class models.WorkloadClass) bool {
-	if class != models.ClassLocalLLMInference && class != models.ClassLongContextInference {
-		return false
-	}
-	if d.has("ollama") {
-		return true
-	}
-	if hasNonOllamaExplicitBackend(d) {
-		return false
-	}
-	switch {
-	case d.has("llm"):
-		return true
-	case d.hasAny("13b", "14b", "32b", "34b", "70b"):
-		return true
-	case d.has("inference"):
-		return true
-	default:
-		return false
 	}
 }
 

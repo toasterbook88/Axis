@@ -1351,6 +1351,25 @@ func names(nodes []models.NodeFacts) []string {
 	return out
 }
 
+func TestGatewayInferencePlacementWithoutOllama(t *testing.T) {
+	node := nodeComplete("inference-client", 16384, "none")
+	nodes := []models.NodeFacts{node}
+
+	generic := InferRequirements("run local LLM inference through an OpenAI-compatible gateway")
+	if generic.Workload.Class != models.ClassLocalLLMInference || generic.MinFreeRAMMB != 6144 {
+		t.Fatalf("gateway inference lost its workload profile: %+v", generic)
+	}
+	decision := SelectBestNode(generic, nodes, nil)
+	if decision.Node != node.Name || decision.Tool != "" {
+		t.Fatalf("gateway inference must place without a native runtime: node = %q, tool = %q, reasoning = %v", decision.Node, decision.Tool, decision.Reasoning)
+	}
+
+	explicit := InferRequirements("run Ollama inference for a 7b model")
+	if decision := SelectBestNode(explicit, nodes, nil); decision.Node != "" {
+		t.Fatalf("explicit Ollama inference placed on a node without Ollama: %+v", decision)
+	}
+}
+
 func TestInferRequirements(t *testing.T) {
 	tests := []struct {
 		desc       string
@@ -1359,7 +1378,7 @@ func TestInferRequirements(t *testing.T) {
 		wantTokens int
 		wantTQ     bool
 	}{
-		{"Run a 70b inference model", "ollama", 12288, 0, false},
+		{"Run a 70b inference model", "", 12288, 0, false},
 		{"clone this repo and analyze it", "git", 0, 0, false},
 		{"compile the go binary", "go", 0, 0, false},
 		{"spin up a docker container", "docker", 0, 0, false},

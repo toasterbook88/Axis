@@ -47,6 +47,7 @@ The live repo currently contains:
 - Native per-user daemon service install/status/uninstall for launchd and
   systemd, with managed-file ownership checks
 - Cache-first `axis status` / `axis cluster status` / `axis task place` / `axis placement explain` inside the 5-minute daemon publication window (`--live` forces a sweep; source and age are always printed)
+- Generic local and gateway inference placement derives hardware and context requirements. Explicit Ollama workloads retain their Ollama tool requirement.
 - `axis task context` still opts into the daemon cache with `--cached`
 - Explicit cached context reads via `axis task context --cached`
 - Explicit cache refresh via `axis daemon refresh`
