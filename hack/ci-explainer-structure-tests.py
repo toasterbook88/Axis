@@ -83,6 +83,9 @@ def problems(text: str) -> list[str]:
                 found.append(f"job if missing {bit}")
         if "success()" in expr or "always()" in expr:
             found.append("job if contains success() or always()")
+        wanted = "${{ !cancelled() && (needs.test.result == 'failure' || needs.gates.result == 'failure') }}"
+        if expr.strip() != wanted:
+            found.append("job if is not !cancelled() conjoined with both failure results")
     if "GH_REPO: ${{ github.repository }}" not in job and "actions/checkout@" not in job:
         found.append("explain job does not set GH_REPO or check out the repo")
     if "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" not in job:
@@ -112,18 +115,27 @@ def problems(text: str) -> list[str]:
     if len(positions) == len(LEG_ORDER) and positions != sorted(positions):
         found.append("step order is not log_test, model_test, log_gates, model_gates, summary")
 
-    model_ids = [step_id(block) for block in blocks if step_id(block).startswith("model_")]
-    if len(model_ids) < 2:
+    model_blocks = [
+        block
+        for block in blocks
+        if re.search(r"^        uses:\s*" + re.escape(PIN) + r"(?:\s|$)", block, re.M)
+    ]
+    if len(model_blocks) < 2:
         found.append("fewer than two model steps")
-    if len(model_ids) != len(set(model_ids)):
-        found.append("model step ids are not distinct")
+    model_ids: list[str] = []
     prompts: list[str] = []
-    for sid in model_ids:
-        block = by_id[sid]
+    for block in model_blocks:
+        sid = step_id(block)
         if not sid:
             found.append("model step missing an id")
+        elif sid in model_ids:
+            found.append("model step ids are not distinct")
+        else:
+            model_ids.append(sid)
         if not has_continue(block):
             found.append(f"{sid or 'model step'} missing continue-on-error: true")
+        if not sid:
+            continue
         expr = step_if(block)
         if "!cancelled()" not in expr:
             found.append(f"{sid} if lacks !cancelled()")
@@ -151,6 +163,8 @@ def problems(text: str) -> list[str]:
             found.append(f"{sid} if lacks !cancelled()")
         if '.replace("{{", "")' not in block or '.replace("}}", "")' not in block:
             found.append(f"{sid} does not strip template delimiters")
+        if 'while "{{" in body or "}}" in body:' not in block:
+            found.append(f"{sid} strips template delimiters only once")
         if "--allow-escape-sequences" not in block or "actions/jobs/" not in block:
             found.append(f"{sid} does not read the job log API")
 
@@ -182,6 +196,7 @@ jobs:
         continue-on-error: true
         run: |
           gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs"
+          while "{{" in body or "}}" in body:
           .replace("{{", "").replace("}}", "")
       - name: Model test
         id: model_test
@@ -196,6 +211,7 @@ jobs:
         continue-on-error: true
         run: |
           gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs"
+          while "{{" in body or "}}" in body:
           .replace("{{", "").replace("}}", "")
       - name: Model gates
         id: model_gates
@@ -265,6 +281,18 @@ def self_test() -> list[str]:
         "no strip": (
             '.replace("{{", "").replace("}}", "")',
             '.replace("[[", "")',
+        ),
+        "job if disjoined": (
+            "!cancelled() && (",
+            "!cancelled() || (",
+        ),
+        "one pass": (
+            'while "{{" in body or "}}" in body:\n',
+            "",
+        ),
+        "model step no id": (
+            "      - name: Model gates\n",
+            "      - name: Extra model\n        uses: appleboy/LLM-action@775201178d54d7e5c627860a5b61f347da9c65cf # v1.4.0\n      - name: Model gates\n",
         ),
     }
     for label, (old, new) in mutations.items():

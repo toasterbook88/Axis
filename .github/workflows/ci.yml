@@ -259,7 +259,9 @@ jobs:
               if log.returncode != 0:
                   emit("false", log.stderr or log.stdout or "gh api failed")
                   return
-              body = log.stdout[-8000:].replace("{{", "").replace("}}", "")
+              body = log.stdout[-8000:]
+              while "{{" in body or "}}" in body:
+                  body = body.replace("{{", "").replace("}}", "")
               if body.strip() == "":
                   emit("false", "")
                   return
@@ -386,7 +388,9 @@ jobs:
               if log.returncode != 0:
                   emit("false", log.stderr or log.stdout or "gh api failed")
                   return
-              body = log.stdout[-8000:].replace("{{", "").replace("}}", "")
+              body = log.stdout[-8000:]
+              while "{{" in body or "}}" in body:
+                  body = body.replace("{{", "").replace("}}", "")
               if body.strip() == "":
                   emit("false", "")
                   return
