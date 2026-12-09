@@ -630,8 +630,8 @@ gh issue create --label bug
 ### Community Resources
 
 - **GitHub Issues:** https://github.com/toasterbook88/axis/issues
-- **CHANGELOG:** [`CHANGELOG.md`](CHANGELOG.md) — Known issues per version
-- **Architecture:** [`docs/architecture.md`](docs/architecture.md) — System design
+- **CHANGELOG:** [`CHANGELOG.md`](../CHANGELOG.md) — Known issues per version
+- **Architecture:** [`docs/architecture.md`](architecture.md) — System design
 
 ---
 
