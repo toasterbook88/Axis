@@ -1,4 +1,4 @@
-## Unreleased
+## v0.32.0 (2026-12-09)
 
 ### Breaking
 
@@ -17,6 +17,10 @@
 ### Fixes
 
 * Remote Darwin network facts preserve the subnet from a valid IPv4 netmask or IPv6 prefix length. Addresses with missing or invalid masks retain an unknown subnet.
+
+### Maintenance
+
+* Update the terminal UI dependencies and align install and support guidance with the published release.
 
 ## v0.31.0 (2026-12-06)
 
