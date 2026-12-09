@@ -116,7 +116,9 @@ func TestCoordinatorSSHLocalShortCircuitBashForcedAndCacheReconciliation(t *test
 					if curOnline == HostStatusLive {
 						inv.Panes = []PaneSummary{{Node: "node-2", Session: "default", PaneID: "w1:p2", TerminalID: "term_n2", Agent: "codex", AgentStatus: "working", ObservedAt: curNow}}
 					}
-					b, _ := json.Marshal(inv)
+					// Older peers can wrap their host record in a list. Ignore any
+					// summary field when reading a different version of that envelope.
+					b, _ := json.Marshal(map[string]any{"hosts": []HostInventory{inv}, "summary": "peer summary"})
 					return string(b), nil
 				}
 			case "node-3":
@@ -179,7 +181,10 @@ func TestCoordinatorSSHLocalShortCircuitBashForcedAndCacheReconciliation(t *test
 	}
 
 	// Verify cached-only also sees node-2 cleared and node-3 preserved.
-	cached := svc.Cache.ListCached(svc.Config.Nodes, "default", t2)
+	cached, err := svc.Cache.ListCached(svc.Config.Nodes, "default", t2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cByName := map[string]HostInventory{}
 	for _, h := range cached.Hosts {
 		cByName[h.Node] = h
@@ -362,6 +367,10 @@ func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
 		t.Fatalf("cached-only omitted session = %+v, %v", resCached, err)
 	}
 
+	if resCached.Summary.Totals.Cached != 1 || resCached.Summary.Totals.Panes != 1 || !resCached.Summary.Hosts[0].Stale || !resCached.Summary.Hosts[0].ObservedAt.Equal(res1.Hosts[0].ObservedAt) {
+		t.Fatalf("cached-only summary lost its observation: %+v", resCached.Summary)
+	}
+
 	// 3. Post-connect Run deadline timeout classifies as HostStatusUnreachable and preserves cached panes.
 	setMode("run-timeout")
 	resTO, err := svc.List(context.Background(), ListOptions{})
@@ -370,6 +379,10 @@ func TestCoordinatorDefaultSessionCacheAndRunTimeoutAndReadCap(t *testing.T) {
 	}
 	if resTO.Hosts[0].HostStatus != HostStatusUnreachable || !resTO.Hosts[0].Stale || len(resTO.Hosts[0].Panes) != 1 {
 		t.Fatalf("expected unreachable+stale with cached pane on Run timeout, got %+v", resTO.Hosts[0])
+	}
+
+	if resTO.Summary.Totals.Unreachable != 1 || resTO.Summary.Totals.Panes != 1 || !resTO.Summary.Hosts[0].Stale || !resTO.Summary.Hosts[0].ObservedAt.Equal(res1.Hosts[0].ObservedAt) {
+		t.Fatalf("timeout summary lost its cached observation: %+v", resTO.Summary)
 	}
 
 	// 4. Host opts out (HostStatusDisabled with Session="default") -> evicts BOTH default-query and "work" cached entries.
@@ -550,4 +563,20 @@ func (b deadlineCheckingBackend) ProcessInfo(context.Context, string, string) ([
 
 func (b deadlineCheckingBackend) ReadVisible(context.Context, string, string, int) (*RawReadResult, error) {
 	return nil, ErrHerdrUnavailable
+}
+
+func TestCoordinatorCacheMissingAndUnreadable(t *testing.T) {
+	cache := NewCache(filepath.Join(t.TempDir(), "terminals.json"))
+	svc := &Service{Cache: cache, Config: &config.Config{Nodes: []config.NodeConfig{{Name: "node-a"}, {Name: "node-b"}}}}
+	res, err := svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err != nil || len(res.Summary.Hosts) != 2 || res.Summary.Totals.NotObservedHosts != 2 {
+		t.Fatalf("missing cache: %+v, %v", res, err)
+	}
+	if err := os.WriteFile(cache.Path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.List(context.Background(), ListOptions{CachedOnly: true})
+	if err == nil || err.Error() != "terminal inventory cache unavailable" {
+		t.Fatalf("corrupt cache: %v", err)
+	}
 }

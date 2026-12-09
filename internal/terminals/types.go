@@ -192,8 +192,11 @@ type HostInventory struct {
 }
 
 // ListResponse aggregates per-host inventories for multi-host queries.
+// Summary is filled by Service.List. Counts in Summary are the source of
+// truth; callers must not re-sum Hosts.
 type ListResponse struct {
 	ObservedAt time.Time       `json:"observed_at"`
+	Summary    ListSummary     `json:"summary"`
 	Hosts      []HostInventory `json:"hosts"`
 }
 

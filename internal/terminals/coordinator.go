@@ -124,7 +124,7 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 		hctx, cancel := context.WithTimeout(ctx, s.listTimeout())
 		defer cancel()
 		inv := s.localService(opts.Node).List(hctx, opts)
-		return ListResponse{ObservedAt: ts, Hosts: []HostInventory{inv}}, nil
+		return finishList(ListResponse{ObservedAt: ts, Hosts: []HostInventory{inv}}), nil
 	}
 	if err := ValidateSessionName(opts.Session); err != nil {
 		return ListResponse{}, err
@@ -135,7 +135,11 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 		return ListResponse{}, err
 	}
 	if opts.CachedOnly {
-		return s.cache().ListCached(nodes, opts.Session, ts), nil
+		cached, err := s.cache().ListCached(nodes, opts.Session, ts)
+		if err != nil {
+			return ListResponse{}, err
+		}
+		return finishList(cached), nil
 	}
 
 	results := make([]HostInventory, len(nodes))
@@ -167,7 +171,7 @@ func (s *Service) List(ctx context.Context, opts ListOptions) (ListResponse, err
 	wg.Wait()
 
 	sort.Slice(results, func(i, j int) bool { return results[i].Node < results[j].Node })
-	return ListResponse{ObservedAt: ts, Hosts: results}, nil
+	return finishList(ListResponse{ObservedAt: ts, Hosts: results}), nil
 }
 
 // Status fetches live single-pane metadata from the target node.
@@ -388,7 +392,10 @@ func (s *Service) remoteList(ctx context.Context, node config.NodeConfig, opts L
 		}
 		return inv
 	}
-	var lr ListResponse
+	// Only the raw inventory is input from a peer. Compute summaries locally.
+	var lr struct {
+		Hosts []HostInventory `json:"hosts"`
+	}
 	if uerr := json.Unmarshal([]byte(strings.TrimSpace(out)), &lr); uerr == nil && len(lr.Hosts) > 0 {
 		inv = lr.Hosts[0]
 		inv.Node = node.Name

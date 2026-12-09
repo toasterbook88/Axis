@@ -28,7 +28,7 @@ go run ./cmd/axis mcp serve
 - Tool: `axis_tools` (this MCP server’s catalog — not the HTTP `/tools` list)
 - Tool: `list_reservations`
 - Tool: `inspect_reservation`
-- Tool: `terminal_list`: list Herdr terminal panes across enrolled nodes over SSH (metadata only; requires host opt-in in `~/.axis/terminals.yaml`)
+- Tool: `terminal_list` requires host opt-in in `~/.axis/terminals.yaml`. Call it without a node for `summary.report`, totals, and per-host observation times and stale flags. Current and last-seen panes are counted separately. A missing observation leaves the inventory unknown. Host rows count panes by agent status, including blocked. A transcript reference can be an opaque ID or a path and does not grant read permission. Call again with `node` to get a compact `panes` index. Pass `cached_only: true` to reuse the previous observation. Pass its `pane_id` as `pane` and its `terminal_id` as `expect_terminal_id` to `terminal_status` or `terminal_read`.
 - Tool: `terminal_status`: live metadata for one Herdr pane (`expect_terminal_id` detects restarts/reuse via `pane_changed`)
 - Tool: `terminal_read`: bounded, host-redacted transcript turns or passive `visible` screen output (`untrusted: true`; requires host `allow_read: true`)
 - Tool: `ip_addr`
