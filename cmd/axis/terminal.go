@@ -266,6 +266,9 @@ func writeCompactJSON(out io.Writer, v any) error {
 }
 
 func renderTerminalListText(out io.Writer, res terminals.ListResponse) error {
+	if res.Summary.Report != "" {
+		fmt.Fprintf(out, "TOTALS %s\n", res.Summary.Report)
+	}
 	for _, h := range res.Hosts {
 		staleTag := ""
 		if h.Stale {
@@ -281,10 +284,7 @@ func renderTerminalListText(out io.Writer, res terminals.ListResponse) error {
 			fmt.Fprintf(out, "  error (%s): %s\n", h.ErrorCode, h.Error)
 		}
 		for _, p := range h.Panes {
-			agent := p.Agent
-			if agent == "" {
-				agent = "shell"
-			}
+			agent := terminals.AgentLabel(p.Agent)
 			readState := "read=ok"
 			if !p.ReadAllowed {
 				readState = "read=denied(" + p.ReadDeniedReason + ")"

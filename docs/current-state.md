@@ -90,7 +90,7 @@ The live repo currently contains:
 - Pressure-aware heavy-task filtering that avoids nodes under critical Linux PSI / Darwin VM pressure signals
 - Storage class detection (nvme/ssd/hdd) with HDD penalty for heavy inference tasks
 - Battery and thermal probing: nodes below 20% battery or under serious/critical thermal throttle are disqualified for heavy inference
-- Network topology enrichment: interface name, CIDR subnet, and heuristic speed class (wireguard, tailscale, netbird, thunderbolt, wifi, gigabit, etc.)
+- Network topology enrichment: interface name, CIDR subnet (including remote Darwin IPv4 netmasks and IPv6 prefix lengths), and heuristic speed class (wireguard, tailscale, netbird, thunderbolt, wifi, gigabit, etc.)
 - Snapshot vantage metadata naming the collecting host, cloned through reservation overlays. `axis summary` renders vantage-labeled reachability (`vantage → node` network class and SSH handshake duration) and does not draw node-to-node edges from subnet equality
 - Exact-scope execution observations in persisted local state, separate from failure memory, with mandatory wall time and best-effort RAM/VRAM peaks when directly observed; when a non-empty model name is known, observation scopes are keyed per model so different models on the same node accumulate independent empirical histories, and when no model name is known they intentionally fall back to the legacy non-model key for backward compatibility
 - Hard empirical filter in placement: nodes whose freshly-observed `ObservedRSSMB` exceeds current allocatable RAM are excluded from `FilterCandidates` before ranking begins
@@ -319,11 +319,10 @@ V1 hardening is now mostly about durability, not feature growth:
 1. Keep this file, `README.md`, `SECURITY.md`, and the CI/release/security workflows current as the orientation layer.
 2. Keep Dependabot and `govulncheck` green so the protected-merge path stays actionable instead of noisy.
 3. Finish the remaining truth-integrity containment: correct Ollama running-state detection (A1/C4), then stop reporting confidence for unknown classifications (C2). Pairwise topology rendering (C1) is replaced by vantage-labeled reachability.
-4. Darwin CIDR collection (A2) is unblocked now that subnet equality is not rendered as an edge; it remains an independent fact-plane correctness fix.
-5. Continue the placement feasibility/objective contract (B2/B3/B4): `spread` is live; remaining work includes OS/Arch feasibility filters and further objectives (`headroom`, `fastest`, `local`, `preserve`) before expanding workload taxonomy.
-6. Push resident-model VRAM peak probes where truth-backed process metrics are available; the multi-runtime resident-model view (Ollama + llama-server + MLX) is now live.
-7. Refine reservation accounting into a clearer cluster RAM balancing model.
-8. Add more SSH/integration coverage around the transport layer and end-to-end execution paths.
+4. Continue the placement feasibility/objective contract (B2/B3/B4): `spread` is live; remaining work includes OS/Arch feasibility filters and further objectives (`headroom`, `fastest`, `local`, `preserve`) before expanding workload taxonomy.
+5. Push resident-model VRAM peak probes where truth-backed process metrics are available; the multi-runtime resident-model view (Ollama + llama-server + MLX) is now live.
+6. Refine reservation accounting into a clearer cluster RAM balancing model.
+7. Add more SSH/integration coverage around the transport layer and end-to-end execution paths.
 
 ## Decommissioned
 
