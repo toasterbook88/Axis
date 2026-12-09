@@ -190,3 +190,19 @@ Questions:
 
 Note: The fresh-context review returned approve-with-changes. The three findings are applied in this spec text. Code follows this text.
 
+Kind: diff
+Reviewer: fresh-context subagent (Grok Build)
+Model: Grok
+Base: 07a11b0af10303299a5ec768c6a3d94effd3eaab
+Head: fff16410b0fc392e541f69fbe7b0ec3bbb889712
+Date: 2026-12-09
+Verdict: approve-with-changes
+
+1. Major: one pass of replacing `{{` and `}}` can rebuild `{{` from a log that contains `{}}{`. Fixed: both log steps repeat the replace until neither marker remains.
+2. Minor: the structure test accepted a job `if` that disjoins `!cancelled()` with `||`, and a pinned model step with no id. Fixed: the job `if` must be the exact conjoined expression, and every pinned model step must have an id and `continue-on-error: true`.
+
+Questions:
+- A job that times out is exported as conclusion `timed_out`. Open: this review did not observe whether `needs.test.result` is `failure` for that conclusion.
+
+Note: The fresh-context diff review returned approve-with-changes. Both findings are fixed in `5058ef7eafcd8e05c8034c62b65e4959472549a3`. The timeout question stays open.
+
