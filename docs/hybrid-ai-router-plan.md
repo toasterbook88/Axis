@@ -721,11 +721,11 @@ $ axis llm --cloud --prefer cost "Summarize"
 
 ## Related Documents
 
-- [AXIS Doctrine](../doctrine.md)
-- [Current State](../current-state.md)
-- [Future Roadmap](../future-roadmap.md)
-- [Invariants](../invariants.md)
-- [White Paper](../white_paper_v1.md)
+- [AXIS Doctrine](doctrine.md)
+- [Current State](current-state.md)
+- [Future Roadmap](future-roadmap.md)
+- [Invariants](invariants.md)
+- [White Paper](white_paper_v1.md)
 
 ---
 
