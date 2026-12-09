@@ -7,6 +7,13 @@
   for a compact `panes` index, then pass its IDs to the status or read tool.
   The fleet CLI JSON still includes the detailed `hosts` array.
 
+### Features
+
+* `axis agent` and `axis tui` can size the request budget from a directly observed
+  local serving window, or the smallest observed window of an exact model group.
+  An incomplete group is capped at 32768 tokens or a smaller known limit. An
+  explicit `--max-tokens` remains a ceiling.
+
 ### Fixes
 
 * Remote Darwin network facts preserve the subnet from a valid IPv4 netmask or IPv6 prefix length. Addresses with missing or invalid masks retain an unknown subnet.
