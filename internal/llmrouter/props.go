@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
 )
@@ -90,7 +91,9 @@ func SameMetadataEndpoint(a, b string) bool {
 // Read one extra byte so a valid JSON prefix of an oversized response
 // cannot be mistaken for a complete measurement.
 func metadataGet(ctx context.Context, endpoint, key string) ([]byte, error) {
-	body, err := limitedUpstreamGet(ctx, metadataClient, endpoint, key, maxProbeResponseBytes+1)
+	// Honor the caller's deadline only. A nested two-second timeout would
+	// restart the budget for each /props after a hang.
+	body, err := getLimitedBody(ctx, metadataClient, endpoint, key, maxProbeResponseBytes+1)
 	if len(body) > maxProbeResponseBytes {
 		return nil, errors.New("metadata response exceeds size limit")
 	}
@@ -119,6 +122,8 @@ func propsContext(ctx context.Context, root, key string) int {
 // ServedContext reads a direct endpoint's active llama.cpp window without
 // credentials. Zero means /props did not report a positive serving window.
 func ServedContext(ctx context.Context, baseURL string) int {
+	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
+	defer cancel()
 	return propsContext(ctx, metadataRoot(baseURL), "")
 }
 
@@ -171,7 +176,7 @@ func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *con
 	identities := map[string]string{}
 	eligible := map[string]string{} // identity to a reported URL
 	for _, raw := range listing.Data {
-		if ctx.Err() != nil {
+		if sharedDeadlineElapsed(ctx) {
 			return 0, true
 		}
 		alias, dep := windowDeployment(raw)
@@ -189,7 +194,7 @@ func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *con
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(eligible)) {
-		if ctx.Err() != nil {
+		if sharedDeadlineElapsed(ctx) {
 			return window, true
 		}
 		if id == "" || identities[id] == "" {
@@ -201,6 +206,9 @@ func ConfiguredContext(ctx context.Context, b config.AIBackendConfig, nodes *con
 			incompleteRoute = true
 		} else if window == 0 || n < window {
 			window = n
+		}
+		if ctx.Err() != nil {
+			return window, true
 		}
 	}
 	return window, incompleteRoute || len(eligible) == 0
@@ -265,4 +273,15 @@ func metadataKey(b config.AIBackendConfig) (string, error) {
 		return "", errors.New("credential file exceeds metadata size limit")
 	}
 	return strings.TrimSpace(string(body)), nil
+}
+
+// sharedDeadlineElapsed is true when the caller cancelled or the configured
+// two-second selection budget has already run out. ctx.Err() can still be
+// nil for a moment after that clock.
+func sharedDeadlineElapsed(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) <= 0
 }

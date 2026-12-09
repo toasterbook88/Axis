@@ -157,6 +157,10 @@ func upstreamGet(ctx context.Context, client *http.Client, url, key string) ([]b
 func limitedUpstreamGet(ctx context.Context, client *http.Client, url, key string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
+	return getLimitedBody(ctx, client, url, key, limit)
+}
+
+func getLimitedBody(ctx context.Context, client *http.Client, url, key string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

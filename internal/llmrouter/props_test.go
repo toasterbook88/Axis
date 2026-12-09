@@ -221,10 +221,19 @@ func TestContextMetadataRejectsRedirectsAndOversize(t *testing.T) {
 }
 
 func TestConfiguredContextSharesDeadline(t *testing.T) {
+	// Three distinct deployments share one two-second budget. /a answers;
+	// the others hang. After the hang consumes the budget, the third /props
+	// must not start (starts==2), and the whole lookup stays under 3s.
+	// Count GET /props only: a cancelled hang can make net/http issue HEAD /
+	// on the fixture, which is not another window probe.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var starts atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/props") {
+			http.NotFound(w, r)
+			return
+		}
 		starts.Add(1)
 		if r.URL.Path == "/a/props" {
 			_, _ = io.WriteString(w, propsBody(8192))
