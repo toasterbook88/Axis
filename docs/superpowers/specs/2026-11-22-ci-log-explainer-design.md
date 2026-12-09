@@ -93,7 +93,7 @@ The single `summary` step runs `if: always()` and builds each note from `steps.m
 
 ## Research
 
-- At Base `84ace603`, re-read in this working tree on 2026-12-01 after rebasing onto `origin/main`, `.github/workflows/ci.yml` has two jobs. `test` / `Test & Build` is lines 15–54 and ends with `./hack/coverage-check.sh`. `gates` / `Independent gates` starts at line 56. `./hack/verify-public-boundary.sh` is line 98 and `./hack/verify-doc-facts.sh` is line 124. `docs/current-state.md` line 103 lists `Test & Build` and `govulncheck` as the required checks. Both jobs pin `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (`v7.1.0`); the line numbers here were re-checked after the rebase, not carried from `340c1bc0`.
+- Re-read in this working tree against `origin/main` at `5a521be0`. `.github/workflows/ci.yml` has two jobs. `test` / `Test & Build` is lines 15–54 and ends with `./hack/coverage-check.sh`. `gates` / `Independent gates` starts at line 56. `./hack/verify-public-boundary.sh` is line 98 and `./hack/verify-doc-facts.sh` is line 130. `docs/current-state.md` line 106 lists `Test & Build` and `govulncheck` as the required checks. Both jobs pin `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (`v7.1.0`).
 - `.github/workflows/claude.yml` runs `anthropics/claude-code-action` when a collaborator comment contains `@claude`. `.github/workflows/pr-truth-audit.md` is a manual Claude audit that may post one comment and may not merge.
 - [appleboy/LLM-action v1.4.0](https://github.com/appleboy/LLM-action/releases/tag/v1.4.0) was published 2026-09-13. The tag resolves to commit `775201178d54d7e5c627860a5b61f347da9c65cf`. Its `action.yml` at that tag requires `api_key` and `input_prompt`. `base_url`, `model`, and `tool_schema` are optional. The README on 2026-11-22 says a `tool_schema` field becomes a step output, and a field named `response` is skipped because the action already uses that name for the raw text.
 - The major tag `v1` is not that commit. `GET /repos/appleboy/LLM-action/git/ref/tags/v1` on 2026-11-22 returned `26e6c6aad79241353e4e0960b3d693f48f1c1bcd`.
@@ -111,7 +111,7 @@ The single `summary` step runs `if: always()` and builds each note from `steps.m
 - **Two spellings, one directory.** `${{ runner.temp }}` is the context property and `$RUNNER_TEMP` the env var; both name the host temp dir, but only the env var is what the runner rewrites in the step environment. The spec uses the context form in the `input_prompt:` value because that is evaluated by the runner before the container sees it, and references `$RUNNER_TEMP` in `run:` steps where the shell reads the env var. Neither form may be wrapped in `file://`.
 - **`tool_schema` fields do become step outputs.** `tool_schema.go`'s `BuildOutputMap` copies every parsed tool argument into the output map and skips only the reserved name `response`; `main.go` then calls `gh.SetOutput(output)`. So `steps.model_<leg>.outputs.gate`, `.file`, and `.cause` are real, and the summary needs no shared note file.
 - **A step `if:` cannot read `secrets`; it can read `env`.** GitHub's [Context availability](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability) table lists the `secrets` context for `env` and for `jobs.<job_id>.container.credentials`, but not for `jobs.<job_id>.steps[*].if`; `env` is listed for step-level keys. So the secret is mapped to job-level `env` and the step tests `env.LLM_ACTION_API_KEY != ''`. `.github/workflows/pr-truth-audit.lock.yml:152,161` already uses exactly this shape (`if: ${{ env.GH_AW_MAX_DAILY_AI_CREDITS != '' }}` next to `continue-on-error: true`), so it matches an existing convention rather than inventing one.
-- `hack/ci-preflight.sh` (lines 39–57) is the local gate set and already runs each structure gate twice, once as its own `-tests.sh`/`_test.py` and once for real (`verify-public-boundary-tests.sh` then `verify-public-boundary.sh`, `workflow-action-pins.py` last). A gate that exists only in `ci.yml` is invisible to that list. No `hack/*.py` gate imports `yaml`, so the textual-scan requirement is already the house style.
+- `hack/ci-preflight.sh` (lines 40–57) is the local gate set and already runs each structure gate twice, once as its own `-tests.sh`/`_test.py` and once for real (`verify-public-boundary-tests.sh` then `verify-public-boundary.sh`). `workflow-action-pins.py` is line 55, followed by `actionlint` and `lifecycle-check.go`. A gate that exists only in `ci.yml` is invisible to that list. No `hack/*.py` gate imports `yaml`, so the textual-scan requirement is already the house style.
 - On 2026-11-22 TinyFish search and page fetches compared purpose-built explainers with this design. The pages and the reject reasons are alternative 8. The useful technique taken from [ci-log-triage](https://github.com/The-DevOps-Daily/ci-log-triage) is already the cap: one fetched example cut a log by 92.5% before the model call. This design caps by characters instead of adopting that CLI.
 
 ## Review
@@ -132,7 +132,7 @@ Verdict: revise
 6. Minor: Research treated the zip-to-per-job fallback and the `UNKNOWN STEP` lines as one warning. Fixed: Research quotes them as two warnings, and the in-progress-run probe stays its own check.
 
 Questions:
-- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Open: no live Actions run was started, and this edit does not start one.
+- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Closed by the 2026-12-01 probe in Research: it exits 1 while the run is in progress. This edit does not start another run.
 
 Kind: spec
 Reviewer: Grok
@@ -143,7 +143,7 @@ Date: 2026-11-22
 Verdict: approve
 
 Questions:
-- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Open: no live Actions run was started, and this edit does not start one.
+- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Closed by the 2026-12-01 probe in Research: it exits 1 while the run is in progress. This edit does not start another run.
 
 Note: The review spent 4630 prompt tokens and returned reasoning only, cut off at 900 completion tokens, with a draft verdict of approve-with-changes. Tree lines, the appleboy tag SHAs, and the GitHub status-check docs were checked before this approve.
 
