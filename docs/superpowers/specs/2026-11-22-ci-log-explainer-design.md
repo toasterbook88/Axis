@@ -132,7 +132,7 @@ Verdict: revise
 6. Minor: Research treated the zip-to-per-job fallback and the `UNKNOWN STEP` lines as one warning. Fixed: Research quotes them as two warnings, and the in-progress-run probe stays its own check.
 
 Questions:
-- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Closed by the 2026-12-01 probe in Research: it exits 1 while the run is in progress. This edit does not start another run.
+- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Verified: the 2026-12-01 probe in Research exited 1 while the run was in progress. This edit does not start another run.
 
 Kind: spec
 Reviewer: Grok
@@ -143,7 +143,7 @@ Date: 2026-11-22
 Verdict: approve
 
 Questions:
-- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Closed by the 2026-12-01 probe in Research: it exits 1 while the run is in progress. This edit does not start another run.
+- Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Verified: the 2026-12-01 probe in Research exited 1 while the run was in progress. This edit does not start another run.
 
 Note: The review spent 4630 prompt tokens and returned reasoning only, cut off at 900 completion tokens, with a draft verdict of approve-with-changes. Tree lines, the appleboy tag SHAs, and the GitHub status-check docs were checked before this approve.
 
