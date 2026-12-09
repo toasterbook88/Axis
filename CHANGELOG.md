@@ -7,6 +7,10 @@
   for a compact `panes` index, then pass its IDs to the status or read tool.
   The fleet CLI JSON still includes the detailed `hosts` array.
 
+### Fixes
+
+* Remote Darwin network facts preserve the subnet from a valid IPv4 netmask or IPv6 prefix length. Addresses with missing or invalid masks retain an unknown subnet.
+
 ## v0.31.0 (2026-12-06)
 
 AXIS adds read-only cross-machine Herdr terminal awareness over its existing SSH transport, shared
