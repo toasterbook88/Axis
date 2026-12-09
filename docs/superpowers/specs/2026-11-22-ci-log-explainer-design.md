@@ -145,5 +145,5 @@ Verdict: approve
 Questions:
 - Does `gh run view --log-failed` return the finished job log while this same run is still in progress? Open: no live Actions run was started, and this edit does not start one.
 
-Note: Peer cachy-qwen35 spent 4630 prompt tokens and returned reasoning only, cut off at 900 completion tokens, with a draft verdict of approve-with-changes. Tree lines, the appleboy tag SHAs, and the GitHub status-check docs were checked before this approve.
+Note: The review spent 4630 prompt tokens and returned reasoning only, cut off at 900 completion tokens, with a draft verdict of approve-with-changes. Tree lines, the appleboy tag SHAs, and the GitHub status-check docs were checked before this approve.
 
