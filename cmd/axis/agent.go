@@ -37,6 +37,10 @@ var signalAgentDaemonRefresh = func(ctx context.Context, trigger string) error {
 }
 var agentDaemonExecutionAddr = api.DefaultAddr
 
+// defaultAgentMaxTokens is the budget when the served window is unknown and
+// the operator did not pass --max-tokens.
+const defaultAgentMaxTokens = 32768 // interlinked: defer ubs_magic_number_no_const -- this line is the named constant
+
 // agentStartupBackendFn lets command tests stop after backend setup, before
 // any generation.
 var agentStartupBackendFn = setupAgentStartupBackend
@@ -169,7 +173,7 @@ func agentCmd() *cobra.Command {
 					var err error
 					a, err = runAgentConsoleStartup(ctx, agentStartupInputs{
 						model: model, role: roleFlag, provider: provider, cloudModel: cloudModel, cheapModel: cheapModel,
-						systemMsg: systemMsg, maxTurns: maxTurns, maxTokens: maxTokens, timeout: timeout,
+						systemMsg: systemMsg, maxTurns: maxTurns, maxTokens: maxTokens, followModelWindow: !cmd.Flags().Changed("max-tokens"), timeout: timeout,
 						autoApprove: autoApprove, autonomy: autonomy, eagerTools: eagerTools, disableToolDeferral: disableToolDeferral,
 						verbose: verbose, dryRun: dryRun,
 						allowRawCommandEvidence: allowRawCommandEvidence, resume: resume, selectModel: selectModel,
@@ -274,13 +278,15 @@ func agentCmd() *cobra.Command {
 			// -p records the approvals it had to deny so the run can report
 			// needs_input.
 			pipedPending := &pipedApprovals{}
+			window := modelWindowLimit(ctx, activeTarget, rt, maxTokens)
 			cfg := buildAgentSessionConfig(agentSessionParams{
 				Endpoint:                endpoint,
 				Model:                   activeTarget.Model,
 				Backend:                 backend,
 				MaxTurns:                maxTurns,
 				MaxTokens:               maxTokens,
-				ContextWindow:           activeTarget.ContextWindow,
+				ContextWindow:           window,
+				FollowModelWindow:       !cmd.Flags().Changed("max-tokens"),
 				Observer:                observerForPipedMode(printMode, errW, verbose),
 				Confirm:                 confirmForPipedMode(printMode, errW, pipedPending),
 				AutoApprove:             autoApprove,
@@ -361,7 +367,7 @@ func agentCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&roleFlag, "role", "", "Inference role from ~/.axis/ai.yaml (sets model from that role when --model is empty)")
 	cmd.Flags().DurationVarP(&timeout, "timeout", "t", 5*time.Minute, "Per-request timeout")
-	cmd.Flags().IntVar(&maxTokens, "max-tokens", 32768, "Conversation token budget")
+	cmd.Flags().IntVar(&maxTokens, "max-tokens", defaultAgentMaxTokens, "Maximum context tokens. Omit to follow the observed model window. An incomplete model group caps even an explicit limit at 32768 or a smaller known window.")
 	cmd.Flags().IntVar(&maxTurns, "max-turns", 25, "Maximum agent loop iterations per query")
 	cmd.Flags().BoolVar(&autoApprove, "auto-approve", false, "Auto-approve safe commands (safety score < 70). consult_model still asks")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "default", "Autonomy mode: cluster (AXIS cluster reads only), default (prompt for mutations), edit (auto-approve file edits, prompt commands), full (auto-approve all but specific safety risks, safety-blocked commands, unlisted MCP tools, and consult_model)")
@@ -421,6 +427,7 @@ func (u *UnbufferedLineReader) Readline() (string, error) {
 }
 
 type agentREPLSession struct {
+	commitModel  func(func() error) error
 	Agent        *agent.Agent
 	MCPRegistry  *mcpclient.Registry
 	Runtime      func(context.Context) (*runtimectx.Context, error)

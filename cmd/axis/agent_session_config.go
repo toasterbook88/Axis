@@ -20,7 +20,8 @@ type agentSessionParams struct {
 	Backend                 agent.ChatBackend
 	MaxTurns                int
 	MaxTokens               int
-	ContextWindow           int // the active target's served window; 0 = unknown
+	ContextWindow           int  // the active target's served window; 0 = unknown
+	FollowModelWindow       bool // --max-tokens was omitted; the ceiling tracks the served window
 	AutoApprove             bool
 	Autonomy                agent.AutonomyMode
 	EagerTools              []string
@@ -56,6 +57,7 @@ func buildAgentSessionConfig(p agentSessionParams) agent.Config {
 		MaxTurns:                p.MaxTurns,
 		MaxTokens:               p.MaxTokens,
 		ContextWindow:           p.ContextWindow,
+		FollowModelWindow:       p.FollowModelWindow,
 		AutoApprove:             p.AutoApprove,
 		Autonomy:                p.Autonomy,
 		EagerTools:              p.EagerTools,

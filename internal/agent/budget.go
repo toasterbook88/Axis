@@ -17,12 +17,20 @@ const (
 // budgetState is the context budget tied to the active backend. The agent
 // guards it with clientMu; SetBackend replaces it.
 type budgetState struct {
-	targetWindow  int     // the target's served window; 0 = unknown
+	targetWindow  int     // the target's effective limit; 0 = unknown
 	learnedWindow int     // window stated by an overflow error; 0 = none
 	factor        float64 // estimate factor k; below 1 means 1
 	gen           uint64  // bumped by SetBackend
 	lastE         int     // estimate of the last request sent; 0 = none yet
 	warned        bool    // the over-budget warning was shown; kept across SetBackend
+}
+
+// historyLimit keeps the original retention budget for an explicit flag.
+func historyLimit(caller, window int, follow bool) int {
+	if follow && window > 0 {
+		return window
+	}
+	return caller
 }
 
 // noteRequest caches the estimate of the request being sent, for /context
@@ -70,7 +78,7 @@ func (a *Agent) budget() (b, u int) {
 // round passes the state it captured with its backend, so a model switch
 // mid-round does not change the limits its request is fitted to.
 func (a *Agent) limitsOf(bud budgetState) (b, u int) {
-	b = a.maxTokens
+	b = historyLimit(a.maxTokens, bud.targetWindow, a.followModelWindow)
 	if bud.targetWindow > 0 {
 		b = min(b, bud.targetWindow)
 	}

@@ -323,9 +323,10 @@ func pickerItems(choices []ModelChoice) []console.PickerItem {
 // the REPL switch contract wholesale (backend rebuild, guarded runner
 // refresh, OwnerLabel provenance) around the console's live agent, capturing
 // its status lines into the supplied writer.
-func consoleModelSwitch(a *agent.Agent, loader func(context.Context) (*runtimectx.Context, error), target ModelChoice) func(choice ModelChoice, out io.Writer) error {
+func consoleModelSwitch(a *agent.Agent, loader func(context.Context) (*runtimectx.Context, error), target ModelChoice, commitModel func(func() error) error) func(choice ModelChoice, out io.Writer) error {
 	return func(choice ModelChoice, out io.Writer) error {
 		session := &agentREPLSession{
+			commitModel:  commitModel,
 			Agent:        a,
 			Runtime:      loader,
 			Selector:     refusingSelector{},
@@ -784,14 +785,14 @@ func consoleConfirmWithTimeout(ctx context.Context, send func(tea.Msg), now func
 // Output is captured rather than written to the terminal, and both the line
 // reader and the selector refuse, so no slash command can read stdin out from
 // under Bubble Tea.
-func consoleSlashRunner(a *agent.Agent, mcpReg *mcpclient.Registry, target ModelChoice, optionalLoader ...func(context.Context) (*runtimectx.Context, error)) func(string) (string, error) {
-	loader := loadAgentShellRuntime
-	if len(optionalLoader) > 0 && optionalLoader[0] != nil {
-		loader = optionalLoader[0]
+func consoleSlashRunner(a *agent.Agent, mcpReg *mcpclient.Registry, target ModelChoice, loader func(context.Context) (*runtimectx.Context, error), commitModel func(func() error) error) func(string) (string, error) {
+	if loader == nil {
+		loader = loadAgentShellRuntime
 	}
 	return func(line string) (string, error) {
 		var out strings.Builder
 		session := &agentREPLSession{
+			commitModel:  commitModel,
 			Agent:        a,
 			MCPRegistry:  mcpReg,
 			Runtime:      loader,

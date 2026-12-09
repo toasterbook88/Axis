@@ -64,10 +64,13 @@ type Agent struct {
 	scopeRefused []string
 	maxTurns     int
 	maxTokens    int
-	verbose      bool
-	dryRun       bool
-	toolContext  *ToolContext
-	model        string
+	// followModelWindow is set when the operator did not pass --max-tokens.
+	// The request ceiling and the conversation cap then track the served window.
+	followModelWindow bool
+	verbose           bool
+	dryRun            bool
+	toolContext       *ToolContext
+	model             string
 	// sessionSummary is the cluster summary taken when the agent was built.
 	// It is sent with each user message, not in the system prompt.
 	sessionSummary string
@@ -81,17 +84,12 @@ type Agent struct {
 	// token counts on the returned Message (Ollama final chunk, cloud usage
 	// block); accumulateUsage totals them. Stats() reads it from the tea
 	// event loop and the -p summary reads it after Run returns.
-	usageMu    sync.RWMutex
-	usageIn    int
-	usageOut   int
-	usageTurns int
-	// modelMu guards model for cross-goroutine readers: the console footer
-	// renders Model() on the tea event loop while /model switches write
-	// SetModel from a turn goroutine. (OwnerLabel and subagent construction
-	// read the field inside the agent's own serialized turn loop.)
-	modelMu                 sync.RWMutex
+	usageMu                 sync.RWMutex
+	usageIn                 int
+	usageOut                int
+	usageTurns              int
 	allowRawCommandEvidence bool
-	// clientMu guards client, securityClass and bud, which SetBackend swaps while the console
+	// clientMu guards client, model, securityClass and bud, which SetBackend swaps while the console
 	// startup goroutine finishes model resolution and other goroutines (slash commands,
 	// subagents, evidence) read them. Never hold it across ChatStream or any callback: read
 	// the backend into a local via Backend/backendState and use the local. It is a leaf
@@ -185,6 +183,7 @@ func New(cfg Config) *Agent {
 		client = chat.NewClient(cfg.Endpoint, cfg.Model)
 	}
 	conv := chat.NewConversation(cfg.MaxTokens)
+	conv.SetTokenBudget(historyLimit(cfg.MaxTokens, cfg.ContextWindow, cfg.FollowModelWindow))
 
 	// Build system prompt.
 	// The session-start cluster summary (free RAM changes every session) goes
@@ -278,6 +277,7 @@ func New(cfg Config) *Agent {
 		output:                  cfg.Output,
 		maxTurns:                cfg.MaxTurns,
 		maxTokens:               cfg.MaxTokens,
+		followModelWindow:       cfg.FollowModelWindow,
 		verbose:                 cfg.Verbose,
 		dryRun:                  cfg.DryRun,
 		toolContext:             tc,
@@ -520,7 +520,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		// next round, which may be inside the same operator prompt. Re-reading
 		// would let local-only evidence (chosen for a local class) be streamed
 		// to a newly installed remote backend.
-		backend, class, bud := a.backendState()
+		backend, class, bud, _ := a.backendState()
 		// Per-turn context: the session-start cluster summary, the session-start
 		// git context, today's date, prompt evidence and a live cluster
 		// snapshot (node health, free memory, resident models) so the agent
@@ -674,13 +674,6 @@ func (a *Agent) ExecuteToolDirect(ctx context.Context, name string, args json.Ra
 		return "", fmt.Errorf("tool registry unavailable")
 	}
 	return a.tools.Execute(ctx, name, args)
-}
-
-// SetModel updates the current active model name.
-func (a *Agent) SetModel(model string) {
-	a.modelMu.Lock()
-	a.model = model
-	a.modelMu.Unlock()
 }
 
 // SafetyGate returns the shell safety gate used to check commands.

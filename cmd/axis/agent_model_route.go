@@ -18,22 +18,42 @@ import (
 // model's tunnel is closed only once the switch has succeeded; a failed
 // switch closes the new tunnel instead and leaves the current model working.
 func switchAgentToModelChoice(session *agentREPLSession, choice ModelChoice) error {
+	ctx := context.Background()
 	var rt *runtimectx.Context
+	var rtErr error
 	if session.Runtime != nil {
-		rt, _ = session.Runtime(context.Background()) // nil runtime: route falls back to the listed endpoint
+		rt, rtErr = session.Runtime(ctx)
 	}
-	routed, tunnel, err := resolveModelRoute(context.Background(), rt, choice)
+	routed, tunnel, err := resolveModelRoute(ctx, rt, choice)
 	if err != nil {
 		return err
 	}
-	if err := applyModelChoice(session, routed); err != nil {
+	// An uncommitted route retains ownership of its new tunnel.
+	defer func() {
 		if tunnel != nil {
 			tunnel()
 		}
+	}()
+	opts, err := cloudOptsForTarget(ctx, func(context.Context) (*runtimectx.Context, error) { return rt, rtErr }, &routed)
+	if err != nil {
 		return err
 	}
-	installModelTunnel(tunnel)
-	return nil
+	backend, err := agent.BuildBackend(routed, opts)
+	if err != nil {
+		return err
+	}
+	window := modelWindowLimit(ctx, routed, rt, session.Agent.ConfiguredTokenLimit())
+	apply := func() error {
+		applyModelChoice(session, routed, backend, window)
+		installModelTunnel(tunnel)
+		tunnel = nil
+		return nil
+	}
+	if session.commitModel != nil {
+		return session.commitModel(apply)
+	}
+	return apply()
+
 }
 
 var routeProbeFn = func(url string) bool { return probeEndpointFn(url) }

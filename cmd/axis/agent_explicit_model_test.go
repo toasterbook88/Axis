@@ -185,7 +185,7 @@ func TestExplicitGatewaySkipsEmptyAndTaggedOnlyBackends(t *testing.T) {
 				{Name: "second", Kind: config.AIBackendOpenAICompatible, BaseURL: "https://second.example/v1"},
 			}, map[string]string{"https://first.example/v1/models": first, "https://second.example/v1/models": `{"data":[{"id":"review-model"}]}`})
 			got := appendExplicitAIModelChoice(context.Background(), "review-model", readyRuntime(), nil)
-			if len(got) != 1 || got[0].ProviderName != "ai-backend:second" || got[0].Model != "review-model" {
+			if len(got) != 1 || got[0].ProviderName != "ai-backend:second" || got[0].ConfiguredBackendKind != config.AIBackendOpenAICompatible || got[0].Model != "review-model" {
 				t.Fatalf("must select the exact ID on the later backend: %+v", got)
 			}
 		})

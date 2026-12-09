@@ -200,16 +200,17 @@ func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
 		}
 
 		out = append(out, ModelChoice{
-			ID:             "ai-role:" + name,
-			Model:          dec.Model,
-			Protocol:       proto,
-			ProviderName:   providerName,
-			ProviderKind:   "local", // non-cloud protocol (matches remote ollama catalog entries)
-			Node:           dec.Node,
-			Endpoint:       dec.Endpoint,
-			SecurityClass:  sec,
-			Disabled:       disabled,
-			DisabledReason: reason,
+			ID:                    "ai-role:" + name,
+			Model:                 dec.Model,
+			Protocol:              proto,
+			ProviderName:          providerName,
+			ConfiguredBackendKind: dec.Kind,
+			ProviderKind:          "local", // non-cloud protocol (matches remote ollama catalog entries)
+			Node:                  dec.Node,
+			Endpoint:              dec.Endpoint,
+			SecurityClass:         sec,
+			Disabled:              disabled,
+			DisabledReason:        reason,
 		})
 	}
 	return out

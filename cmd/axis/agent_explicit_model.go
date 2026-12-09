@@ -97,7 +97,7 @@ func appendExplicitAIModelChoice(ctx context.Context, requested string, rt *runt
 		// Shaped like a role catalog entry (inference_hint.go), including the
 		// empty Node collectModelChoices gives this machine.
 		choice := []ModelChoice{{ID: "ai-model:" + backend.Name + ":" + requested,
-			Model: requested, Protocol: protocol, ProviderName: "ai-backend:" + backend.Name,
+			Model: requested, Protocol: protocol, ProviderName: "ai-backend:" + backend.Name, ConfiguredBackendKind: backend.Kind,
 			ProviderKind: "local", Node: decision.Node, Endpoint: endpoint, SecurityClass: security}}
 		if rt != nil {
 			localizeChoiceNodes(choice, rt.Snapshot)
