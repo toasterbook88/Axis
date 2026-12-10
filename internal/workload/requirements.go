@@ -227,7 +227,15 @@ func resolveWorkloadMatch(desc string, opts []InferRequirementsOptions) models.W
 	return matchFromSignals(analyzeDescription(desc))
 }
 
-var explicitRAMRegex = regexp.MustCompile(`(?i)\b(?:needs|needing|requiring|requires|min|minimum)\s*(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
+// explicitRAMRegex matches both keyword-led forms ("needs 500GB RAM",
+// "minimum of 16 GB") and bare unit-attached forms ("16 GB memory", "4096MB")
+// promised by InferRequirements' doc comment. The keyword is optional and may
+// be followed by "of"; the size unit is always required immediately after the
+// number so plain numbers ("run 16 parallel jobs", "item 32 of 64") never
+// match. A number followed by a size unit that is not memory ("the 16 gb file
+// downloaded") can still match — unit-attached matching is the deliberate
+// trade-off to keep the documented bare forms parsing.
+var explicitRAMRegex = regexp.MustCompile(`(?i)\b(?:needs|needing|requiring|requires|min|minimum)?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
 
 // parseExplicitRAM extracts requested RAM values in MB from natural language descriptions.
 func parseExplicitRAM(desc string) int64 {

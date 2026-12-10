@@ -11,6 +11,10 @@ import (
 var (
 	allowMu              sync.RWMutex
 	allowedInternalHosts = map[string]bool{}
+
+	// lookupIP is the DNS resolution seam used by ValidateOutboundURL; tests
+	// replace it to avoid real network lookups.
+	lookupIP = net.LookupIP
 )
 
 // AllowInternalHost adds a host (hostname or IP literal, as it appears in the
@@ -68,7 +72,7 @@ func ValidateOutboundURL(rawURL string) error {
 	// failures fail closed — a name we cannot vet must not be allowed through,
 	// otherwise DNS rebinding / intermittent DNS defeats the check. Operators
 	// with an unresolvable-at-config-time internal target must allowlist it.
-	ips, lookupErr := net.LookupIP(host)
+	ips, lookupErr := lookupIP(host)
 	if lookupErr != nil {
 		return fmt.Errorf("outbound URL host %q could not be resolved for validation: %w (allowlist it explicitly to permit)", host, lookupErr)
 	}
@@ -84,13 +88,26 @@ func internalAddrErr(host string, ip net.IP) error {
 	return fmt.Errorf("outbound URL host %q resolves to disallowed internal address %s (use netutil.AllowInternalHost to permit)", host, ip)
 }
 
-// isInternalIP reports whether ip is loopback, private, link-local, or the
-// unspecified address — destinations an outbound advisory request should not
-// reach unless explicitly allowlisted.
+// isInternalIP reports whether ip is loopback, private, link-local, the
+// unspecified address, or the shared address space / CGNAT range 100.64.0.0/10
+// (RFC 6598) — destinations an outbound advisory request should not reach
+// unless explicitly allowlisted. The CGNAT range is Tailscale's IPv4 address
+// space, so reaching it would be reaching a peer's internal network.
 func isInternalIP(ip net.IP) bool {
 	return ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified()
+		ip.IsUnspecified() ||
+		isCGNAT(ip)
+}
+
+// isCGNAT reports whether ip is in the shared address space 100.64.0.0/10
+// (RFC 6598), matching IsTailscaleAddr's IPv4 logic.
+func isCGNAT(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
 }

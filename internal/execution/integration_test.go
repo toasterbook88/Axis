@@ -388,7 +388,11 @@ func writeExecutionSSHHome(t *testing.T, clientKey *rsa.PrivateKey, hostSigner s
 		t.Fatalf("write known_hosts: %v", err)
 	}
 
-	sshConfig := "Host *\n  IdentityFile ~/.ssh/id_rsa\n  UserKnownHostsFile ~/.ssh/known_hosts\n  IdentitiesOnly yes\n"
+	// Absolute paths, not ~/.ssh/...: ssh -G expands ~ to the passwd home,
+	// not the test's $HOME, so tilde paths leak the ambient user's
+	// known_hosts into the test (and break in environments without one).
+	sshConfig := fmt.Sprintf("Host *\n  IdentityFile %s\n  UserKnownHostsFile %s\n  IdentitiesOnly yes\n",
+		filepath.Join(sshDir, "id_rsa"), filepath.Join(sshDir, "known_hosts"))
 	if err := os.WriteFile(filepath.Join(sshDir, "config"), []byte(sshConfig), 0o644); err != nil {
 		t.Fatalf("write ssh config: %v", err)
 	}

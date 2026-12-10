@@ -571,6 +571,12 @@ func TestExplicitRAMParsing(t *testing.T) {
 		{"task requiring 4096MB memory", 4096},
 		{"distributed compile needing 1TB RAM", 1024 * 1024},
 		{"min 8GiB free ram", 8 * 1024},
+		{"16 GB memory", 16 * 1024},
+		{"4096MB", 4096},
+		{"minimum of 16 GB", 16 * 1024},
+		{"needs 500GB RAM", 500 * 1024},
+		{"run 16 parallel jobs", 0},
+		{"item 32 of 64", 0},
 		{"plain prompt with no memory keywords", 0},
 	}
 
