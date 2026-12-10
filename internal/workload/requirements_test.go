@@ -578,6 +578,12 @@ func TestExplicitRAMParsing(t *testing.T) {
 		{"run 16 parallel jobs", 0},
 		{"item 32 of 64", 0},
 		{"plain prompt with no memory keywords", 0},
+		// Regression (Copilot review r4867686759): a number must not match as a
+		// suffix of a larger numeric token. "1,024" and ".5" are not parseable
+		// quantities for this matcher, so they yield 0 — a partial value like
+		// 24MB or 5120MB is never acceptable.
+		{"needs 1,024MB RAM", 0},
+		{"needs .5GB RAM", 0},
 	}
 
 	for _, tt := range tests {

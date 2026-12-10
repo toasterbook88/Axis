@@ -235,7 +235,14 @@ func resolveWorkloadMatch(desc string, opts []InferRequirementsOptions) models.W
 // match. A number followed by a size unit that is not memory ("the 16 gb file
 // downloaded") can still match — unit-attached matching is the deliberate
 // trade-off to keep the documented bare forms parsing.
-var explicitRAMRegex = regexp.MustCompile(`(?i)\b(?:needs|needing|requiring|requires|min|minimum)?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
+//
+// RE2 has no lookbehind, so the number is anchored by alternatives instead:
+// keyword-led, start of string, or a preceding character that is not a word
+// character, comma, or period. The last rule keeps a number from matching as
+// the suffix of a larger numeric token — "needs 1,024MB RAM" and
+// "needs .5GB RAM" do not match (they yield 0), never a partial value like
+// 24MB or 5120MB.
+var explicitRAMRegex = regexp.MustCompile(`(?i)(?:\b(?:needs|needing|requiring|requires|min|minimum)\s*(?:of\s*)?|^|[^\w.,])(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
 
 // parseExplicitRAM extracts requested RAM values in MB from natural language descriptions.
 func parseExplicitRAM(desc string) int64 {
