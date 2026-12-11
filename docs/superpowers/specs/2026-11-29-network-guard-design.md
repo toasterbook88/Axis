@@ -488,6 +488,35 @@ Note: Review A of f744e9d1 is approve-with-changes. Review B of that head is rev
   that only records these reviews. Two later diff reviews of the head that
   contains this note are still required.
 
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 3d7caa1237eb9a5e4ec3035cdc8a92c5619f9b47
+Date: 2026-12-11
+Verdict: revise
+
+1. Major: after keep disarms the timer, a same-boot hostname change made rollback return before reading the kernel, so the drop rule stayed installed and the receipt said the table was absent. Fixed in 00dccf5139e68d18b00483b94d2a8a503662f850.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 3d7caa1237eb9a5e4ec3035cdc8a92c5619f9b47
+Date: 2026-12-11
+Verdict: approve-with-changes
+
+1. Minor: a failed nft table listing was copied into the receipt as an absent table. Fixed in 00dccf5139e68d18b00483b94d2a8a503662f850.
+
+Questions:
+- Whether a completed root nft --file - transaction closes the inherited flock on fd 3. open: the production open is O_CLOEXEC, and this pass did not submit a ruleset; a held-open empty stdin kept the flock.
+- Whether StartLimitBurst=6 runs out while the port flock is held across the worker deadline and rollback retries. open: that systemd run was not executed.
+- Whether the 2026-11-30 disposable VM record covers this head. open: the recorded candidate is d7e31f33207695b51d44c20055cf19852aed7cfb, and this head was not booted in that guest.
+
+Note: These blocks record the reviews of 3d7caa1237eb9a5e4ec3035cdc8a92c5619f9b47.
+  The findings were fixed in 00dccf5139e68d18b00483b94d2a8a503662f850.
+  Neither block approves that later commit.
+
 ## Disposable VM validation
 
 On 2026-11-30, candidate d7e31f33207695b51d44c20055cf19852aed7cfb
