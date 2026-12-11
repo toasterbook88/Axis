@@ -338,14 +338,15 @@ func newFixtureAt(t *testing.T, accelerator models.AcceleratorType, now time.Tim
 	plannedAt := now.Add(-time.Minute)
 	observed := plannedAt.Add(-time.Second)
 	artifact := modelplan.IntentArtifact{SHA256: digest([]byte("artifact")), Path: "/candidate/weights/reference.gguf", Volume: "/candidate/weights", Bytes: 1024}
-	engine := modelplan.IntentEngine{SHA256: digest([]byte("engine")), Path: "/candidate/bin/llama-server", Name: models.EngineLlamaCpp, Version: "test"}
+	engine := modelplan.IntentEngine{SHA256: digest([]byte("engine")), Path: "/candidate/bin/llama-server", Name: models.EngineLlamaCpp, Version: "version: 1.1.1 (test build)"}
 	node := models.NodeFacts{Name: "example-node", OS: "darwin", Status: models.StatusComplete, CollectedAt: observed,
 		Identity: &models.NodeIdentity{StableID: target.NodeID}, ReservationTargetID: target.NodeID,
 		Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192, MemoryTopology: models.MemoryTopologyUnified,
 			GPUs:    []models.GPUInfo{{Vendor: "apple", Capabilities: []string{"metal"}}},
 			Volumes: []models.Volume{{Mount: artifact.Volume, Kind: "local"}}},
 		DiskWeights: []models.DiskWeight{{Path: artifact.Path, Volume: artifact.Volume, Bytes: artifact.Bytes, Format: "gguf"}},
-		Tools:       []models.ToolInfo{{Name: "llama-server", Path: engine.Path, Version: engine.Version}}}
+		Tools: []models.ToolInfo{{Name: "llama-server", Path: engine.Path, Version: "1.1.1",
+			ResolvedPath: engine.Path, VersionLine: engine.Version}}}
 	var device *modelplan.DeviceMeasurement
 	var fingerprint string
 	var vramMB int64
@@ -361,7 +362,7 @@ func newFixtureAt(t *testing.T, accelerator models.AcceleratorType, now time.Tim
 	policy := modelplan.EnginePolicy{Revision: "test-policy", PublicationMaxAgeSeconds: 30, ReceiptMaxAgeSeconds: 30,
 		DeviceMeasurementMaxAgeSeconds: 30, HeadroomBasisPoints: new(int64), MaxTTFTMS: 500,
 		MinDecodeTokensPerSec: 20, BenchmarkProtocolSHA256: digest([]byte("benchmark"))}
-	intent := modelplan.Intent{Schema: modelplan.ModelIntentSchema, PolicyRevision: policy.Revision, ArtifactDigests: []string{artifact.SHA256},
+	intent := modelplan.Intent{Schema: modelplan.ModelIntentSchema, PolicyRevision: policy.Revision, ArtifactDigests: []string{artifact.SHA256}, RequiredCapabilities: []string{},
 		ContextTokensPerRequest: profile.ContextPerSlot, ConcurrentRequests: profile.Slots}
 	evidence := modelplan.Evidence{Schema: modelplan.EngineEvidenceSchema, Policy: policy, Receipts: []modelplan.ProfileReceipt{{
 		ID: "receipt", NodeID: target.NodeID, CapturedAt: observed, ExpiresAt: plannedAt.Add(time.Minute), PolicyDigest: digest(marshal(t, policy)),
