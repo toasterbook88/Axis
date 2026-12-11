@@ -244,6 +244,30 @@ func (h *NativeStartHistory) lookupRecord(key LaunchKey) (*nativeStartRecord, er
 	return nil, nil
 }
 
+// historyActivationPending reports a start systemd has scheduled, the broker
+// has not activated, and whose dispatch deadline is still ahead.
+func historyActivationPending(state nativeStartFile, now time.Time) bool {
+	for _, record := range state.Effects {
+		if record.Scheduled != nil && record.Activation == nil && now.Before(record.Dispatch.DispatchBefore) {
+			return true
+		}
+	}
+	return false
+}
+
+// activationPending is the shutdown drain's view of this history. A history
+// that cannot be read does not extend the drain.
+func (h *NativeStartHistory) activationPending(now time.Time) bool {
+	if h == nil {
+		return false
+	}
+	state, err := h.read()
+	if err != nil {
+		return false
+	}
+	return historyActivationPending(state, now)
+}
+
 func (h *NativeStartHistory) read() (nativeStartFile, error) {
 	var state nativeStartFile
 	if err := checkJournalDirectory(filepath.Dir(h.path)); err != nil {

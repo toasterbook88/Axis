@@ -55,6 +55,9 @@ func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *L
 	if err := requireRootSocketParent(socketPath); err != nil {
 		return nil, err
 	}
+	if err := removeStaleSocket(socketPath, 0); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrChildActivation, err)
+	}
 	file, err := openProtectedPath(guard.Path, 0, false)
 	if err != nil {
 		return nil, fmt.Errorf("%w: installed guard: %w", ErrChildActivation, err)
@@ -80,19 +83,28 @@ func (b *LinuxActivationBroker) Close() error { return b.listener.Close() }
 // ServeNext handles one local request. The site service serializes these
 // calls. The request carries an effect identifier and cannot provide its own
 // credentials, invocation identity, command, or environment.
+// Broker windows. Waiting for a guard does not spend its request budget, which
+// matches the guard's own 30-second client timeout. Tests shorten both.
+var (
+	brokerAcceptWindow  = 2 * time.Minute
+	brokerRequestBudget = 30 * time.Second
+)
+
 func (b *LinuxActivationBroker) ServeNext(ctx context.Context) error {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return fmt.Errorf("%w: the broker needs a bounded request context", ErrChildActivation)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if err := b.listener.SetDeadline(deadline); err != nil {
+	if err := b.listener.SetDeadline(applyDeadline(ctx, brokerAcceptWindow)); err != nil {
 		return err
 	}
 	conn, err := b.listener.AcceptUnix()
 	if err != nil {
-		return err
+		return idleAccept(ctx, err)
 	}
 	defer conn.Close()
+	ctx, cancel := context.WithTimeout(ctx, brokerRequestBudget)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}

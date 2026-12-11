@@ -19,4 +19,7 @@ func addManagedGuardCommand(model *cobra.Command) {
 			return manageddeploy.RunLinuxActivationGuard(cmd.Context(), args[0], args[1])
 		},
 	})
+	// model.go is over the line cap, so this Linux registration function,
+	// which model.go already calls, also registers managed-serve.
+	addManagedServeCommand(model)
 }

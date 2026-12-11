@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -172,6 +173,9 @@ func listenLinuxApply(path string, applier *Applier) (*LinuxApplyServer, error) 
 	if err := verifyLinuxApplyParent(path); err != nil {
 		return nil, err
 	}
+	if err := removeStaleSocket(path, 0); err != nil {
+		return nil, fmt.Errorf("%w: %w", errApplyTransport, err)
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("%w: listen: %w", errApplyTransport, err)
@@ -192,7 +196,7 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 		return err
 	}
 	// Waiting for a client does not spend that client's operation budget.
-	if err := s.listener.SetDeadline(applyDeadline(ctx, applyTimeLimit)); err != nil {
+	if err := s.listener.SetDeadline(applyDeadline(ctx, applyAcceptWindow)); err != nil {
 		return err
 	}
 	acceptDone := make(chan struct{})
@@ -205,7 +209,7 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 		<-acceptDone
 	}
 	if err != nil {
-		return err
+		return idleAccept(ctx, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -241,6 +245,36 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 		return err
 	}
 	return writeApplyFrame(conn, result, applyResponseMax)
+}
+
+// removeStaleSocket deletes a dead socket owned by owner. A missing path is
+// the normal first start. A live listener, a different owner, a regular file,
+// or a symlink is left in place and refused, because ListenUnix would either
+// fail with "address already in use" or replace something this service does
+// not own.
+func removeStaleSocket(path string, owner uint32) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect socket: %w", err)
+	}
+	if !ownedSocket(info, owner) {
+		return fmt.Errorf("socket path is not a socket owned by uid %d", owner)
+	}
+	conn, err := net.Dial("unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("socket has a live listener")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("probe socket: %w", err)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove stale socket: %w", err)
+	}
+	return nil
 }
 
 func verifyLinuxApplySocket(path string) error {
@@ -282,6 +316,26 @@ func verifyApplyPeer(conn *net.UnixConn, owner uint32) error {
 		return fmt.Errorf("%w: local peer credentials could not be verified", errApplyTransport)
 	}
 	return nil
+}
+
+// ErrIdleAccept reports an accept window that ended with no client. A service
+// loop continues after it; a deadline after accept is an ordinary error.
+var ErrIdleAccept = errors.New("managed control socket: no client before the accept window ended")
+
+// applyAcceptWindow bounds one wait for an apply client. Tests shorten it.
+var applyAcceptWindow = applyTimeLimit
+
+func idleAccept(ctx context.Context, err error) error {
+	// The listener deadline equals the context deadline when the context is
+	// the binding limit, and Accept can time out before the context's timer
+	// fires. A passed context deadline is therefore never an idle window.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return err
+	}
+	if ctx.Err() == nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrIdleAccept, err)
+	}
+	return err
 }
 
 func applyDeadline(ctx context.Context, limit time.Duration) time.Time {
