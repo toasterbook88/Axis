@@ -328,6 +328,7 @@ type approvalFixture struct {
 	decision Decision
 	operator ed25519.PrivateKey
 	policy   AdmissionPolicy
+	engine   modelplan.EnginePolicy // the policy the planner approved, for configs
 }
 
 func newFixture(t *testing.T, accelerator models.AcceleratorType) *approvalFixture {
@@ -440,7 +441,7 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 		t.Fatal(err)
 	}
 	return &approvalFixture{dir: dir, now: now, target: target, plan: planData, decision: decision, operator: operator,
-		policy: AdmissionPolicy{ApprovedDigest: plan.ApprovedPolicyDigest, MaxPlanAge: 2 * time.Minute}}
+		policy: AdmissionPolicy{ApprovedDigest: plan.ApprovedPolicyDigest, MaxPlanAge: 2 * time.Minute}, engine: policy}
 }
 
 func protectedTemp(t *testing.T) string {
