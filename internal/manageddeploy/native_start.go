@@ -252,7 +252,7 @@ func (h *NativeStartHistory) read() (nativeStartFile, error) {
 	if err := checkPrivate(h.path, false, false); err != nil {
 		return state, err
 	}
-	data, err := readPreviewInput(h.path, maxPlanBytes)
+	data, err := readBoundedInput(h.path, maxPlanBytes)
 	if err != nil {
 		return state, fmt.Errorf("%w: read native acceptance: %w", ErrLaunchState, err)
 	}

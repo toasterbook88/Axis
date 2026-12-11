@@ -84,6 +84,9 @@ func (p *Preparer) Start(ctx context.Context, req Request, supervisor ManagedSup
 	if supervisor == nil {
 		return nil, ErrLaunchState
 	}
+	if err := p.ledger.Check(); err != nil {
+		return nil, err
+	}
 	req, verified, err := p.verify(req)
 	if err != nil {
 		return nil, err
@@ -106,7 +109,7 @@ func (p *Preparer) Start(ctx context.Context, req Request, supervisor ManagedSup
 		return nil, err
 	}
 	claim := p.reservationClaim(verified, record.Receipt)
-	held, err := readCapacityReceipt(claim)
+	held, err := p.readCapacityReceipt(claim)
 	if err != nil {
 		return nil, fmt.Errorf("%w: capacity hold: %w", ErrLaunchState, err)
 	}
@@ -200,6 +203,9 @@ func (p *Preparer) Start(ctx context.Context, req Request, supervisor ManagedSup
 }
 
 func (p *Preparer) checkNativeFence(ctx context.Context, key LaunchKey, inputs LaunchInputs) error {
+	if err := p.ledger.Check(); err != nil {
+		return err
+	}
 	state, err := p.readJournal()
 	if err != nil {
 		return err
@@ -218,7 +224,7 @@ func (p *Preparer) checkNativeFence(ctx context.Context, key LaunchKey, inputs L
 	if err := inputs.verifyTarget(ctx, p.target); err != nil {
 		return err
 	}
-	held, err := readCapacityReceipt(p.reservationClaim(verified, record.Receipt))
+	held, err := p.readCapacityReceipt(p.reservationClaim(verified, record.Receipt))
 	if err != nil {
 		return err
 	}

@@ -30,6 +30,7 @@ func TestDaemonStatusUnhealthyWritesPayloadAndExitsFour(t *testing.T) {
 	}{
 		{"incompatible", `{"source":"daemon-cache","ready":true}`, "incompatible"},
 		{"unavailable", `{"source":"daemon-cache","ready":false,"version":"` + daemonVersionForTest() + `"}`, "unavailable"},
+		{"ledger unavailable", `{"source":"daemon-cache","ready":false,"ledger_unavailable":true,"version":"` + daemonVersionForTest() + `"}`, "ledger-unavailable"},
 		{"stale", `{"source":"daemon-cache","ready":true,"stale":true,"version":"` + daemonVersionForTest() + `"}`, "stale"},
 		{"degraded", `{"source":"daemon-cache","ready":true,"version":"` + daemonVersionForTest() + `","last_error":"refresh failed"}`, "degraded"},
 	}

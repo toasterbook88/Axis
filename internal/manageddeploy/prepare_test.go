@@ -17,6 +17,7 @@ import (
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/reservation"
 )
 
 const fixtureGateway = "gateway.example.test"
@@ -477,7 +478,7 @@ func TestPrepareRefusesJournalUnderWritableAncestor(t *testing.T) {
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewPreparer(directory, f.target, fixtureGateway, f.operator.Public().(ed25519.PublicKey),
+	if _, err := NewPreparer(directory, reservation.Path(), f.target, fixtureGateway, f.operator.Public().(ed25519.PublicKey),
 		routeCheck(func(context.Context, RouteScope) error { return nil }), f.policy); !errors.Is(err, ErrJournal) {
 		t.Fatalf("accepted a private journal under a replaceable ancestor: %v", err)
 	}
@@ -517,7 +518,14 @@ func (f *approvalFixture) sign(t *testing.T) Request {
 
 func (f *approvalFixture) open(t *testing.T, gateway GatewayAdmission) *Preparer {
 	t.Helper()
-	p, err := NewPreparer(f.dir, f.target, fixtureGateway, f.operator.Public().(ed25519.PublicKey), gateway, f.policy)
+	lock, err := persist.OpenPrivateFile(reservation.Path()+".lock", os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewPreparer(f.dir, reservation.Path(), f.target, fixtureGateway, f.operator.Public().(ed25519.PublicKey), gateway, f.policy)
 	if err != nil {
 		t.Fatal(err)
 	}

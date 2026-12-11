@@ -36,6 +36,9 @@ func TestLedgerCorruptionFailsClosed(t *testing.T) {
 
 	// Construction remains non-panicking, but the unavailable authority must
 	// prevent snapshot publication instead of becoming an empty ledger.
+	if meta := d.Meta(); meta.Ready || !meta.LedgerUnavailable {
+		t.Fatalf("unexpected startup status: %+v", meta)
+	}
 	ledger := d.Ledger()
 	if ledger == nil {
 		t.Fatal("ledger is nil")
@@ -52,6 +55,19 @@ func TestLedgerCorruptionFailsClosed(t *testing.T) {
 	if got := d.Meta().LastError; !strings.Contains(got, "reservation ledger") {
 		t.Fatalf("expected ledger error in daemon metadata, got %q", got)
 	}
+	if meta := d.Meta(); meta.Ready || !meta.LedgerUnavailable || meta.PublicationID != "" {
+		t.Fatalf("unexpected status after failed refresh: %+v", meta)
+	}
+	if err := os.WriteFile(path, []byte(`{"entries":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if meta := d.Meta(); !meta.Ready || meta.LedgerUnavailable {
+		t.Fatalf("daemon did not recover after ledger repair: %+v", meta)
+	}
+
 }
 
 func TestSIGKILLDuringHeartbeat(t *testing.T) {

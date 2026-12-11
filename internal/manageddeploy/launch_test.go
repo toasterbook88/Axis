@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -104,6 +105,92 @@ func TestStartRecoversExactInvocationAfterInterruptedDispatch(t *testing.T) {
 	}
 }
 
+func TestStartRejectsHoldCopiedToAReplacementLedgerDirectory(t *testing.T) {
+	fixture, preparer, req := reservedLaunch(t, models.AcceleratorCUDA)
+	path := reservation.Path()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Dir(path)
+	if err := os.Rename(directory, filepath.Join(t.TempDir(), "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &testSupervisor{state: SupervisorState{NeverAccepted: true}}
+	if invocation, err := preparer.Start(t.Context(), req, supervisor, fixtureLaunchInputs(fixture.target)); !errors.Is(err, reservation.ErrManagedHold) || invocation != nil {
+		t.Fatalf("a copied reservation authorized native start: %+v, %v", invocation, err)
+	}
+}
+
+func TestActivateChildRejectsLedgerReplacementDuringObserve(t *testing.T) {
+	fixture, preparer, request := reservedLaunch(t, models.AcceleratorCUDA)
+	historyPath := filepath.Join(protectedTemp(t), "native-starts.json")
+	provisionTestHistory(t, historyPath, fixture.target)
+	history, err := NewNativeStartHistory(historyPath, fixture.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := fixtureLaunchInputs(fixture.target)
+	job := NativeJob{JobID: 7, InvocationID: "fixture-invocation", ManagerIdentity: "fixture-manager"}
+	var dispatch LaunchDispatch
+	supervisor := &testSupervisor{state: SupervisorState{NeverAccepted: true}}
+	supervisor.start = func(ctx context.Context, got LaunchDispatch) error {
+		dispatch = got
+		if err := history.AcceptScheduledStart(ctx, got, func(context.Context, LaunchDispatch) (NativeJob, error) {
+			return job, nil
+		}); err != nil {
+			return err
+		}
+		return errors.New("stop after the job is recorded")
+	}
+	if invocation, err := preparer.Start(t.Context(), request, supervisor, inputs); err == nil || invocation != nil {
+		t.Fatalf("scheduling the job completed the launch: %+v, %v", invocation, err)
+	}
+	scheduled, err := history.lookupRecord(dispatch.Key)
+	if err != nil || scheduled == nil || scheduled.Scheduled == nil || scheduled.Activation != nil {
+		t.Fatalf("scheduled job was not durable before activation: %v", err)
+	}
+	path := reservation.Path()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Dir(path)
+	grant, err := preparer.activateChild(t.Context(), history, dispatch.Key.EffectID, inputs,
+		func(_ context.Context, key LaunchKey, scheduledJob NativeJob) (ActivationReceipt, error) {
+			if err := os.Rename(directory, filepath.Join(t.TempDir(), "previous")); err != nil {
+				return ActivationReceipt{}, err
+			}
+			if err := os.Mkdir(directory, 0o700); err != nil {
+				return ActivationReceipt{}, err
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				return ActivationReceipt{}, err
+			}
+			if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+				return ActivationReceipt{}, err
+			}
+			return ActivationReceipt{Key: key, PID: 2, ManagerIdentity: scheduledJob.ManagerIdentity,
+				InvocationID: scheduledJob.InvocationID, ProcessStart: "fixture-process-start", Cgroup: "fixture-cgroup"}, nil
+		})
+	if grant.Receipt.PID != 0 || !errors.Is(err, reservation.ErrManagedHold) {
+		t.Fatalf("replacement during observation authorized child activation: %+v, %v", grant, err)
+	}
+	after, err := history.lookupRecord(dispatch.Key)
+	if err != nil || after == nil || after.Activation != nil {
+		t.Fatalf("refused activation was recorded: %+v, %v", after, err)
+	}
+}
+
 func TestStartRefusesUnverifiedInputsAndExistingProcesses(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -184,14 +271,23 @@ func reserveFixture(t *testing.T, accelerator models.AcceleratorType, fixture *a
 	fixture.now = time.Now().UTC()
 	req := fixture.sign(t)
 	p := fixture.open(t, routeCheck(func(context.Context, RouteScope) error { return nil }))
+	ledger, authority := fixtureCapacity(t, fixture, accelerator)
+	if _, err := p.Prepare(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ReserveCapacity(t.Context(), req, ledger, authority); err != nil {
+		t.Fatal(err)
+	}
+	return p, req
+}
+
+func fixtureCapacity(t *testing.T, fixture *approvalFixture, accelerator models.AcceleratorType) (*reservation.Ledger, capacityProbe) {
+	t.Helper()
 	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
 	ledger.SetNodeLimits([]models.NodeFacts{{Name: "example-node", Status: models.StatusComplete,
 		Identity: &models.NodeIdentity{StableID: fixture.target.NodeID}, ReservationTargetID: fixture.target.NodeID,
 		Resources: &models.Resources{RAMTotalMB: 8192}}})
 	if err := ledger.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Prepare(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	authority := capacityProbe(func(_ context.Context, _ string, claim reservation.ManagedClaim) (reservation.ManagedObservation, error) {
@@ -202,10 +298,7 @@ func reserveFixture(t *testing.T, accelerator models.AcceleratorType, fixture *a
 		}
 		return obs, nil
 	})
-	if _, err := p.ReserveCapacity(t.Context(), req, ledger, authority); err != nil {
-		t.Fatal(err)
-	}
-	return p, req
+	return ledger, authority
 }
 
 func fixtureManifest(t *testing.T, fixture *approvalFixture) LaunchManifest {

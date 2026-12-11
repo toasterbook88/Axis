@@ -252,6 +252,9 @@ func TestRefreshLedgerLoadFailurePreservesPreviousSnapshot(t *testing.T) {
 	if got := snap.Summary.TotalFreeRAMMB; got != 4096 {
 		t.Fatalf("previous snapshot replaced after ledger failure: got free RAM %d, want 4096", got)
 	}
+	if meta := d.Meta(); meta.Ready || !meta.LedgerUnavailable {
+		t.Fatalf("cached snapshot masked ledger failure: %+v", meta)
+	}
 	if got := d.Meta().LastError; !strings.Contains(got, "load reservation ledger") {
 		t.Fatalf("expected ledger failure in metadata, got %q", got)
 	}
