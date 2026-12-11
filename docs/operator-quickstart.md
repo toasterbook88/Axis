@@ -381,10 +381,10 @@ axis agent
 
 ## What's Next?
 
-- **Read:** [`docs/architecture.md`](docs/architecture.md) — Deep dive into the 5-layer stack
-- **Explore:** [`docs/runbooks/`](docs/runbooks/) — Operational procedures
-- **Reference:** [`AGENTS.md`](AGENTS.md) — Canonical repo knowledge
-- **Roadmap:** [`docs/future-roadmap.md`](docs/future-roadmap.md) — Planned features
+- **Read:** [`docs/architecture.md`](architecture.md) — Deep dive into the 5-layer stack
+- **Explore:** [`docs/runbooks/`](runbooks/) — Operational procedures
+- **Reference:** [`AGENTS.md`](../AGENTS.md) — Canonical repo knowledge
+- **Roadmap:** [`docs/future-roadmap.md`](future-roadmap.md) — Planned features
 
 ---
 
@@ -392,6 +392,6 @@ axis agent
 
 - **GitHub Issues:** https://github.com/toasterbook88/axis/issues
 - **Release Notes:** https://github.com/toasterbook88/axis/releases
-- **CHANGELOG:** [`CHANGELOG.md`](CHANGELOG.md) — Version history
+- **CHANGELOG:** [`CHANGELOG.md`](../CHANGELOG.md) — Version history
 
 **Truth Rule Reminder:** No generated output may present itself as cluster truth unless backed by a real snapshot or live probe (`axis facts`, `axis status`, `axis task place`).

@@ -55,5 +55,6 @@ run env PYTHONDONTWRITEBYTECODE=1 python3 hack/claude-pretool-secret-scan_test.p
 run python3 hack/workflow-action-pins.py
 run go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 run go run hack/lifecycle-check.go
+run python3 hack/ci-explainer-structure-tests.py
 
 printf '\nCI preflight passed for %s\n' "$(git rev-parse HEAD)"

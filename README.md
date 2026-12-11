@@ -101,7 +101,7 @@ Each layer is subordinate to the one below it. Advisory surfaces never override 
 | Platforms | macOS and Linux, amd64 and arm64. **Windows is not supported.** |
 | Installer | `bash`, `curl`, and `sha256sum` or `shasum` |
 | Cluster | Key-based SSH from this machine to every node in `nodes.yaml` |
-| Source builds | Go 1.26.11 or newer and `make`. Go 1.21+ downloads 1.26.11 itself unless `GOTOOLCHAIN` pins another toolchain. |
+| Source builds | Go 1.26.12 or newer and `make`. Go 1.21+ downloads 1.26.12 itself unless `GOTOOLCHAIN` pins another toolchain. |
 
 ## Install
 

@@ -1,3 +1,12 @@
+## Unreleased
+
+### Fixes
+
+* Builds use Go 1.26.12, which fixes the standard-library vulnerabilities
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052
+  (`net/http`, `mime/multipart`). Affected: Go 1.26.11 and earlier, as
+  reported by govulncheck.
+
 ## v0.32.0 (2026-12-09)
 
 ### Breaking

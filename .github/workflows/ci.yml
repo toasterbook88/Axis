@@ -143,3 +143,391 @@ jobs:
 
       - name: Lifecycle lint
         run: go run hack/lifecycle-check.go
+
+      - name: CI explainer structure
+        run: python3 hack/ci-explainer-structure-tests.py
+
+  explain:
+    name: Explain CI failure
+    needs: [test, gates]
+    if: ${{ !cancelled() && (needs.test.result == 'failure' || needs.gates.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    env:
+      LLM_ACTION_API_KEY: ${{ secrets.LLM_ACTION_API_KEY }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Read the Test & Build log
+        id: log_test
+        if: ${{ !cancelled() && needs.test.result == 'failure' }}
+        continue-on-error: true
+        env:
+          LEG_NAME: "Test & Build"
+          LEG_FILE: test-log.txt
+          LLM_ACTION_API_KEY: ""
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          INSTRUCTION = (
+              "\n\nInstruction: name the failing gate, copy a file path that appears "
+              "in the log or write not named, and give one sentence on the cause. "
+              "Do not say the check passed.\n"
+          )
+
+
+          def one_line(text: str) -> str:
+              cleaned = text.replace("\r", " ").replace("\n", " ")
+              cleaned = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", cleaned)
+              cleaned = re.sub(
+                  r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]+\b",
+                  "[redacted]",
+                  cleaned,
+              )
+              cleaned = " ".join(cleaned.split())
+              return cleaned[:240]
+
+
+          def emit(nonempty: str, error: str) -> None:
+              dest = os.environ["GITHUB_OUTPUT"]
+              with open(dest, "a", encoding="utf-8") as handle:
+                  handle.write(f"nonempty={nonempty}\n")
+                  handle.write(f"error={one_line(error)}\n")
+
+
+          def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(
+                  args,
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+                  check=False,
+              )
+
+
+          def main() -> None:
+              leg_name = os.environ["LEG_NAME"]
+              leg_file = os.environ["LEG_FILE"]
+              if re.fullmatch(r"[A-Za-z0-9._-]+", leg_file) is None:
+                  emit("false", "leg file name was rejected")
+                  return
+              view = run_gh(["gh", "run", "view", os.environ["GITHUB_RUN_ID"], "--json", "jobs"])
+              if view.returncode != 0:
+                  emit("false", view.stderr or view.stdout or "gh run view failed")
+                  return
+              try:
+                  payload = json.loads(view.stdout)
+              except json.JSONDecodeError:
+                  emit("false", "gh run view did not return JSON")
+                  return
+              jobs = payload.get("jobs")
+              if not isinstance(jobs, list):
+                  emit("false", "gh run view JSON had no jobs list")
+                  return
+              match = next(
+                  (job for job in jobs if isinstance(job, dict) and job.get("name") == leg_name),
+                  None,
+              )
+              if match is None:
+                  emit("false", "named job was not in the run")
+                  return
+              if match.get("conclusion") != "failure":
+                  emit("false", "named job conclusion was not failure")
+                  return
+              database_id = match.get("databaseId")
+              if isinstance(database_id, bool) or not isinstance(database_id, int) or database_id < 1:
+                  emit("false", "databaseId was not a positive integer")
+                  return
+              repo = os.environ["GITHUB_REPOSITORY"]
+              log = run_gh(
+                  [
+                      "gh",
+                      "api",
+                      "--allow-escape-sequences",
+                      f"repos/{repo}/actions/jobs/{database_id}/logs",
+                  ]
+              )
+              if log.returncode != 0:
+                  emit("false", log.stderr or log.stdout or "gh api failed")
+                  return
+              body = log.stdout[-8000:]
+              while "{{" in body or "}}" in body:
+                  body = body.replace("{{", "").replace("}}", "")
+              if body.strip() == "":
+                  emit("false", "")
+                  return
+              dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / leg_file
+              dest.write_text(body + INSTRUCTION, encoding="utf-8")
+              emit("true", "")
+
+
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception as exc:
+                  try:
+                      emit("false", str(exc) or "log step failed")
+                  except Exception:
+                      pass
+          PY
+      - name: Explain Test & Build
+        id: model_test
+        if: ${{ !cancelled() && needs.test.result == 'failure' && steps.log_test.outputs.nonempty == 'true' && env.LLM_ACTION_API_KEY != '' }}
+        continue-on-error: true
+        uses: appleboy/LLM-action@775201178d54d7e5c627860a5b61f347da9c65cf # v1.4.0
+        with:
+          api_key: ${{ secrets.LLM_ACTION_API_KEY }}
+          input_prompt: ${{ runner.temp }}/test-log.txt
+          tool_schema: |
+            {"name":"explain_ci_failure","description":"Name the failing gate, a file path from the log or not named, and one sentence on the cause.","parameters":{"type":"object","additionalProperties":false,"required":["gate","file","cause"],"properties":{"gate":{"type":"string"},"file":{"type":"string"},"cause":{"type":"string"}}}}
+      - name: Read the Independent gates log
+        id: log_gates
+        if: ${{ !cancelled() && needs.gates.result == 'failure' }}
+        continue-on-error: true
+        env:
+          LEG_NAME: "Independent gates"
+          LEG_FILE: gates-log.txt
+          LLM_ACTION_API_KEY: ""
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          INSTRUCTION = (
+              "\n\nInstruction: name the failing gate, copy a file path that appears "
+              "in the log or write not named, and give one sentence on the cause. "
+              "Do not say the check passed.\n"
+          )
+
+
+          def one_line(text: str) -> str:
+              cleaned = text.replace("\r", " ").replace("\n", " ")
+              cleaned = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", cleaned)
+              cleaned = re.sub(
+                  r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]+\b",
+                  "[redacted]",
+                  cleaned,
+              )
+              cleaned = " ".join(cleaned.split())
+              return cleaned[:240]
+
+
+          def emit(nonempty: str, error: str) -> None:
+              dest = os.environ["GITHUB_OUTPUT"]
+              with open(dest, "a", encoding="utf-8") as handle:
+                  handle.write(f"nonempty={nonempty}\n")
+                  handle.write(f"error={one_line(error)}\n")
+
+
+          def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(
+                  args,
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+                  check=False,
+              )
+
+
+          def main() -> None:
+              leg_name = os.environ["LEG_NAME"]
+              leg_file = os.environ["LEG_FILE"]
+              if re.fullmatch(r"[A-Za-z0-9._-]+", leg_file) is None:
+                  emit("false", "leg file name was rejected")
+                  return
+              view = run_gh(["gh", "run", "view", os.environ["GITHUB_RUN_ID"], "--json", "jobs"])
+              if view.returncode != 0:
+                  emit("false", view.stderr or view.stdout or "gh run view failed")
+                  return
+              try:
+                  payload = json.loads(view.stdout)
+              except json.JSONDecodeError:
+                  emit("false", "gh run view did not return JSON")
+                  return
+              jobs = payload.get("jobs")
+              if not isinstance(jobs, list):
+                  emit("false", "gh run view JSON had no jobs list")
+                  return
+              match = next(
+                  (job for job in jobs if isinstance(job, dict) and job.get("name") == leg_name),
+                  None,
+              )
+              if match is None:
+                  emit("false", "named job was not in the run")
+                  return
+              if match.get("conclusion") != "failure":
+                  emit("false", "named job conclusion was not failure")
+                  return
+              database_id = match.get("databaseId")
+              if isinstance(database_id, bool) or not isinstance(database_id, int) or database_id < 1:
+                  emit("false", "databaseId was not a positive integer")
+                  return
+              repo = os.environ["GITHUB_REPOSITORY"]
+              log = run_gh(
+                  [
+                      "gh",
+                      "api",
+                      "--allow-escape-sequences",
+                      f"repos/{repo}/actions/jobs/{database_id}/logs",
+                  ]
+              )
+              if log.returncode != 0:
+                  emit("false", log.stderr or log.stdout or "gh api failed")
+                  return
+              body = log.stdout[-8000:]
+              while "{{" in body or "}}" in body:
+                  body = body.replace("{{", "").replace("}}", "")
+              if body.strip() == "":
+                  emit("false", "")
+                  return
+              dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / leg_file
+              dest.write_text(body + INSTRUCTION, encoding="utf-8")
+              emit("true", "")
+
+
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception as exc:
+                  try:
+                      emit("false", str(exc) or "log step failed")
+                  except Exception:
+                      pass
+          PY
+      - name: Explain Independent gates
+        id: model_gates
+        if: ${{ !cancelled() && needs.gates.result == 'failure' && steps.log_gates.outputs.nonempty == 'true' && env.LLM_ACTION_API_KEY != '' }}
+        continue-on-error: true
+        uses: appleboy/LLM-action@775201178d54d7e5c627860a5b61f347da9c65cf # v1.4.0
+        with:
+          api_key: ${{ secrets.LLM_ACTION_API_KEY }}
+          input_prompt: ${{ runner.temp }}/gates-log.txt
+          tool_schema: |
+            {"name":"explain_ci_failure","description":"Name the failing gate, a file path from the log or not named, and one sentence on the cause.","parameters":{"type":"object","additionalProperties":false,"required":["gate","file","cause"],"properties":{"gate":{"type":"string"},"file":{"type":"string"},"cause":{"type":"string"}}}}
+      - name: Write the advisory CI log note
+        id: summary
+        if: always()
+        # KEY_SET is evaluated from the job env. The empty override keeps the
+        # key out of this shell, so the shell only sees true or false.
+        env:
+          LLM_ACTION_API_KEY: ""
+          KEY_SET: ${{ env.LLM_ACTION_API_KEY != '' }}
+          TEST_RESULT: ${{ needs.test.result }}
+          GATES_RESULT: ${{ needs.gates.result }}
+          TEST_MODEL_OUTCOME: ${{ steps.model_test.outcome }}
+          GATES_MODEL_OUTCOME: ${{ steps.model_gates.outcome }}
+          TEST_GATE: ${{ steps.model_test.outputs.gate }}
+          TEST_FILE: ${{ steps.model_test.outputs.file }}
+          TEST_CAUSE: ${{ steps.model_test.outputs.cause }}
+          GATES_GATE: ${{ steps.model_gates.outputs.gate }}
+          GATES_FILE: ${{ steps.model_gates.outputs.file }}
+          GATES_CAUSE: ${{ steps.model_gates.outputs.cause }}
+          TEST_LOG_ERROR: ${{ steps.log_test.outputs.error }}
+          GATES_LOG_ERROR: ${{ steps.log_gates.outputs.error }}
+          TEST_NONEMPTY: ${{ steps.log_test.outputs.nonempty }}
+          GATES_NONEMPTY: ${{ steps.log_gates.outputs.nonempty }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          EMPTY_LOG = "Explainer skipped: failed job log was empty."
+          NO_KEY = "Explainer skipped: LLM_ACTION_API_KEY is not set."
+          FAILED = "Explainer failed."
+
+
+          def one_line(text: str) -> str:
+              cleaned = text.replace("\r", " ").replace("\n", " ")
+              cleaned = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", cleaned)
+              return " ".join(cleaned.split())
+
+
+          def field(value: str) -> str:
+              return one_line(value) or "not named"
+
+
+          def note(job_name: str, result: str, outcome: str, gate: str, file: str, cause: str, log_error: str, nonempty: str) -> str | None:
+              if result != "failure":
+                  return None
+              if outcome == "success":
+                  # Read gate, file, and cause only after a successful model step.
+                  # A failed model step has no outputs: main.go exits before SetOutput.
+                  body = f"gate: {field(gate)}\nfile: {field(file)}\ncause: {field(cause)}"
+              elif outcome == "failure":
+                  body = FAILED
+              elif one_line(log_error):
+                  body = one_line(log_error)
+              elif nonempty != "true":
+                  body = EMPTY_LOG
+              elif os.environ.get("KEY_SET") != "true":
+                  body = NO_KEY
+              else:
+                  body = FAILED
+              return (
+                  f"### {job_name}\n\n"
+                  f"{body}\n\n"
+                  f"This note does not change the {job_name} result.\n"
+              )
+
+
+          def main() -> None:
+              parts = ["# Advisory CI log note\n"]
+              legs = (
+                  (
+                      "Test & Build",
+                      "TEST_RESULT",
+                      "TEST_MODEL_OUTCOME",
+                      "TEST_GATE",
+                      "TEST_FILE",
+                      "TEST_CAUSE",
+                      "TEST_LOG_ERROR",
+                      "TEST_NONEMPTY",
+                  ),
+                  (
+                      "Independent gates",
+                      "GATES_RESULT",
+                      "GATES_MODEL_OUTCOME",
+                      "GATES_GATE",
+                      "GATES_FILE",
+                      "GATES_CAUSE",
+                      "GATES_LOG_ERROR",
+                      "GATES_NONEMPTY",
+                  ),
+              )
+              for job_name, result_key, outcome_key, gate_key, file_key, cause_key, error_key, nonempty_key in legs:
+                  rendered = note(
+                      job_name,
+                      os.environ.get(result_key, ""),
+                      os.environ.get(outcome_key, ""),
+                      os.environ.get(gate_key, ""),
+                      os.environ.get(file_key, ""),
+                      os.environ.get(cause_key, ""),
+                      os.environ.get(error_key, ""),
+                      os.environ.get(nonempty_key, ""),
+                  )
+                  if rendered:
+                      parts.append(rendered)
+              dest = os.environ["GITHUB_STEP_SUMMARY"]
+              with open(dest, "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(parts))
+                  handle.write("\n")
+
+
+          if __name__ == "__main__":
+              main()
+          PY

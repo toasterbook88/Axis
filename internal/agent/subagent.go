@@ -172,12 +172,12 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 			nested := a.foldNestedTasks(taskCtx, child, child.spawnID)
 			o := child.LastRunOutcome()
 			to := bgTaskSucceeded
-			if taskCtx.Err() != nil {
+			if cause := asyncCancelCause(taskCtx, a.sessionContext()); cause != nil {
 				// A cancel absorbed by the last round can still end as
 				// answered or at the ceiling; the task was cancelled.
 				to = bgTaskCancelled
 				if outcome == nil || outcome.State != RunStateCancelled {
-					outcome = &SubAgentError{Outcome: o, State: RunStateCancelled, Err: taskCtx.Err()}
+					outcome = &SubAgentError{Outcome: o, State: RunStateCancelled, Err: cause}
 				}
 			} else if outcome != nil {
 				to = bgTaskFailed
@@ -223,6 +223,18 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 		return "", &receiptError{receipt: receipt, nested: nested, err: outcome}
 	}
 	return receipt + "\n" + answer + nested, nil
+}
+
+// asyncCancelCause reports why an async sub-agent task was cancelled, or nil.
+// session is the context taskCtx and the child's session both derive from.
+// Its error is set before Go cancels its children one at a time, so a child
+// that already saw its own session closed while taskCtx is not yet cancelled
+// is still reported as cancelled, not failed.
+func asyncCancelCause(taskCtx, session context.Context) error {
+	if err := taskCtx.Err(); err != nil {
+		return err
+	}
+	return session.Err()
 }
 
 // sessionContext is the context a's sub-agents derive from.

@@ -315,7 +315,7 @@ func TestMultiSignalOverlap(t *testing.T) {
 	})
 }
 
-// --- shouldRequireOllama branches ---
+// --- Ollama requirements ---
 
 func TestOllamaRequirement(t *testing.T) {
 	t.Run("explicit ollama keyword", func(t *testing.T) {
@@ -340,31 +340,18 @@ func TestOllamaRequirement(t *testing.T) {
 		}
 	})
 
-	t.Run("llm keyword requires ollama", func(t *testing.T) {
-		reqs := InferRequirements("run llm inference on 13b model")
-		foundOllama := false
-		for _, tool := range reqs.RequiredTools {
-			if tool == "ollama" {
-				foundOllama = true
+	for _, description := range []string{
+		"run llm inference on 13b model",
+		"run 70b inference",
+		"run long-context LLM inference",
+	} {
+		t.Run(description, func(t *testing.T) {
+			reqs := InferRequirements(description)
+			if contains(reqs.RequiredTools, "ollama") {
+				t.Errorf("generic inference requires Ollama: %v", reqs.RequiredTools)
 			}
-		}
-		if !foundOllama {
-			t.Error("llm keyword should trigger ollama requirement")
-		}
-	})
-
-	t.Run("large model size requires ollama", func(t *testing.T) {
-		reqs := InferRequirements("run 70b inference")
-		foundOllama := false
-		for _, tool := range reqs.RequiredTools {
-			if tool == "ollama" {
-				foundOllama = true
-			}
-		}
-		if !foundOllama {
-			t.Error("70b description should trigger ollama requirement")
-		}
-	})
+		})
+	}
 }
 
 // --- Classifier seam tests ---

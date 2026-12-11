@@ -87,15 +87,40 @@ AXIS implements a **six-layer cognitive stack**:
 
 ### Figure 1: AXIS Distributed Cognitive Architecture (6-Layer Stack)
 
-![AXIS Distributed Cognitive Architecture](docs/images/axis-cognitive-architecture.png)
+```mermaid
+flowchart TD
+    executive["1. Executive layer"] --- specialists["2. Specialist modules"]
+    specialists --- memory["3. Memory systems"]
+    memory --- reflex["4. Fast reflex layer"]
+    reflex --- bus["5. Orchestration bus"]
+    bus --- plasticity["6. Plasticity engine (planned)"]
+```
 
 ### Figure 2: Brain-Inspired Mapping
 
-![Brain-Inspired Mapping](docs/images/brain-mapping.png)
+| Brain inspiration | Architecture layer |
+| --- | --- |
+| Prefrontal cortex | Executive layer |
+| Cortical areas | Specialist modules |
+| Hippocampus | Memory systems |
+| Basal ganglia | Fast reflex layer |
+| Thalamus | Orchestration bus |
+| Neuroplasticity | Plasticity engine (planned) |
 
 ### Figure 3: Query Flow in a Distributed Cognitive System
 
-![Query Flow](docs/images/query-flow.png)
+```mermaid
+flowchart LR
+    query[Query] --> plan[Executive planning]
+    plan --> route[Orchestration bus]
+    route --> specialist[Specialist modules]
+    route --> memory[Memory retrieval]
+    route --> reflex[Fast reflex layer]
+    specialist --> synthesis[Executive synthesis]
+    memory --> synthesis
+    reflex --> synthesis
+    synthesis --> response[Response]
+```
 
 ---
 
