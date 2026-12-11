@@ -421,6 +421,10 @@ Questions:
 
 Note: No remaining findings. Full diff, affected package tests, driver safety checks
   and followup timeout/record/cleanup regressions reviewed independently.
+  This approval covers Head dfcf25214e43048f5597c3cde2eb6cb108ed83ee only.
+  Every earlier Kind: diff block covers only the Head that block names.
+  Commits after those heads, including the origin/main merge and the
+  prepared-record ordering fix, have no Kind: diff approval in this section.
 
 ## Disposable VM validation
 

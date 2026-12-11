@@ -413,6 +413,27 @@ func (w *networkWorker) validateSnapshot(r networkRootRecord) error {
 	}
 	return nil
 }
+func (w *networkWorker) persistPrepared(r *networkRootRecord, executable string) error {
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	existing, err := w.read(r.Plan.ID)
+	if err == nil {
+		if existing.Phase != "prepared" || existing.Plan.Digest != r.Plan.Digest || existing.SnapshotDigest != digest {
+			return errors.New("plan ID already consumed")
+		}
+		r.SnapshotDigest = digest
+		return w.write(w.path(r.Plan.ID), *r)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	r.SnapshotDigest = digest
+	return w.write(w.path(r.Plan.ID), *r)
+}
 func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) error {
 	if !filepath.IsAbs(w.snapshotDirectory) || filepath.Clean(w.snapshotDirectory) == filepath.Clean(w.directory) {
 		return errors.New("separate absolute executable snapshot directory required")
@@ -431,7 +452,7 @@ func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) er
 		return errors.New("executable snapshot filesystem is noexec")
 	}
 	dir := filepath.Dir(w.snapshot(r.Plan.ID))
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	data, err := os.ReadFile(executable)
@@ -439,8 +460,25 @@ func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) er
 		return err
 	}
 	digest := sha256.Sum256(data)
-	r.SnapshotDigest = hex.EncodeToString(digest[:])
-	f, err := os.OpenFile(w.snapshot(r.Plan.ID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+	encoded := hex.EncodeToString(digest[:])
+	if r.SnapshotDigest == "" {
+		r.SnapshotDigest = encoded
+	} else if r.SnapshotDigest != encoded {
+		return errors.New("executable snapshot digest mismatch")
+	}
+	dest := w.snapshot(r.Plan.ID)
+	if existing, readErr := os.ReadFile(dest); readErr == nil {
+		sum := sha256.Sum256(existing)
+		if hex.EncodeToString(sum[:]) == encoded {
+			return w.trusted(dest)
+		}
+		if err = os.Remove(dest); err != nil {
+			return err
+		}
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
 	if err != nil {
 		return err
 	}
@@ -757,19 +795,13 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 	if present {
 		return result, errors.New("pre-existing table refused")
 	}
-	// Exclusive creation permanently consumes this ID for the boot, even if a
-	// later prerequisite fails. No user-owned journal authorizes adoption/reuse.
-	f, err := os.OpenFile(w.path(r.Plan.ID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return result, err
-	}
-	if err = f.Close(); err != nil {
+	// The prepared record is on disk before any executable snapshot exists.
+	// A crash while copying the snapshot leaves a record the same plan can
+	// resume. A different record for this ID stays consumed.
+	if err = w.persistPrepared(&r, executable); err != nil {
 		return result, err
 	}
 	if err = w.copySnapshot(&r, executable); err != nil {
-		return result, err
-	}
-	if err = w.write(w.path(r.Plan.ID), r); err != nil {
 		return result, err
 	}
 	if err = w.arm(ctx, r, "rollback", r.Plan.RollbackSeconds); err != nil {

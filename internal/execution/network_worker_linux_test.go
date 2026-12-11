@@ -655,8 +655,12 @@ func TestNetworkWorkerRejectsConflictingPortPlan(t *testing.T) {
 	}
 	plan2.Digest = digest
 
+	before := len(f.commands)
 	if _, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: plan2.ID, Plan: &plan2, Confirm: plan2.Digest}); err == nil || !strings.Contains(err.Error(), "conflicting active guard") {
 		t.Fatalf("conflicting plan accepted while pending: %v", err)
+	}
+	if mutated := networkMutationCommands(f.commands[before:]); len(mutated) != 0 {
+		t.Fatalf("conflicting plan mutated before refusal: %v", mutated)
 	}
 	if _, err := os.Stat(f.worker.path(plan2.ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("conflicting plan created record: %v", err)
@@ -665,8 +669,12 @@ func TestNetworkWorkerRejectsConflictingPortPlan(t *testing.T) {
 	if r, err := f.run("keep"); err != nil || r.State != "retained" {
 		t.Fatalf("keep failed: %+v %v", r, err)
 	}
+	before = len(f.commands)
 	if _, err := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "apply", ID: plan2.ID, Plan: &plan2, Confirm: plan2.Digest}); err == nil || !strings.Contains(err.Error(), "conflicting active guard") {
 		t.Fatalf("conflicting plan accepted while retained: %v", err)
+	}
+	if mutated := networkMutationCommands(f.commands[before:]); len(mutated) != 0 {
+		t.Fatalf("retained conflict mutated before refusal: %v", mutated)
 	}
 
 	if r, err := f.run("rollback"); err != nil || r.State != "rolled-back" {
@@ -677,6 +685,72 @@ func TestNetworkWorkerRejectsConflictingPortPlan(t *testing.T) {
 	r, err := f.run("apply")
 	if err != nil || r.State != "applied-pending-verification" {
 		t.Fatalf("second plan after rollback failed: %+v %v", r, err)
+	}
+}
+
+func networkMutationCommands(commands []string) []string {
+	var out []string
+	for _, command := range commands {
+		if strings.Contains(command, "--file") || strings.HasPrefix(command, "systemd-run ") {
+			out = append(out, command)
+		}
+	}
+	return out
+}
+
+func TestNetworkWorkerPreparedRecordBeforeSnapshot(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.worker.write = func(path string, r networkRootRecord) error {
+		if r.Phase == "prepared" {
+			return errors.New("injected record failure")
+		}
+		return networkWriteRecord(path, r)
+	}
+	if _, err := f.run("apply"); err == nil {
+		t.Fatal("injected record failure was ignored")
+	}
+	if _, err := os.Stat(f.worker.snapshot(f.plan.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot exists without a durable prepared record: %v", err)
+	}
+}
+
+func TestNetworkWorkerResumesPreparedRecord(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	injected := false
+	f.worker.write = func(path string, r networkRootRecord) error {
+		if r.Phase == "prepared" && !injected {
+			injected = true
+			if err := networkWriteRecord(path, r); err != nil {
+				return err
+			}
+			return errors.New("injected crash after prepared record")
+		}
+		return networkWriteRecord(path, r)
+	}
+	if _, err := f.run("apply"); err == nil {
+		t.Fatal("first apply should stop after the prepared record")
+	}
+	if _, err := os.Stat(f.worker.snapshot(f.plan.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot written before the prepared record was durable: %v", err)
+	}
+	snapshot := f.worker.snapshot(f.plan.ID)
+	if err := os.MkdirAll(filepath.Dir(snapshot), 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := f.worker.executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapshot, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.run("apply")
+	if err != nil || r.State != "applied-pending-verification" || !r.RuleExact {
+		t.Fatalf("resume: %+v %v", r, err)
 	}
 }
 
