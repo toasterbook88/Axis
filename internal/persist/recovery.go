@@ -42,19 +42,27 @@ var syncAtomicTempFile = func(f *os.File) error {
 }
 
 var syncAtomicParentDir = func(path string) error {
+	return syncParent(path, false)
+}
+
+// SyncParentStrict verifies directory durability when a control plane must
+// be able to recover a persisted claim before accepting an external effect.
+func SyncParentStrict(path string) error {
+	return syncParent(path, true)
+}
+
+func syncParent(path string, strict bool) error {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
 
-	if err := dir.Sync(); err != nil {
-		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EBADF) {
-			return nil
-		}
-		return err
+	err = dir.Sync()
+	if !strict && (errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EBADF)) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {

@@ -24,9 +24,8 @@ func TestRunPreparedDoesNotExecuteWhenReservationCannotPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Hold the ledger lock so Reserve reaches its write without re-reading the
-	// deliberately unwritable destination. This exercises persistence failure,
-	// rather than an earlier failure to load the ledger.
+	// Exercise the prelocked caller path. The invalid ledger destination must
+	// prevent execution before a reservation is treated as durable.
 	if err := rt.Ledger.LockFile(context.Background()); err != nil {
 		t.Fatal(err)
 	}

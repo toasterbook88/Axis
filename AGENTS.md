@@ -78,7 +78,7 @@ Tiers rank trust. `internal/agent` sits in Layer 5 and is also the product's fro
 Layer 5  Advisory    internal/chat internal/agent internal/console internal/mcp internal/api
                      internal/cortex internal/mcpclient internal/a2a internal/knowledge
 Layer 4  Execution   internal/execution internal/safety internal/scripts internal/modellife
-                     internal/modelinventory
+                     internal/modelinventory internal/manageddeploy
 Layer 3  Placement   internal/placement internal/workload internal/modelplan internal/llmrouter
                      internal/seatlease
 Layer 2  Snapshot    internal/snapshot internal/daemon internal/snapshotview internal/runtimectx

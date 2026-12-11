@@ -219,8 +219,14 @@ func enginePublication(snapshot *models.ClusterSnapshot, policy EnginePolicy, no
 		return nil, fmt.Errorf("%w: reservation projection digest mismatch", ErrEnginePublication)
 	}
 	for id, available := range admission.Nodes {
-		if !cleanStableID(id) || available.RAMMB < 0 || available.VRAMMB < 0 {
+		_, valid := available.VRAMFor("")
+		if !cleanStableID(id) || available.RAMMB < 0 || !valid {
 			return nil, fmt.Errorf("%w: invalid reservation projection", ErrEnginePublication)
+		}
+		for device := range available.DeviceVRAMMB {
+			if !validDigest(device) {
+				return nil, fmt.Errorf("%w: invalid device commitment identity", ErrEnginePublication)
+			}
 		}
 	}
 	return pub, nil
@@ -358,7 +364,8 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 			if deviceLimit != nil {
 				free = min(free, *deviceLimit)
 			}
-			device := max(0, free-commitment.VRAMMB)
+			committed, _ := commitment.VRAMFor(r.Device.Fingerprint) // the publication already validated all totals
+			device := max(0, free-committed)
 			out.VRAMAvailableMB = &device
 		}
 	}

@@ -12,10 +12,12 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/repairs"
 )
 
@@ -51,10 +53,14 @@ type Entry struct {
 	LastHeartbeat  time.Time              `json:"last_heartbeat"`
 	ExpiresAt      time.Time              `json:"expires_at,omitempty"` // 0 = no hard expiry
 	Description    string                 `json:"description,omitempty"`
+	Managed        ManagedHold            `json:"managed,omitempty,omitzero"`
 }
 
 // IsStale returns true if the entry has missed its heartbeat window.
 func (e Entry) IsStale(now time.Time, window time.Duration) bool {
+	if e.Managed != (ManagedHold{}) {
+		return false
+	}
 	diff := now.Sub(e.LastHeartbeat)
 	if diff < 0 {
 		return false
@@ -64,7 +70,7 @@ func (e Entry) IsStale(now time.Time, window time.Duration) bool {
 
 // IsExpired returns true if the entry has a hard expiry that has passed.
 func (e Entry) IsExpired(now time.Time) bool {
-	return !e.ExpiresAt.IsZero() && now.After(e.ExpiresAt)
+	return e.Managed == (ManagedHold{}) && !e.ExpiresAt.IsZero() && now.After(e.ExpiresAt)
 }
 
 type LivenessState string
@@ -77,6 +83,9 @@ const (
 
 // ClassifyLiveness classifies the entry's liveness state based on full limits.
 func (e Entry) ClassifyLiveness(now time.Time, limits Limits) LivenessState {
+	if e.Managed != (ManagedHold{}) {
+		return LivenessActive
+	}
 	if e.IsExpired(now) {
 		return LivenessExpired
 	}
@@ -255,24 +264,48 @@ func (l *Ledger) systemReserveFor(node string) int64 {
 // Fails if node capacity is unknown or if it would violate overcommit limits
 // or per-node caps.
 func (l *Ledger) Reserve(req Entry) (*Entry, error) {
+	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
+		return nil, ErrManagedHold
+	}
+	return l.reserve(context.Background(), req, time.Time{}, nil)
+}
+
+func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Time, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
 	wasLocked := l.lockFile != nil
 	if !wasLocked {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if err := l.lockFileLocked(ctx); err != nil {
+		if err := l.lockFileLocked(lockCtx); err != nil {
 			return nil, err
 		}
 		defer l.unlockFileLocked()
-		if err := l.reloadLocked(); err != nil {
-			return nil, err
+	}
+	if err := l.reloadLocked(); err != nil {
+		return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
+	}
+	var observation ManagedObservation
+	if managedAdmission != nil {
+		// An absent, ambiguous or historic unbound commitment cannot serve as
+		// an empty pool. Read the same committed ledger under the writer lock.
+		if _, err := ReadAdmission(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
 		}
+		var err error
+		observation, err = managedAdmission(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	var snap []*Entry
 	var reservedMetricBefore int64
+	var replay bool
 	result, err := func() (*Entry, error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -285,6 +318,9 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		}
 		if req.RAMMB <= 0 {
 			return nil, fmt.Errorf("reservation: RAM must be > 0")
+		}
+		if req.VRAMMB < 0 {
+			return nil, fmt.Errorf("reservation: VRAM must be >= 0")
 		}
 		target := l.nodeTargets[req.Node]
 		if expected := models.NormalizeStableID(req.TargetStableID); expected != "" && expected != target {
@@ -299,7 +335,14 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		}
 
 		// Check existing
-		if _, exists := l.entries[req.ID]; exists {
+		if previous, exists := l.entries[req.ID]; exists {
+			if managedAdmission != nil && previous.Managed.Owner == req.Managed.Owner &&
+				previous.Managed.DeviceFingerprint == req.Managed.DeviceFingerprint && previous.TargetStableID == target &&
+				previous.RAMMB == req.RAMMB && previous.VRAMMB == req.VRAMMB {
+				replay = true
+				copy := *previous
+				return &copy, nil
+			}
 			return nil, fmt.Errorf("reservation: duplicate ID %q", req.ID)
 		}
 		// Check per-node cap
@@ -307,6 +350,7 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		var nodeReserved int64
 		var clusterReserved int64
 		var parentEntry *Entry
+		var hasManaged bool
 		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
 		for _, e := range l.entries {
 			// Capacity uses the current entries, including another process's
@@ -316,10 +360,17 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 				return nil, fmt.Errorf("reservation: RAM accounting overflow")
 			}
 			clusterReserved += e.RAMMB
-			if e.Node == req.Node {
+			if e.Managed != (ManagedHold{}) {
+				hasManaged = true
+				if managedAdmission != nil && e.Managed.Owner.DeploymentID == req.Managed.Owner.DeploymentID &&
+					e.Managed.Owner.Generation == req.Managed.Owner.Generation {
+					return nil, fmt.Errorf("%w: deployment generation already holds capacity", ErrManagedHold)
+				}
+			}
+			if sameReservationTarget(*e, req.Node, target) {
 				nodeCount++
 				nodeReserved += e.RAMMB
-				if parentID != "" && (e.ID == parentID || e.OwnerExecID == parentID) {
+				if managedAdmission == nil && e.Managed == (ManagedHold{}) && parentID != "" && (e.ID == parentID || e.OwnerExecID == parentID) {
 					parentEntry = e
 				}
 			}
@@ -355,8 +406,27 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		}
 
 		now := l.now()
+		if managedAdmission != nil && !now.Before(dispatchBefore) {
+			return nil, fmt.Errorf("%w: reservation dispatch window expired", ErrManagedHold)
+		}
+		if managedAdmission != nil || hasManaged {
+			budget, err := measureCommitments(l.entries, target)
+			if err != nil {
+				return nil, err
+			}
+			if err := budget.check(req); err != nil {
+				return nil, err
+			}
+			if managedAdmission != nil {
+				if err := budget.grantLimits(&req, observation, now, totalRAM, l.systemReserveFor(req.Node)); err != nil {
+					return nil, err
+				}
+			}
+		}
 		req.CreatedAt = now
-		req.LastHeartbeat = now
+		if managedAdmission == nil {
+			req.LastHeartbeat = now
+		}
 		l.entries[req.ID] = &req
 		reservedMetricBefore = l.totalReserved
 		// The cumulative grant metric saturates; it cannot limit current capacity.
@@ -369,18 +439,28 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		return &req, nil
 	}()
 	if err != nil {
-		return nil, err
+		return result, err
+	}
+	if replay {
+		if err := persist.SyncParentStrict(Path()); err != nil {
+			return nil, fmt.Errorf("reservation: sync managed hold: %w", err)
+		}
+		return result, nil
 	}
 
 	// An unwritten lease would vanish at the next reload while its task runs.
-	if err := l.writeSnapshot(snap); err != nil {
+	writeErr := l.writeSnapshot(snap)
+	if writeErr == nil && managedAdmission != nil {
+		writeErr = persist.SyncParentStrict(Path())
+	}
+	if writeErr != nil {
 		l.mu.Lock()
 		delete(l.entries, req.ID)
 		l.totalReserved = reservedMetricBefore
 		l.reserveFailures++
 		l.mu.Unlock()
-		l.logger.Error("failed to persist ledger; reservation not granted", "id", req.ID, "error", err)
-		return nil, fmt.Errorf("reservation: persist ledger: %w", err)
+		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
+		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
 	}
 	l.mu.Lock()
 	l.granted[req.ID] = l.now()
@@ -403,6 +483,13 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 	return result, nil
 }
 
+func sameReservationTarget(entry Entry, name, target string) bool {
+	if target != "" && entry.TargetStableID != "" {
+		return entry.TargetStableID == target
+	}
+	return entry.Node == name
+}
+
 // Release removes a reservation by ID.
 func (l *Ledger) Release(id string) error {
 	l.fileMu.Lock()
@@ -422,9 +509,9 @@ func (l *Ledger) Release(id string) error {
 			return err
 		}
 		defer l.unlockFileLocked()
-		if err := l.reloadLocked(); err != nil {
-			return err
-		}
+	}
+	if err := l.reloadLocked(); err != nil {
+		return err
 	}
 
 	var snap []*Entry
@@ -441,6 +528,9 @@ func (l *Ledger) Release(id string) error {
 		}
 		if !ok {
 			return fmt.Errorf("reservation: unknown entry %q", id)
+		}
+		if e.Managed != (ManagedHold{}) {
+			return ErrManagedHold
 		}
 		l.totalReleased += e.RAMMB
 		released = *e
@@ -482,9 +572,9 @@ func (l *Ledger) Heartbeat(id string) error {
 			return err
 		}
 		defer l.unlockFileLocked()
-		if err := l.reloadLocked(); err != nil {
-			return err
-		}
+	}
+	if err := l.reloadLocked(); err != nil {
+		return err
 	}
 
 	var snap []*Entry
@@ -494,6 +584,9 @@ func (l *Ledger) Heartbeat(id string) error {
 		e, ok := l.entries[id]
 		if !ok {
 			return fmt.Errorf("reservation: unknown entry %q for heartbeat", id)
+		}
+		if e.Managed != (ManagedHold{}) {
+			return ErrManagedHold
 		}
 		e.LastHeartbeat = l.now()
 		snap = l.snapshotEntriesLocked()
@@ -520,10 +613,10 @@ func (l *Ledger) Reclaim() int {
 			return 0
 		}
 		defer l.unlockFileLocked()
-		if err := l.reloadLocked(); err != nil {
-			l.logger.Error("failed to reload ledger for reclaim", "error", err)
-			return 0
-		}
+	}
+	if err := l.reloadLocked(); err != nil {
+		l.logger.Error("failed to reload ledger for reclaim", "error", err)
+		return 0
 	}
 
 	l.mu.Lock()
@@ -602,7 +695,7 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	allocatable := total - l.systemReserveFor(node)
 	var reserved int64
 	for _, e := range l.entries {
-		if e.Node == node {
+		if sameReservationTarget(*e, node, l.nodeTargets[node]) {
 			reserved += e.RAMMB
 		}
 	}
@@ -623,7 +716,7 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 		TotalRAMMB: l.nodeRAM[node],
 	}
 	for _, e := range l.entries {
-		if e.Node != node {
+		if !sameReservationTarget(*e, node, l.nodeTargets[node]) {
 			continue
 		}
 		summary.ReservedRAMMB += e.RAMMB
@@ -650,24 +743,45 @@ func (l *Ledger) Summary() ClusterSummary {
 	for node, ram := range l.nodeRAM {
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
+	namesByTarget := make(map[string]string, len(l.nodeTargets))
+	for name, target := range l.nodeTargets {
+		if target != "" {
+			if _, exists := namesByTarget[target]; exists {
+				namesByTarget[target] = ""
+			} else {
+				namesByTarget[target] = name
+			}
+		}
+	}
 
 	var cs ClusterSummary
 	for _, e := range l.entries {
-		ns, ok := nodeMap[e.Node]
+		name := e.Node
+		if e.TargetStableID != "" {
+			name = namesByTarget[e.TargetStableID]
+		}
+		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
+		cs.TotalReservedMB += e.RAMMB
+		cs.TotalVRAMMB += e.VRAMMB
+		if stale {
+			cs.StaleEntries++
+		} else {
+			cs.ActiveEntries++
+		}
+		if name == "" {
+			continue
+		}
+		ns, ok := nodeMap[name]
 		if !ok {
-			ns = &NodeSummary{Node: e.Node}
-			nodeMap[e.Node] = ns
+			ns = &NodeSummary{Node: name}
+			nodeMap[name] = ns
 		}
 		ns.ReservedRAMMB += e.RAMMB
 		ns.ReservedVRAMMB += e.VRAMMB
-		cs.TotalReservedMB += e.RAMMB
-		cs.TotalVRAMMB += e.VRAMMB
-		if e.ClassifyLiveness(now, l.limits) != LivenessActive {
+		if stale {
 			ns.StaleEntries++
-			cs.StaleEntries++
 		} else {
 			ns.ActiveEntries++
-			cs.ActiveEntries++
 		}
 	}
 

@@ -1,0 +1,98 @@
+# Apply an approved inference plan and reconcile the managed deployment
+
+Draft for independent review.
+
+Base: `82e0fb88702291d7def8528b5477faa9ba25418d`.
+
+## Problem
+
+The read-only planner can seal an evidence-based selection. A launcher still needs authority to reserve capacity and start one process. A ready deployment also needs a receipt that connects the exact running instance to the gateway route that served it. Process readiness, route updates and receipt writes have separate failure boundaries.
+
+## Non-goals
+
+Preserve the existing model start, stop, and legacy profile interfaces. Provisioning engines, copying operator weights, broad automatic relocation and simultaneous gateway writers are later work. Apply starts only the approved managed generation. F5 owns production alias cutovers.
+
+## Design
+
+### Approval and enforcement
+
+The apply request carries the exact `axis.engine-plan/v1` bytes and an operator approval that binds their SHA-256, the plan ID, operation ID, expected generation, stable target ID, route scope and expiry. A detached signed decision from a pinned operator key is the initial authorization design. The signer runs outside the apply service and uses a separate trust root. The versioned signed decision binds the action, deployment and operation IDs, plan SHA-256 and plan ID, verified target, full launch-manifest digest, UID and supervisor namespace, bind address and port, gateway identity and exact aliases, before-state deployment and route revisions, issued and expiry times, and allowed compensation. The target helper verifies the signature independently before dispatch and checks that the manifest is the exact permitted projection of one eligible selected profile. It rejects an absent selection, changed artifact or engine, altered device or launch setting, and any route scope outside the signed request. Canary-only plans can claim only an isolated canary namespace. Legacy start, kill, eviction and stop paths can still operate unmanaged instances, while target-side supervisor permissions and a managed owner check deny mutation of managed generations outside the helper. An existing approval system is suitable if it can supply and verify this same binding. Approval comes from that authority before any resource acquisition or mutation. A signature grants one operation and a durable receipt permits retry of that operation ID within the original scope. Stop and rollback require review of their own generation and route scope, or must be explicitly included in the original authorized recovery scope.
+
+The initial canary uses a temporary alias reserved to a separate authenticated writer. Every route operation compares the signed effective alias epoch and expected owner. Create compares the expected absence epoch, using a separate never-created value for the initial state. Replace compares the existing owner and revision. Conditional remove records the next monotonic tombstone. The mutation authority must fence all effective registry sources and all serving workers. File and database owners must be reconciled before registration. A read-then-write CRUD endpoint does not implement this adapter. Check adapter capability before claiming a generation or reserving capacity. If the configured gateway lacks an enforceable native conditional write or a single fenced authority spanning all effective registry sources and workers, refuse the request. First-create rollback restores the tombstone and verifies that no replica serves the alias. Replacement rollback restores the retained verified deployment at a fresh revision. Reject an operation if a gateway registry mutation cannot verify expected route generation and writer ownership. Write the route receipt only after reading the applied registry and seeing a matching deployment completion. Maintain existing route owners. A persistent registry edit must account for existing file and database registrations before it is allowed to point production aliases at this deployment.
+
+The target executes a fixed, typed operation under an approved unprivileged supervisor account that ordinary lifecycle controls cannot impersonate. On Linux bind the unit name, UID, user manager, cgroup, and invocation identity. On Darwin bind the domain, UID, job label, and process identity. Verify the supervisor read-back against the immutable manifest and the actual argv, sanitized environment, executable and weight identity. Verify listener-to-process continuity across the readiness request. Recheck effective parallelism and context per slot independently. On CUDA confirm the running invocation uses the measured physical device after visibility remapping. Resolve the target using its stable identity. Open artifact and binary through guarded local descriptors, verify hashes at enforcement, and run from protected immutable deployment paths or reverify an existing owner-controlled immutable copy. Never derive the executable, arguments or shell from gateway input. Confirm the supervisor consumed the exact normalized argv, environment and launch manifest. Compute and bound total engine context from context per request and slot count and verify both effective properties from the running engine. On CUDA, verify fingerprint-to-device mapping, expose only the selected physical device to the process, and verify engine-visible device identity. Ports and service accounts are part of the deployment scope.
+
+### Durable operation and reservations
+
+Use a private durable operation record with one writer per deployment. Atomically claim the prior generation and write the request digest before dispatch. Give each durable external effect a deterministic key and fencing generation. The helper, supervisor dispatch wrapper and gateway mutation adapter must check the current fence atomically when accepting the effect. No queued or delayed request can launch or write a route after a newer fence or its allowed dispatch window. Apply the same rule when a supervisor schedules an automatic restart. Reject a different digest under the same operation ID. Read-back classifies an effect as applied, absent, or ambiguous. An expired decision cannot claim a generation or dispatch a new effect. It can read and reconcile already-dispatched effects. Compensation can continue only within the recovery scope and its own explicit validity. Supervisor restarts use the active generation permission in the managed hold and repeat target checks. An expired first-claim window cannot reenable a fenced generation. Persist the desired action and expected previous generation before each external effect. Atomically compare the expected generation before updating controller state. After any interruption, inspect the external owner and revision before deciding whether to replay, complete or stop. Use the same operation ID for retry. A stale request cannot consume a new generation or replace a newer route.
+
+Reserve RAM and the exact physical device's VRAM before launch in one canonical persisted ledger and within the same atomic grant that validates both pools against fresh observations and committed holds. Keep one stable-host RAM pool and CUDA VRAM pools keyed by host and device fingerprint. On Metal account for unified memory once. An unresolved physical commitment makes admission unavailable until verified. An existing commitment whose historical physical target is known remains attributed to that target across name reuse. A non-device-bound legacy VRAM commitment with a known physical host conservatively restricts each possible device. Use fresh measured free memory and credit already consumed bytes only when the same managed generation provides coherent residency evidence. Otherwise retain the conservative deduction. Before managed admission prove that all writers use the same ledger path and enforce the managed record format and physical-target accounting. A caller-local ledger is ineligible for managed writes. Test ordinary and managed contenders in both orders. Serialize both checks with other grants through the authoritative reservation lock. Use fresh target-local resource readings and conservative margins. Resource claims from an earlier name must retain their physical identity. External unmanaged consumers can change free memory, so the supervisor, kernel and final readiness probe remain enforcement points. The real process's bind determines whether the port is available.
+
+Managed reservations survive a controller restart and an ordinary heartbeat timeout. The existing heartbeat-reclaim rule remains for ordinary reservations. A managed claim survives ordinary release, repair, stale cleanup and mixed-version writers only when all writers are upgraded or denied write access. Release requires generation authorization, a persisted prohibition on further starts, exact supervisor disable or unload, and verified absence of pending starts, processes and listeners. Observing a process exit during restart backoff cannot discharge a hold. Each supervised invocation checks the current generation permission and hold before launch. If the target is unreachable, preserve the hold and report unknown. Fail closed if the installed runtime cannot distinguish a durable managed claim from an ordinary lease.
+
+### Generation and route proof
+
+Track the following independent state values in an atomic private operation record.
+
+| State | Required evidence before recording it |
+| --- | --- |
+| Prepared | Approval verifies and immutable plan and expected generation match. |
+| Reserved | A durable reservation binds the operation ID, target, device and projected capacity. |
+| Started | The expected supervisor owns a process with the recorded executable and invocation identity. |
+| Upstream ready | The owned process holds the expected listener and serves the measured model/profile. Check local listener ownership before and after the inference smoke. |
+| Gateway ready | Registry revision points the temporary alias at this deployment. A fresh, noncached peer request correlates through authenticated gateway and target evidence to the effective route revision, exact generation and supervisor invocation, including the terminal upstream attempt. |
+| Active | The durable receipt links approval, configuration, reservation, supervisor, local readiness and gateway evidence. |
+| Unknown | A required owner, process, listener or route observation is unavailable. Preserve the operation and live holds for reconciliation. |
+| Rolled back | First create verifies effective alias absence at a fresh tombstone. Replacement verifies that the prior deployment answers through a fresh route revision. Before releasing candidate capacity, verify the no-start fence, disabled or unloaded owned supervisor, and absence of pending starts, processes and listeners. |
+
+The process may restart under the same supervised desired generation. Accept the new invocation only if its managed owner, immutable deployment identity, runtime and listener observations agree. Record the new PID and process-start evidence after local and gateway checks. A preexisting process on the port cannot be adopted as this generation. Treat a listener mismatch or missing invocation as a recovery decision.
+
+If a readiness probe fails before switching, keep the verified previous route. After any registry change, compare the result with the recorded expected and new generations. Use the previous verified deployment only when it is still the current operation's authorized rollback target. Commit a new monotonic route revision for replacement, or tombstone first create at a fresh epoch. Prove the restored deployment or effective alias absence through the gateway. A successful response from a fallback never proves readiness or rollback.
+
+## Alternatives
+
+A manual launch with a smoke test can qualify a model, but it gives no immutable link from approval to the actual process and cannot safely reconcile a partially written route. An advisory health check can observe an existing endpoint without acquiring authority to adopt or kill it. A cross-service transaction would require an atomic commit spanning the supervisor, ledger and gateway. Durable intent and generation checks give each system an independently observable reconciliation point.
+
+## Acceptance
+
+Use a small pinned reference artifact first on an authorized Metal host and Linux discrete GPU, through separate temporary aliases. Run the recovery cases below with exact receipts for concurrency, lock recovery, restart, route identity and rollback. Test a corrupted journal and signature, stale approval, wrong expected generation, swapped GPU indices, an unrelated process occupying the planned port, and an upstream returning success while the gateway actually falls back. Capture the supervisor and gateway versions before interpreting runtime results. A Metal launch agent must prove the configured account's post-restart availability. If the account is unavailable after reboot, record unknown until the authorized session is restored.
+
+
+Exercise each interruption at the boundary of a persisted operation step.
+
+| Case | Expected result |
+| --- | --- |
+| Altered plan, wrong target, expired approval, or invalid generation | Refusal before a reservation or launch. |
+| Concurrent applies and insufficient resource headroom | At most one generation wins. If neither contender fits the available RAM and VRAM, neither can reserve. Include legacy grants, unknown and renamed hosts, name reuse, and two same-model devices. |
+| Owner exits after reserving capacity or starting the supervisor | Reconciliation preserves the existing hold and adopts only the fully verified managed instance, or rolls back. |
+| Route changes before the receipt is committed | The controller reads the actual registry revision and verifies deployment identity before completing or reversing the operation. |
+| Fallback, stale alias or incorrect upstream returns success | The candidate stays unready and the previous verified route remains recoverable. |
+| Controller restart or supervisor restarts the process | Reconciliation checks reservation, owner, artifact, device, generation and ready behavior. It records the new invocation or an explicit unknown. |
+| Rollback and subsequent cleanup | First create restores effective absence at a new tombstone. Replacement restores and proves the previous deployment at a fresh revision. Both operations fence further starts, disable or unload the exact owned supervisor, and verify no pending starts, processes or listeners before releasing capacity. |
+| Delayed, replayed, or abandoned effect | Lost completion is reconciled by effect key and read-back. A stale controller or delayed launch cannot defeat a newer fence. A prior absence approval cannot recreate an alias after an intervening create and remove. |
+
+## Research
+
+AXIS already derives legacy argv through `modellife.PlanStartProfile` and can recheck process identity through its generation-bound stop path. The current legacy model-run schema cannot carry the managed profile's slot count, approval and route generation. Reuse compatible validation and observation logic while keeping the managed schema distinct. [Legacy profile planner](https://github.com/toasterbook88/Axis/blob/fff718f/internal/modellife/plan.go) · [Generation-bound stops](https://github.com/toasterbook88/Axis/blob/fff718f/internal/modellife/stop.go)
+
+Use a declared systemd user service for the Linux target and a per-user launchd job for the Metal target. Verify the supervisor identity and exact effective process state independently of the service-start result. The design makes no performance claim. Both adapters need measured restart and rollback receipts. [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [Apple launch agents and daemons](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+
+## Review
+
+Kind: spec
+Reviewer: Codex fresh-context deployment reviewer
+Model: GPT-6.2
+Base: 82e0fb88702291d7def8528b5477faa9ba25418d
+Head: c1391730eb4fc41b8b0e32eb111dd69b723d6fb0
+Date: 2026-12-09
+Verdict: approve
+
+1. Route creation and replacement must compare the exact owner and alias epoch, including absence. Fixed in c1391730eb4fc41b8b0e32eb111dd69b723d6fb0.
+2. Rollback must distinguish first creation and replacement, and capacity release requires a verified no-start fence. Fixed in c1391730eb4fc41b8b0e32eb111dd69b723d6fb0.
+3. Effect owners must enforce the fence when accepting every action, including queued supervisor work. Fixed in c1391730eb4fc41b8b0e32eb111dd69b723d6fb0.
+4. Managed admission must refuse unknown physical commitments and keep verified commitments bound through name reuse. Fixed in c1391730eb4fc41b8b0e32eb111dd69b723d6fb0.
+5. The target must verify the signed manifest is an exact eligible planner selection. Fixed in c1391730eb4fc41b8b0e32eb111dd69b723d6fb0.
+
+Questions:
+- Which installed gateway adapter can enforce comparison through every effective registry owner and worker, and attribute a request to the intended invocation? Open: the canary must qualify the actual adapter.
+- Which supervisor and canonical ledger writer protections work on both targets? Open: these require authorized runtime and mixed-writer qualification.
