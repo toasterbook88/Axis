@@ -40,6 +40,13 @@ its per-request resolved model through this logger.
   Nonempty partial output is retained with `ok: false` when a tool returns an error.
   A `shell` event records execution starting with `ok: false`; completion is
   recorded separately as `succeeded` or `failed`.
+  A sub-agent writes its tool and approval records into the same log under the
+  root's turn number, with `depth` (1 or 2) and `task`, its session-unique spawn
+  id such as `sa-3`; its call `id` is prefixed with the spawn ids from the root
+  down, such as `sa-1/sa-3/`, so a reused backend call id never collides with the
+  root's or another sub-agent's. Root records omit both
+  fields. A sub-agent writes no `turn.started` or `turn.finished` record of its
+  own, and nothing after its session was closed.
 * `turn.finished`: the final answer once, elapsed time, token deltas from backend
   usage reports, and `answer`, `max_turns`, `error`, `canceled` or `timeout` outcome.
   `usage_reported` is always present on this record: `false` means no nonzero

@@ -21,20 +21,13 @@ func toolCapNote(total, kept int) string {
 	return fmt.Sprintf("… [truncated: tool output was %d bytes; the first %d are kept]", total, kept)
 }
 
-// toolResultCap is maxTokens bytes (about a quarter of the budget at chars/4),
-// never below 2,048. A conversation without a budget uses 32 KiB.
-func toolResultCap(maxChars int) int {
-	maxTokens := maxChars / 4
+// ToolResultCap returns the byte limit Conversation.Append enforces on a
+// single RoleTool message for a conversation configured with maxTokens.
+func ToolResultCap(maxTokens int) int {
 	if maxTokens <= 0 {
 		return toolResultCapNoLimit
 	}
 	return max(toolResultCapFloor, maxTokens)
-}
-
-// ToolResultCap returns the byte limit Conversation.Append enforces on a
-// single RoleTool message for a conversation configured with maxTokens.
-func ToolResultCap(maxTokens int) int {
-	return toolResultCap(maxTokens * 4)
 }
 
 // asSent replaces each invalid UTF-8 byte with U+FFFD, as encoding/json does
@@ -72,7 +65,11 @@ func capToolResult(content string, capBytes int) string {
 // capToolMessage caps m's content when m is a tool result.
 func (c *Conversation) capToolMessage(m Message) Message {
 	if m.Role == RoleTool {
-		m.Content = capToolResult(m.Content, toolResultCap(c.maxChars))
+		cap := c.entryCap
+		if cap == 0 {
+			cap = toolResultCapNoLimit
+		} // zero-value conversation
+		m.Content = capToolResult(m.Content, cap)
 	}
 	return m
 }

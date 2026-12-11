@@ -25,6 +25,7 @@ import (
 	"github.com/toasterbook88/axis/internal/facts"
 	"github.com/toasterbook88/axis/internal/mcpclient"
 	"github.com/toasterbook88/axis/internal/netutil"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/transport"
 	"github.com/toasterbook88/axis/internal/ui"
 )
@@ -205,7 +206,7 @@ func formatResidentModelCount(n int) string {
 // It is passed as a parameter rather than selected via an allowlist so that
 // tests can inject a substitute without spawning a real shell.
 func runBackendProbeScript(ctx context.Context, script string) doctorBackendStatus {
-	out, err := exec.CommandContext(ctx, "bash", "-c", script).Output() //nolint:gosec // script is always a package-level constant
+	out, err := procutil.CommandContext(ctx, "bash", "-c", script).Output() //nolint:gosec // script is always a package-level constant
 	if err != nil {
 		// Surface stderr so the advisory message is actionable (e.g. "bash:
 		// command not found") rather than an opaque "exit status 1".

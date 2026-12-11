@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,6 +19,7 @@ import (
 	"github.com/toasterbook88/axis/internal/knowledge"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/safety"
 )
 
@@ -44,8 +44,16 @@ type ToolRegistry struct {
 	// mcpServers maps registered mcp_<server>_<tool> names back to their source
 	// server key without ambiguous underscore splitting.
 	mcpServers map[string]string
+	// withheld names tools this registry never offers, whatever the scope.
+	// A sub-agent at the nesting cap withholds spawn_subagent so its prompt
+	// agrees with the depth check in dispatchSubagent.
+	withheld map[string]bool
+	// child marks a sub-agent's registry. Its tool list tells the model to
+	// report a needed mode in its answer instead of asking the operator.
+	child bool
 	// eagerAllowlist holds normalized non-empty tool names that remain eager in
-	// Defs() when set. nil means default deferral (mcp_* deferred; built-ins eager).
+	// Defs() when set. nil means default deferral (mcp_* deferred and the
+	// deferredBuiltin set; other built-ins eager).
 	eagerAllowlist map[string]bool
 	// disableDeferral forces all permitted non-bridge tools into Defs() and omits
 	// the tool_search/tool_call bridge, taking precedence over eagerAllowlist.
@@ -80,6 +88,7 @@ func NewToolRegistry(tc *ToolContext) *ToolRegistry {
 	r.registerPlace(tc)
 	r.registerSummary(tc)
 	r.registerReservations(tc)
+	r.registerTerminalTools()
 	r.registerReadFile()
 	r.registerWriteFile()
 	r.registerEditFile()
@@ -182,7 +191,7 @@ func (r *ToolRegistry) callableNonBridge(name string) bool {
 }
 
 func (r *ToolRegistry) callableNonBridgeInScope(name string, scope ToolScope) bool {
-	if r == nil || name == "" || neverTool(name) || name == "axis_summary" || isBridgeTool(name) {
+	if r == nil || name == "" || r.withheld[name] || neverTool(name) || name == "axis_summary" || isBridgeTool(name) {
 		return false
 	}
 	// A registry with no resolver cannot reach a seat. Advertise the tool
@@ -206,6 +215,9 @@ func (r *ToolRegistry) eager(name string) bool {
 	}
 	if len(r.eagerAllowlist) > 0 {
 		return r.eagerAllowlist[name]
+	}
+	if deferredBuiltin(name) {
+		return false
 	}
 	return !isExternalMCPTool(name)
 }
@@ -340,7 +352,7 @@ func (r *ToolRegistry) visible(name string) bool {
 // visibleUnderFull reports whether --autonomy full (ScopeExec) would let
 // the model call name.
 func (r *ToolRegistry) visibleUnderFull(name string) bool {
-	if r == nil || name == "" || neverTool(name) || name == "axis_summary" || isBridgeTool(name) {
+	if r == nil || name == "" || r.withheld[name] || neverTool(name) || name == "axis_summary" || isBridgeTool(name) {
 		return false
 	}
 	if _, ok := r.executors[name]; !ok {
@@ -893,7 +905,7 @@ func ExecuteShellWithTimeout(timeout time.Duration) ShellRunner {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		cmd := exec.CommandContext(ctx, "sh", "-c", command)
+		cmd := procutil.CommandContext(ctx, "sh", "-c", command)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -906,6 +918,11 @@ func ExecuteShellWithTimeout(timeout time.Duration) ShellRunner {
 
 		if ctx.Err() == context.DeadlineExceeded {
 			return output + fmt.Sprintf("\n[timeout after %v]", timeout), fmt.Errorf("command timed out after %v", timeout)
+		}
+		if procutil.LeftPipesOpen(err) {
+			// The shell exited 0, but its output pipe stayed open. Report
+			// success, and say so after the cap so the notice survives it.
+			return CapShellOutput(output) + "\n" + procutil.IncompleteOutputNotice, nil
 		}
 		if err != nil {
 			return output + "\n[exit error] " + err.Error(), nil

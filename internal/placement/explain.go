@@ -264,8 +264,9 @@ func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, 
 		reasoning = append(reasoning, "eligible under current placement rules")
 	}
 
-	// Inline headroom computation using precomputed clusterReserved to avoid
-	// redundant O(N) scans inside Headroom and clusterPressurePenalty.
+	// Inline headroom computation using precomputed clusterReserved (over the
+	// eligible population — see ExplainPlacement) to avoid redundant O(N)
+	// scans inside Headroom and clusterPressurePenalty.
 	minNeeded := effectiveMinFreeRAM(reqs, n)
 	if minNeeded <= 0 {
 		if hint := workload.PeakRAMHint(reqs.Workload.Class); hint > 0 {
@@ -322,7 +323,11 @@ func ExplainPlacement(reqs models.TaskRequirements, nodes []models.NodeFacts, st
 	}
 
 	ranked := RankCandidates(eligibleNodes, reqs, st)
-	clusterReserved := totalReservedFromNodes(nodes)
+	// Canonical pressure population: the eligible (ranked) candidates. This is
+	// the same subset buildRankKeys sees, so explanation headroom matches
+	// ranking headroom for the same node — ineligible nodes' reservations must
+	// not inflate the explanation's cluster total relative to the ranking.
+	clusterReserved := totalReservedFromNodes(ranked)
 	eligible := make([]models.PlacementCandidateExplanation, 0, len(ranked))
 	for _, node := range ranked {
 		eligible = append(eligible, explainEligibleCandidate(node, reqs, st, clusterReserved, ranked))

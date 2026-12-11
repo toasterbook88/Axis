@@ -179,6 +179,8 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 	cmdCluster.GroupID = "cluster"
 	cmdNode := nodeCmd()
 	cmdNode.GroupID = "cluster"
+	cmdTerminal := terminalCmd()
+	cmdTerminal.GroupID = "cluster"
 
 	cmdNetwork := networkCmd()
 	cmdNetwork.GroupID = "setup"
@@ -186,6 +188,7 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 	root.AddCommand(cmdUpdate)
 	root.AddCommand(cmdCluster)
 	root.AddCommand(cmdNode)
+	root.AddCommand(cmdTerminal)
 
 	root.AddCommand(cmdVersion)
 	root.AddCommand(cmdInit)

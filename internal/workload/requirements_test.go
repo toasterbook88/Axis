@@ -315,7 +315,7 @@ func TestMultiSignalOverlap(t *testing.T) {
 	})
 }
 
-// --- shouldRequireOllama branches ---
+// --- Ollama requirements ---
 
 func TestOllamaRequirement(t *testing.T) {
 	t.Run("explicit ollama keyword", func(t *testing.T) {
@@ -340,31 +340,18 @@ func TestOllamaRequirement(t *testing.T) {
 		}
 	})
 
-	t.Run("llm keyword requires ollama", func(t *testing.T) {
-		reqs := InferRequirements("run llm inference on 13b model")
-		foundOllama := false
-		for _, tool := range reqs.RequiredTools {
-			if tool == "ollama" {
-				foundOllama = true
+	for _, description := range []string{
+		"run llm inference on 13b model",
+		"run 70b inference",
+		"run long-context LLM inference",
+	} {
+		t.Run(description, func(t *testing.T) {
+			reqs := InferRequirements(description)
+			if contains(reqs.RequiredTools, "ollama") {
+				t.Errorf("generic inference requires Ollama: %v", reqs.RequiredTools)
 			}
-		}
-		if !foundOllama {
-			t.Error("llm keyword should trigger ollama requirement")
-		}
-	})
-
-	t.Run("large model size requires ollama", func(t *testing.T) {
-		reqs := InferRequirements("run 70b inference")
-		foundOllama := false
-		for _, tool := range reqs.RequiredTools {
-			if tool == "ollama" {
-				foundOllama = true
-			}
-		}
-		if !foundOllama {
-			t.Error("70b description should trigger ollama requirement")
-		}
-	})
+		})
+	}
 }
 
 // --- Classifier seam tests ---
@@ -584,7 +571,19 @@ func TestExplicitRAMParsing(t *testing.T) {
 		{"task requiring 4096MB memory", 4096},
 		{"distributed compile needing 1TB RAM", 1024 * 1024},
 		{"min 8GiB free ram", 8 * 1024},
+		{"16 GB memory", 16 * 1024},
+		{"4096MB", 4096},
+		{"minimum of 16 GB", 16 * 1024},
+		{"needs 500GB RAM", 500 * 1024},
+		{"run 16 parallel jobs", 0},
+		{"item 32 of 64", 0},
 		{"plain prompt with no memory keywords", 0},
+		// Regression (Copilot review r4867686759): a number must not match as a
+		// suffix of a larger numeric token. "1,024" and ".5" are not parseable
+		// quantities for this matcher, so they yield 0 — a partial value like
+		// 24MB or 5120MB is never acceptable.
+		{"needs 1,024MB RAM", 0},
+		{"needs .5GB RAM", 0},
 	}
 
 	for _, tt := range tests {

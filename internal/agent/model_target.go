@@ -20,16 +20,17 @@ const (
 // Every picker/slash-command path must resolve to a ModelTarget before
 // constructing a ChatBackend.
 type ModelTarget struct {
-	ID             string
-	Model          string
-	Protocol       string // ProtocolOllama | ProtocolOpenAI | ProtocolCloud
-	ProviderName   string // ollama | mlx | llama.cpp | cloud provider name
-	ProviderKind   string // local | cloud
-	Node           string // empty = local machine
-	Endpoint       string // base URL (no /api or /v1 suffix required)
-	SecurityClass  BackendSecurityClass
-	Disabled       bool
-	DisabledReason string
+	ID                    string
+	Model                 string
+	Protocol              string // ProtocolOllama | ProtocolOpenAI | ProtocolCloud
+	ProviderName          string // ollama | mlx | llama.cpp | cloud provider name
+	ProviderKind          string // local | cloud
+	ConfiguredBackendKind string `json:"-" yaml:"-"` // selected ai.yaml backend kind, used to detect rebinding
+	Node                  string // empty = local machine
+	Endpoint              string // base URL (no /api or /v1 suffix required)
+	SecurityClass         BackendSecurityClass
+	Disabled              bool
+	DisabledReason        string
 	// Catalog facts for display; empty when the target did not come from
 	// the model catalog (cloud providers, ai.yaml roles).
 	Loaded     bool // a load signal says it is resident, so the first reply is fast

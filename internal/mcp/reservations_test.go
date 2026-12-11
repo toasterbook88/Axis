@@ -122,8 +122,8 @@ func TestReservationToolsRegisteredOutsideTriangle(t *testing.T) {
 	if _, ok := tools["inspect_reservation"]; !ok {
 		t.Fatal("missing inspect_reservation")
 	}
-	if len(tools) != 24 {
-		t.Fatalf("tool count = %d, want 24", len(tools))
+	if len(tools) != 27 {
+		t.Fatalf("tool count = %d, want 27", len(tools))
 	}
 	req := tools["triangle_request_lease"]
 	rel := tools["triangle_release_lease"]

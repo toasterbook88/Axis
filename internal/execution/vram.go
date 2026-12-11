@@ -3,11 +3,12 @@ package execution
 import (
 	"bufio"
 	"context"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // startTaskVRAMSampler is the seam run_local uses to sample task VRAM.
@@ -109,7 +110,7 @@ func taskVRAMUsed(ctx context.Context, root int) int64 {
 // PID in MiB, summed across GPUs. ok is false if nvidia-smi is missing or
 // fails.
 var queryComputeAppsVRAM = func(ctx context.Context) (map[int]int64, bool) {
-	cmd := exec.CommandContext(ctx, "nvidia-smi",
+	cmd := procutil.CommandContext(ctx, "nvidia-smi",
 		"--query-compute-apps=pid,used_memory",
 		"--format=csv,noheader,nounits",
 	)

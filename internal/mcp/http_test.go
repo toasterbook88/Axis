@@ -49,8 +49,8 @@ func TestStreamableHTTPInitializeAndListTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 24 {
-		t.Fatalf("ListTools returned %d tools, want 24", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 27 {
+		t.Fatalf("ListTools returned %d tools, want 27", len(toolsRes.Tools))
 	}
 }
 
@@ -140,8 +140,8 @@ func TestStreamableHTTPConnectViaAxisMCPClientPinnedTLS(t *testing.T) {
 		}
 		t.Fatalf("expected axis_http connected over pinned TLS, err=%v", err)
 	}
-	if sc.ToolCount() != 24 {
-		t.Fatalf("ToolCount = %d, want 24", sc.ToolCount())
+	if sc.ToolCount() != 27 {
+		t.Fatalf("ToolCount = %d, want 27", sc.ToolCount())
 	}
 }
 

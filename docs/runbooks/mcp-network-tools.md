@@ -16,7 +16,7 @@ go run ./cmd/axis mcp serve
 
 - Resource: `cluster://snapshot`
 
-**Read-only diagnostic tools (21, all carry `readOnlyHint: true`):**
+**Read-only diagnostic tools (24, all carry `readOnlyHint: true`):**
 
 - Tool: `axis_network_audit`: local TCP binding observations, explicit unknowns; no remote reachability or authentication claim
 - Tool: `cluster_snapshot`
@@ -29,6 +29,9 @@ go run ./cmd/axis mcp serve
 - Tool: `axis_tools` (this MCP server’s catalog — not the HTTP `/tools` list)
 - Tool: `list_reservations`
 - Tool: `inspect_reservation`
+- Tool: `terminal_list` requires host opt-in in `~/.axis/terminals.yaml`. Call it without a node for `summary.report`, totals, and per-host observation times and stale flags. Current and last-seen panes are counted separately. A missing observation leaves the inventory unknown. Host rows count panes by agent status, including blocked. A transcript reference can be an opaque ID or a path and does not grant read permission. Call again with `node` to get a compact `panes` index. Pass `cached_only: true` to reuse the previous observation. Pass its `pane_id` as `pane` and its `terminal_id` as `expect_terminal_id` to `terminal_status` or `terminal_read`.
+- Tool: `terminal_status`: live metadata for one Herdr pane (`expect_terminal_id` detects restarts/reuse via `pane_changed`)
+- Tool: `terminal_read`: bounded, host-redacted transcript turns or passive `visible` screen output (`untrusted: true`; requires host `allow_read: true`)
 - Tool: `ip_addr`
 - Tool: `tailscale_status`
 - Tool: `tailscale_ping`
@@ -46,7 +49,7 @@ go run ./cmd/axis mcp serve
 - Tool: `triangle_release_lease`
 - Tool: `triangle_heartbeat_lease` (TTL refresh only: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 
-Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/network_audit.go`, `internal/mcp/reservations.go` (2 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
+Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/network_audit.go`, `internal/mcp/reservations.go` (2 read tools), `internal/mcp/terminals.go` (3 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
 
 External-agent recipe: `docs/runbooks/external-agent-substrate.md`.
 
@@ -60,6 +63,6 @@ go run ./cmd/axis mcp serve --transport stdio
 
 ## Safety
 
-- 21 of 24 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
+- 24 of 27 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
 - No MCP execution bypass; no secrets are exposed.
 - AXIS still uses the same discovery, snapshot, placement, and SSH transport code paths.

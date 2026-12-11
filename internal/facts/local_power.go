@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 func localBatteryPercent(ctx context.Context) (int, bool) {
@@ -24,7 +24,7 @@ func localBatteryPercent(ctx context.Context) (int, bool) {
 }
 
 func localBatteryDarwin(ctx context.Context) (int, bool) {
-	out, err := exec.CommandContext(ctx, "pmset", "-g", "batt").Output()
+	out, err := procutil.CommandContext(ctx, "pmset", "-g", "batt").Output()
 	if err != nil {
 		return 0, false
 	}
@@ -66,7 +66,7 @@ func parsePmsetPowerSource(out string) string {
 func localPowerSource(ctx context.Context) string {
 	switch runtime.GOOS {
 	case "darwin":
-		out, err := exec.CommandContext(ctx, "pmset", "-g", "batt").Output()
+		out, err := procutil.CommandContext(ctx, "pmset", "-g", "batt").Output()
 		if err != nil {
 			return ""
 		}
@@ -117,7 +117,7 @@ func localThermalState(ctx context.Context) string {
 }
 
 func localThermalDarwin(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "pmset", "-g", "therm").Output()
+	out, err := procutil.CommandContext(ctx, "pmset", "-g", "therm").Output()
 	if err != nil {
 		return ""
 	}
@@ -233,7 +233,7 @@ func linuxThermalZones() []models.ThermalZone {
 }
 
 func darwinThermalZones(ctx context.Context) []models.ThermalZone {
-	out, err := exec.CommandContext(ctx, "pmset", "-g", "therm").Output()
+	out, err := procutil.CommandContext(ctx, "pmset", "-g", "therm").Output()
 	if err != nil {
 		return nil
 	}

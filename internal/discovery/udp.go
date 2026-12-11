@@ -22,6 +22,10 @@ import (
 
 var interfaceAddrs = net.InterfaceAddrs
 
+// routeSourceIP is the IPv4 the kernel selects as the source of the default
+// route. Tests replace it. A nil result means the route is unknown.
+var routeSourceIP = kernelRouteSourceIP
+
 // beaconPayload is the canonical signed portion of a beacon — all fields
 // except the Sig itself. Must stay in sync with Beacon when fields are added.
 type beaconPayload struct {
@@ -141,7 +145,7 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 	}
 
 	go func() {
-		conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4bcast, Port: port})
+		conn, err := openBeaconSender()
 		if err != nil {
 			return
 		}
@@ -155,16 +159,31 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				refreshBeaconAddress(&beacon)
 				beacon.Timestamp = time.Now().UTC()
 				beacon.Sig = signBeacon(beacon, udpSecret(cfg))
 				data, err := json.Marshal(beacon)
 				if err != nil {
 					continue
 				}
-				_, _ = conn.Write(data)
+				_ = sendBeaconPacket(conn, data, &net.UDPAddr{IP: net.IPv4bcast, Port: port})
 			}
 		}
 	}()
+}
+
+// openBeaconSender opens the socket the broadcaster writes beacons through.
+// It is unconnected and bound to the wildcard address, so the kernel picks
+// the current source address on every send instead of pinning the one that
+// existed when the socket opened. Go enables SO_BROADCAST on UDP sockets.
+func openBeaconSender() (*net.UDPConn, error) {
+	return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+}
+
+// sendBeaconPacket writes one beacon datagram to the given destination.
+func sendBeaconPacket(conn *net.UDPConn, data []byte, to *net.UDPAddr) error {
+	_, err := conn.WriteToUDP(data, to)
+	return err
 }
 
 // ListenUDPShared binds a UDP port with SO_REUSEADDR and SO_REUSEPORT so the
@@ -328,17 +347,140 @@ func discoveredNodeKey(discovered map[string]config.NodeConfig, name, stableID s
 	return "", false
 }
 
+// localIP is the address written into a discovery beacon. It prefers the
+// kernel's default-route source, then the first usable interface address.
+// Loopback and link-local addresses are never advertised. A point-to-point
+// prefix (/30 or tighter, including a /32 host route) is skipped when any
+// wider unicast address exists, so a link that is not the way off the host
+// does not win. The result is 127.0.0.1 only when nothing usable is known.
 func localIP() string {
-	addrs, err := interfaceAddrs()
-	if err != nil {
-		return "127.0.0.1"
+	candidates := beaconCandidates(listedInterfaceAddrs())
+	if chosen := beaconIPFromRoute(routeSourceIP(), candidates); chosen != "" {
+		return chosen
 	}
-	for _, address := range addrs {
-		if ipnet, ok := address.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
-			if ipnet.IP.To4() != nil {
-				return ipnet.IP.String()
-			}
-		}
+	if chosen := firstBeaconCandidate(candidates); chosen != "" {
+		return chosen
 	}
 	return "127.0.0.1"
+}
+
+// refreshBeaconAddress keeps a long-lived beacon on the current address.
+// localIP reports 127.0.0.1 when the lookup fails, and that value is ignored
+// so one missed read does not replace an address peers can already dial.
+func refreshBeaconAddress(beacon *Beacon) {
+	if beacon == nil {
+		return
+	}
+	ip := localIP()
+	if ip == "" || ip == "127.0.0.1" || ip == beacon.IP {
+		return
+	}
+	beacon.IP = ip
+}
+
+func listedInterfaceAddrs() []net.Addr {
+	addrs, err := interfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	return addrs
+}
+
+// beaconNarrowPrefix is the first prefix length treated as point-to-point.
+// /30 and /31 links, and /32 host routes, lose to any wider unicast address.
+const beaconNarrowPrefix = 30
+
+type beaconCandidate struct {
+	ip     net.IP
+	prefix int
+}
+
+func beaconCandidates(addrs []net.Addr) []beaconCandidate {
+	candidates := make([]beaconCandidate, 0, len(addrs))
+	for _, address := range addrs {
+		ipn, ok := address.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipn.IP.To4()
+		if !beaconIPv4Usable(ip) {
+			continue
+		}
+		copied := append(net.IP(nil), ip...)
+		candidates = append(candidates, beaconCandidate{ip: copied, prefix: ipv4Prefix(ipn.Mask)})
+	}
+	return candidates
+}
+
+func beaconIPv4Usable(ip net.IP) bool {
+	if ip == nil || ip.To4() == nil {
+		return false
+	}
+	return !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified()
+}
+
+func ipv4Prefix(mask net.IPMask) int {
+	ones, bits := mask.Size()
+	if bits != 32 {
+		return -1
+	}
+	return ones
+}
+
+func narrowBeaconPrefix(prefix int) bool {
+	return prefix >= beaconNarrowPrefix && prefix <= 32
+}
+
+func beaconIPFromRoute(route net.IP, candidates []beaconCandidate) string {
+	ip := route.To4()
+	if !beaconIPv4Usable(ip) {
+		return ""
+	}
+	prefix := -1
+	for _, candidate := range candidates {
+		if candidate.ip.Equal(ip) {
+			prefix = candidate.prefix
+			break
+		}
+	}
+	if narrowBeaconPrefix(prefix) && hasWideBeacon(candidates) {
+		return ""
+	}
+	return ip.String()
+}
+
+func hasWideBeacon(candidates []beaconCandidate) bool {
+	for _, candidate := range candidates {
+		if candidate.prefix > 0 && candidate.prefix < beaconNarrowPrefix {
+			return true
+		}
+	}
+	return false
+}
+
+func firstBeaconCandidate(candidates []beaconCandidate) string {
+	for _, candidate := range candidates {
+		if !narrowBeaconPrefix(candidate.prefix) {
+			return candidate.ip.String()
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	return candidates[0].ip.String()
+}
+
+// kernelRouteSourceIP asks the kernel which local IPv4 it would use to reach
+// an off-link documentation address. A UDP connect does not transmit a packet.
+func kernelRouteSourceIP() net.IP {
+	conn, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	udpAddr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || udpAddr == nil {
+		return nil
+	}
+	return udpAddr.IP.To4()
 }

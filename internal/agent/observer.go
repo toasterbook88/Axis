@@ -212,3 +212,73 @@ func (a *Agent) emitMaxTurnsReached(max int) {
 	}
 	fmt.Fprintf(a.output, "\n⚠ Agent reached maximum turns (%d). Stopping.\n", max)
 }
+
+// NoteObserver is an optional Observer extension for one-line notes, such as
+// a sub-agent's spawn receipt under --verbose. An Observer without it drops
+// the note rather than let it reach Output, which is stdout under -p.
+type NoteObserver interface {
+	Note(text string)
+}
+
+func (a *Agent) emitNote(text string) {
+	text = redactForSurface(text)
+	if a.observer != nil {
+		if n, ok := a.observer.(NoteObserver); ok {
+			n.Note(text)
+		}
+		return
+	}
+	fmt.Fprintf(a.output, "\n%s %s\n", ui.Cyan("⤷"), text)
+}
+
+// childObserver forwards a sync sub-agent's tool events to its parent's
+// observer for the current turn. Every call id gets the child's spawn-id
+// prefix ("sa-N/"), so a child's id never matches a root call id or a
+// sibling's, and SubAgentCallDepth reads its depth back. Turn-level events stay with the
+// child: its turn count and stop reach the parent in the receipt.
+type childObserver struct {
+	inner  Observer
+	prefix string
+	quiet  func() bool
+}
+
+var _ Observer = (*childObserver)(nil)
+
+func (o *childObserver) live() bool { return o.inner != nil && (o.quiet == nil || !o.quiet()) }
+
+func (o *childObserver) TurnStarted(int, int)    {}
+func (o *childObserver) CompactionSkipped(error) {}
+func (o *childObserver) MaxTurnsReached(int)     {}
+func (o *childObserver) ToolCalled(id, name, args string) {
+	if o.live() {
+		o.inner.ToolCalled(o.prefix+id, name, args)
+	}
+}
+func (o *childObserver) ToolSkipped(id, name, reason string) {
+	if o.live() {
+		o.inner.ToolSkipped(o.prefix+id, name, reason)
+	}
+}
+func (o *childObserver) ToolSucceeded(id, name, summary string, resultLen int, elapsed time.Duration) {
+	if o.live() {
+		o.inner.ToolSucceeded(o.prefix+id, name, summary, resultLen, elapsed)
+	}
+}
+func (o *childObserver) ToolFailed(id, name string, err error, elapsed time.Duration) {
+	if o.live() {
+		o.inner.ToolFailed(o.prefix+id, name, err, elapsed)
+	}
+}
+func (o *childObserver) ShellExecuting(id, node, cwd, command string) {
+	if o.live() {
+		o.inner.ShellExecuting(o.prefix+id, node, cwd, command)
+	}
+}
+func (o *childObserver) Note(text string) {
+	if !o.live() {
+		return
+	}
+	if n, ok := o.inner.(NoteObserver); ok {
+		n.Note(text)
+	}
+}

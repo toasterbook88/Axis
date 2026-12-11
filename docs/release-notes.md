@@ -8,6 +8,51 @@ This document provides user-friendly summaries of recent AXIS releases, highligh
 
 ---
 
+## Unreleased
+
+These changes are on `main` but not yet in a tagged release.
+
+### Agent budgets follow the selected model window
+
+Omitting `--max-tokens` lets `axis agent` use the serving window reported by a local llama.cpp endpoint. For a configured hub on this machine, the smallest observed deployment in the exact model group controls the budget. An incomplete group is capped at 32768 tokens or a smaller known limit, even with a larger explicit flag. Selecting the model again refreshes the observation. `/context` and the console footer show the usable budget after reserving room for the reply.
+
+### `axis agent` can delegate to sub-agents again
+
+`spawn_subagent`, `check_task` and `list_background_tasks` were hidden in every
+mode. They are now deferred tools in observe, edit and exec, reached through
+`tool_search` and `tool_call`, and stay hidden in cluster. A child runs at the
+session's scope at spawn and never higher; lowering `/autonomy` narrows running
+children, and raising it restores them only up to their spawn scope. Children
+share the session's approvals and its one prompt, so an answer given to a
+child applies to the whole session and "never" blocks the root too. An async
+child cannot ask and refuses a call that would need the operator. Depth is
+capped at 2, and at most six sub-agents run at once per session.
+
+The bounded remote reads `remote_read_file`, `remote_grep` and `remote_list`
+were hidden in every mode too. They are now deferred tools in observe, edit and
+exec and stay hidden in cluster, so an observe session can read files on any
+node listed in `nodes.yaml`.
+
+### Every spawn returns a receipt line
+
+A `spawn_subagent` result starts with one line such as
+`sub-agent bg-2 async | node: worker (named in brief) | scope: observe | depth: 1 | max_turns: 6`,
+and an ended child's line adds `| outcome: answered 3/6`. The node comes from the
+first rule that applies: set by the parent, no node-scoped tools at the
+child's scope, named in the brief, suggested by placement for a brief that
+matches a workload profile, or none. A `target_node` that is not in the cluster
+config is refused. Under `--verbose` the plain REPL and one-shot runs also print
+the receipt when a child starts (on stderr under `-p`, where a sync child's tool
+badges carry `[depth N]`); the console shows it as a transcript notice.
+
+### Background tasks can end `cancelled`
+
+A background task or async sub-agent that was cancelled now ends in the
+`cancelled` state instead of `failed`. Ending the session (`-p`, a one-shot
+prompt, the REPL or the console) cancels running sub-agents, waits up to 3 s,
+and prints one stderr line naming the tasks it cancelled and, separately, any
+still stopping whose results are dropped.
+
 ## v0.27.0 upgrade guide
 
 [v0.27.0](https://github.com/toasterbook88/axis/releases/tag/v0.27.0) was published

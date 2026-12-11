@@ -25,7 +25,9 @@ func TestDeferredTools_CatalogSummaryHardCap(t *testing.T) {
 				t.Fatalf("%d-tool deferred catalog is %d bytes; limit is %d", toolCount, len(out), deferredCatalogSummaryLimit)
 			}
 			shown := strings.Count(out, "\n- ")
-			omitted := toolCount - shown
+			// entries holds the MCP tools plus the deferred built-ins
+			// (delegation and remote reads) visible at the default scope.
+			omitted := len(entries) - shown
 			if shown == 0 || omitted == 0 || !strings.Contains(out, fmt.Sprintf("%d deferred tools omitted", omitted)) || !strings.Contains(out, "tool_search") {
 				t.Fatalf("catalog must list a bounded prefix and an accurate searchable omission notice: %q", out)
 			}

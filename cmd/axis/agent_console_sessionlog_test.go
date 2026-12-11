@@ -30,7 +30,7 @@ func TestConsoleStartupRecordsSessionLogAndModelSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	choice := ModelChoice{Model: "other-model", ProviderName: "example-remote", Protocol: agent.ProtocolCloud, SecurityClass: agent.BackendRemote}
-	bindAgentModelChoice(out.agent, choice, &stubBackend{name: "second"}, nil)
+	bindAgentModelChoice(out.agent, choice, &stubBackend{name: "second"}, nil, 0)
 	if err := out.agent.Run(context.Background(), "second console question"); err != nil {
 		t.Fatal(err)
 	}

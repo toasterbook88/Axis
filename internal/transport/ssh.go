@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +22,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // runSSHConfigCommand passes -F $HOME/.ssh/config only when $HOME is not the
@@ -50,7 +51,7 @@ var runSSHConfigCommand = func(ctx context.Context, host string, port int, user 
 		if withF {
 			args = append(args, "-F", configPath)
 		}
-		out, err := exec.CommandContext(ctx, "ssh", append(args, host)...).Output()
+		out, err := procutil.CommandContext(ctx, "ssh", append(args, host)...).Output()
 		if err != nil {
 			return "", err
 		}
@@ -517,6 +518,40 @@ func (e *SSHExecutor) Run(ctx context.Context, cmd string) (string, error) {
 	}
 }
 
+// closingWriter gates writes to a caller-provided io.Writer so Stream can
+// guarantee no background SSH copy goroutine touches the writer after Stream
+// returns on cancellation.
+type closingWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+func newClosingWriter(w io.Writer) *closingWriter {
+	if w == nil {
+		return nil
+	}
+	return &closingWriter{w: w}
+}
+
+func (cw *closingWriter) Write(p []byte) (int, error) {
+	cw.mu.Lock()
+	defer cw.mu.Unlock()
+	if cw.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return cw.w.Write(p)
+}
+
+func (cw *closingWriter) Close() {
+	if cw == nil {
+		return
+	}
+	cw.mu.Lock()
+	cw.closed = true
+	cw.mu.Unlock()
+}
+
 // Stream runs a command with realtime output to the provided writers.
 // Used for long-running tasks. Same SSH setup as Run().
 func (e *SSHExecutor) Stream(ctx context.Context, cmd string, stdout, stderr io.Writer) error {
@@ -548,19 +583,52 @@ func (e *SSHExecutor) Stream(ctx context.Context, cmd string, stdout, stderr io.
 	}
 	defer session.Close()
 
+	stdoutW := newClosingWriter(stdout)
+	stderrW := newClosingWriter(stderr)
+	defer stdoutW.Close()
+	defer stderrW.Close()
+	if stdoutW != nil {
+		session.Stdout = stdoutW
+	}
+	if stderrW != nil {
+		session.Stderr = stderrW
+	}
+
+	done := make(chan error, 1)
 	go func() {
-		<-ctx.Done()
-		_ = session.Signal(ssh.SIGKILL)
+		// Intentional remote execution boundary: this transport forwards cmd
+		// to the remote SSH session. Callers must ensure cmd is trusted and
+		// correctly quoted or escaped for the remote shell context.
+		// codeql[go/command-injection]
+		done <- session.Run(cmd)
 	}()
 
-	session.Stdout = stdout
-	session.Stderr = stderr
-
-	// Intentional remote execution boundary: this transport forwards cmd
-	// to the remote SSH session. Callers must ensure cmd is trusted and
-	// correctly quoted or escaped for the remote shell context.
-	// codeql[go/command-injection]
-	err = session.Run(cmd)
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		// A remote child that still holds stdout keeps the channel open after
+		// the shell exits, so Run would block past the deadline. Send SIGKILL
+		// asynchronously so a stalled peer cannot block session.Close(), then
+		// wait up to procutil.WaitDelay for the copy goroutines to drain before
+		// detaching the caller's writers.
+		sigDone := make(chan struct{})
+		go func() {
+			_ = session.Signal(ssh.SIGKILL)
+			close(sigDone)
+		}()
+		select {
+		case <-sigDone:
+		case <-time.After(procutil.WaitDelay / 2):
+		}
+		_ = session.Close()
+		select {
+		case <-done:
+		case <-time.After(procutil.WaitDelay):
+		}
+		stdoutW.Close()
+		stderrW.Close()
+		return ctx.Err()
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}

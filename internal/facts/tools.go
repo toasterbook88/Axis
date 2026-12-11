@@ -6,11 +6,12 @@ import (
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 var (
 	lookPathTool          = exec.LookPath
-	runToolVersionCommand = exec.CommandContext
+	runToolVersionCommand = procutil.CommandContext
 )
 
 type ollamaDiscoveryPayload struct {

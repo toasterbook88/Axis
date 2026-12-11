@@ -69,7 +69,7 @@ Classification is based on live code inspection (`internal/`), test coverage, op
 | `internal/git` | stable | Local git repository workspace querying; core to repo-aware context |
 | `internal/knowledge` | stable | Execution context builder; heavily covered; stable contract |
 | `internal/llmrouter` | experimental | Hybrid local/cloud routing; new surface |
-| `internal/mcp` | experimental | Optional MCP server with 21 read-only diagnostics and 3 advisory lease primitives |
+| `internal/mcp` | experimental | Optional MCP server with 24 read-only diagnostics and 3 advisory lease primitives |
 | `internal/mesh` | experimental | Live optional gossip discovery started by `axis serve`, with CLI and HTTP diagnostics; replay protection is still pending |
 | `internal/modelinventory` | internal-only | Deterministic projection from snapshot resident facts to the canonical model-instance read schema |
 | `internal/models` | internal-only | Core shared types; no public API surface |
@@ -86,6 +86,7 @@ Classification is based on live code inspection (`internal/`), test coverage, op
 | `internal/snapshot` | stable | Cluster snapshot assembly; best-tested package in the repo |
 | `internal/snapshotview` | internal-only | Deep-clone + reservation overlay; pure helper |
 | `internal/state` | stable | Placement memory + exact-scope observations; explicit acquire/release |
+| `internal/terminals` | experimental | Read-only cross-machine Herdr terminal awareness over local sockets and SSH; isolated from `ClusterSnapshot` |
 | `internal/transport` | stable | SSH execution layer; host-key verification is required |
 | `internal/turboexec` | internal-only | TurboQuant flag injection; pure helper |
 | `internal/ui` | internal-only | Terminal colors, tables, spinners, help templates |
@@ -135,6 +136,7 @@ Classification is based on `cmd/axis/` source files and the command surface docu
 | `axis cortex` | experimental | Distributed vector memory / event bus; requires optional Foundry node |
 | `axis summary` | stable | Cluster summary view |
 | `axis reservations` | stable | Reservation table plus local list/inspect/release/doctor workflows |
+| `axis terminal` | experimental | Read-only cross-machine Herdr terminal `list`, `status`, and `read` with host-local opt-in |
 
 ---
 

@@ -11,7 +11,7 @@ Truth rule: no generated output may present itself as cluster truth unless it is
 Refresh this section with `./hack/refresh-current-state.sh`.
 
 <!-- BEGIN GENERATED CURRENT STATE FACTS -->
-- Repo version: `0.29.0`
+- Repo version: `0.32.0`
 <!-- END GENERATED CURRENT STATE FACTS -->
 
 ## Executive Summary
@@ -20,6 +20,8 @@ AXIS is no longer just a read-only Phase 1 fact collector.
 
 The live repo currently contains:
 
+- At startup or model selection, `axis agent` and `axis tui` can use a directly observed local serving window or the smallest observed window of an exact model group. An incomplete group is capped at 32768 tokens or a smaller known limit. An explicit `--max-tokens` remains a ceiling. Cross-group fallback can reach a smaller backend and uses the existing provider overflow handling.
+
 - Explicit `axis agent --model` and `axis tui --model` requests that no enabled local catalog entry has (a disabled or cloud entry with that name does not stop it) and that this machine's Ollama does not have can use positively observed configured inference backends without adding a role. Only the requested model is considered; gateway IDs match exactly, endpoint proof uses the viewer-selected URL, and implicit/default, cloud and interactive selection keep their existing precedence. No backend configuration or model lifecycle changes occur.
 - A `cluster` agent autonomy mode (`--autonomy cluster`, `/autonomy cluster`) that exposes only `axis_status`, `axis_facts`, `axis_models`, `axis_place` and `axis_reservations`; workspace, git, MCP, `todo` and granted extra tools are hidden and refused at dispatch
 - `axis ai route` / MCP `inference_route_explain` upstream checks: for a LiteLLM-style hub on this machine, a listed model must also have an upstream (`/model/info` `api_base`) that answers `GET <api_base>/models` within 2 s and, when its list can say, names the model the hub forwards to it (llama-server and TGI lists cannot), or the hub is skipped (with `--allow-unlisted` an upstream that only fails the name check keeps the hub selectable at confidence 0.55); checks are reported in `upstreams`, and peer hubs or hubs without `/model/info` are reported as not checked
@@ -27,10 +29,10 @@ The live repo currently contains:
 - Task-attributed VRAM in task history and execution observations (GPU processes in the task's process tree only; 0 means not observed)
 - HTTP API request IDs (`X-Request-ID`, accepted or generated, echoed and logged per request), daemon refresh-failure warnings, and a warning when `ssh -G` fails; the API refuses a TCP listener without a token
 - Explicit Cortex service addressing through `AXIS_CORTEX_URL`, independent of SSH node identity, with optional `AXIS_CORTEX_QDRANT_URL` for counts. Status exposes the probed endpoint and marks unobserved memory counts with `memories_unknown`; invalid nonempty overrides fail closed. An unset override preserves legacy node-derived addressing
-- Session-scoped per-tool agent approvals, inherited by sub-agents; external MCP tools display NOT RATED. Private approval events carry the tool-call ID and decision, which can come from the configured autonomy policy
+- Session-scoped per-tool agent approvals, shared with sub-agents (an answer to a child's prompt applies to the whole session); external MCP tools display NOT RATED. Private approval events carry the tool-call ID and decision, which can come from the configured autonomy policy
 - Streamed OpenAI-style usage requests with a compatibility retry for rejected stream options; usage on choice-bearing chunks is retained and counted once per reply. Private `turn.finished` records include `usage_reported`, with absent counts remaining unknown
 - Cache-friendly agent request context: session-start cluster/Git observations accompany the newest user message, today's local date is refreshed per request, and empty user/tool content is normalized for servers that reject it. These changes neither refresh the session-start observations nor guarantee backend cache reuse
-- Deferred external MCP schemas in non-cluster agent scopes, discovered with `tool_search` and invoked through existing safety gates with `tool_call`. Built-in tools remain eager by default. `axis agent --eager-tools` limits eager schemas to permitted names in its allowlist; `--no-defer-tools` takes precedence and sends all permitted schemas eagerly. `/tools` lists both eager and deferred tools. `axis tui` uses default deferral without exposing these flags
+- Deferred external MCP schemas in non-cluster agent scopes, discovered with `tool_search` and invoked through existing safety gates with `tool_call`. Built-in tools remain eager by default, except the sub-agent tools (`spawn_subagent`, `check_task`, `list_background_tasks`) and the remote reads (`remote_read_file`, `remote_grep`, `remote_list`), which are deferred in observe, edit and exec. `axis agent --eager-tools` limits eager schemas to permitted names in its allowlist; `--no-defer-tools` takes precedence and sends all permitted schemas eagerly. `/tools` lists both eager and deferred tools. `axis tui` uses default deferral without exposing these flags
 
 - Private bounded `axis agent` session logs: prompts, answers, tool trajectories, reported token usage and outcomes remain local with credential masking, 30-day/1 GiB retention and explicit truncation/omission evidence (`docs/runbooks/agent-session-logs.md`).
 - Cluster fact collection for local and remote nodes, including a bounded on-disk weight inventory (`DiskWeights`) distinct from resident/loaded models; Core AI (`.aimodel`) and Core ML (`.mlpackage`, `.mlmodelc`) bundles are recorded whole with kind `unknown` and are never treated as runnable weights by model planning, model resolution, or task context
@@ -45,6 +47,7 @@ The live repo currently contains:
 - Native per-user daemon service install/status/uninstall for launchd and
   systemd, with managed-file ownership checks
 - Cache-first `axis status` / `axis cluster status` / `axis task place` / `axis placement explain` inside the 5-minute daemon publication window (`--live` forces a sweep; source and age are always printed)
+- Generic local and gateway inference placement derives hardware and context requirements. Explicit Ollama workloads retain their Ollama tool requirement.
 - `axis task context` still opts into the daemon cache with `--cached`
 - Explicit cached context reads via `axis task context --cached`
 - Explicit cache refresh via `axis daemon refresh`
@@ -88,7 +91,7 @@ The live repo currently contains:
 - Pressure-aware heavy-task filtering that avoids nodes under critical Linux PSI / Darwin VM pressure signals
 - Storage class detection (nvme/ssd/hdd) with HDD penalty for heavy inference tasks
 - Battery and thermal probing: nodes below 20% battery or under serious/critical thermal throttle are disqualified for heavy inference
-- Network topology enrichment: interface name, CIDR subnet, and heuristic speed class (wireguard, tailscale, netbird, thunderbolt, wifi, gigabit, etc.)
+- Network topology enrichment: interface name, CIDR subnet (including remote Darwin IPv4 netmasks and IPv6 prefix lengths), and heuristic speed class (wireguard, tailscale, netbird, thunderbolt, wifi, gigabit, etc.)
 - Snapshot vantage metadata naming the collecting host, cloned through reservation overlays. `axis summary` renders vantage-labeled reachability (`vantage → node` network class and SSH handshake duration) and does not draw node-to-node edges from subnet equality
 - Exact-scope execution observations in persisted local state, separate from failure memory, with mandatory wall time and best-effort RAM/VRAM peaks when directly observed; when a non-empty model name is known, observation scopes are keyed per model so different models on the same node accumulate independent empirical histories, and when no model name is known they intentionally fall back to the legacy non-model key for backward compatibility
 - Hard empirical filter in placement: nodes whose freshly-observed `ObservedRSSMB` exceeds current allocatable RAM are excluded from `FilterCandidates` before ranking begins
@@ -116,6 +119,7 @@ The live repo currently contains:
 - `axis agent` offers `consult_model` in observe, edit, and exec when it installed a seat resolver; a registry with no resolver, including a child agent, does not advertise it, and installing the resolver refreshes the stored tool list. One call asks one configured model, by the same id or name `/model` already lists, and returns that text. The driver model stays in place. The seat receives no tools. A seat on another node is reached through the listed address, the node name, or an SSH tunnel that closes when the consult ends, and the driver's tunnel is untouched. The first call asks the operator, including under edit, full, and `--auto-approve`; an always answer covers later calls that see it, and two calls dispatched together may both ask. A call waiting for the same seat returns `context.Canceled` when its context ends. Cluster scope does not offer the tool. An unknown, disabled, empty, or ambiguous seat is an error that names the seat and does not tell the driver to pull a model. A reached Ollama seat does not start the daemon. A seat error that contains pull or `ollama serve` is reported as not answering and does not contain that text. The driver client still auto-starts
 - Under `--autonomy full`, `axis agent` still asks before a shell command or `axis_run_task` that a specific safety rule flags (safety rules marked `AskAlways`: git push, curl/wget uploads, service start/stop, `ollama run`/`pull`, SSH with host-key checking off, git or file changes inside `node_modules`); they score 75, and guarded-execution results carry `dumb_score` 75 and the rule's reason in `block_reason` (not blocked) for them; the MCP `verify_execution_safety` `matched_rule` names that rule. Git rules see the subcommand after git's global options (`git -C <repo> push` asks). Unknown commands keep auto-approving, and command wrappers (`env`, `sh -c`, …) are not looked through
 - `axis agent -p` reports how a run ended through its exit code: `0` answered, `8` stopped at the `--max-turns` ceiling without a final answer, `9` needs input (a step needed an approval a piped run cannot give, whether or not the model went on to answer), `4` failed. `--format json` (with `-p` only) writes one `axis.output/v1` document to stdout and sends the streamed text to stderr; see `docs/machine-output.md`. A positional one-shot without `-p` keeps its output contract and exits the same way for an answer (`0`), the ceiling (`8`) and a failure (`4`); it asks on stdin, so it never exits `9`
+- `axis agent` can delegate to sub-agents in observe, edit and exec (not cluster): `spawn_subagent`, `check_task` and `list_background_tasks` load through `tool_search`, as do the bounded remote reads `remote_read_file`, `remote_grep` and `remote_list`, so an observe session can read files on any node in `nodes.yaml`. A child gets the session's scope at spawn and never more, follows the operator down when `/autonomy` is lowered, and asks through the root's single approval prompt; an async child cannot ask and reports what needs approval instead. Its node is set by the parent, named in the brief, or suggested by placement for a workload-shaped brief, and every spawn returns a receipt line naming the node, the rule that picked it, scope, depth, `max_turns` and the outcome. Depth is capped at 2 and six sub-agents run at once per session. A child's own async tasks fold into its answer. Ending the session (`-p`, a one-shot, the REPL, the console or `axis tui`) cancels running sub-agents and prints one line on stderr naming them; their tasks end `cancelled`
 - `axis agent` appends private, bounded daily JSONL session logs beneath `~/.axis/logs` for interactive and one-shot runs. Logging failures do not fail a turn, and one-shot runs do not overwrite `agent-history.json`; only the interactive REPL/console saves the resume file. See `docs/runbooks/agent-session-logs.md` for captured fields, redaction, retention and storage limits.
 
 The core observation pipeline is reasonably clean. The execution and chat surfaces are where most of the risk now lives.
@@ -161,6 +165,7 @@ Top-level commands currently registered in the binary:
 | `axis skills` | Show learned skills | Uses persisted skill store |
 | `axis doctor` | Validate config, SSH, daemon health/ownership, and AI backends | Checks config, TCP probes per node, daemon status; reports daemon process count, executable liveness, whether a service supervises the daemon, socket ownership, mesh UDP contention, and whether the user service starts at boot or only at login; probes llama-server, MLX, and configured ai.yaml HTTP backends as advisory checks; `--strict` promotes daemon failure to core |
 | `axis completion` | Generate shell completions | bash/zsh/fish/powershell |
+| `axis terminal` | Read-only cross-machine Herdr terminal awareness | Subcommands: `list`, `status`, `read`; SSH pull over existing transport (`--local` for direct Unix socket); default-deny host opt-in via `~/.axis/terminals.yaml` and independent `~/.axis/terminals-cache.json` |
 
 ## Package Map
 
@@ -187,7 +192,7 @@ Top-level commands currently registered in the binary:
 | `internal/safety` | Execution blocker + structured command analysis | Heuristic blocker and structured evaluator are both live on the guarded-execution path (`safety.Check` → `NewEvaluator`/`Evaluate`); learned approvals remain disabled |
 | `internal/transport` | SSH execution layer | Respects OpenSSH-resolved identities and known_hosts paths; refuses hosts whose SSH config sets `ProxyJump` or `ProxyCommand` (typed error, no dial; `docs/superpowers/specs/2026-11-01-ssh-proxy-directives-design.md`); reads the system-wide `ssh_config` when `$HOME` is the `/etc/passwd` home and passes `-F ~/.ssh/config` otherwise or after a failed run (`docs/superpowers/specs/2026-11-01-ssh-config-system-file-design.md`); `ProxyCommand` is refused because it would run a command to carry the connection, while `Match exec` is not refused: `ssh -G` runs those commands while resolving, as the operator's own `ssh` does, from the user file with or without `-F` and from the system file whenever it is read (since `dda57670`; observed with OpenSSH 9.6p1); successful multipath routes are revalidated from a bounded process cache, with aggregate reuse/fan-out/failure counters exposed in daemon metadata |
 | `internal/api` | Local HTTP API and execution surface | High-risk surface, now above the v1 coverage gate with injectable execution seams |
-| `internal/mcp` | MCP diagnostics and advisory leases | 21 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
+| `internal/mcp` | MCP diagnostics and advisory leases | 24 read-only diagnostics share the live runtime path; 3 advisory lease primitives remain subordinate to observed state |
 | `internal/mcpclient` | Unified MCP client library | Connection pooling, per-server caching (60s TTL), retry with exponential backoff, progress notifications, placement-aware routing, batch execution, and metrics collection; powers `axis mcp client` |
 | `internal/persist` | Corrupt-file recovery helpers | Small helper package used for quarantine + warning recovery |
 | `internal/runtimectx` | Unified live runtime loader | Centralizes config + discovery + overlay + warning assembly for live reads |
@@ -198,6 +203,7 @@ Top-level commands currently registered in the binary:
 | `internal/workload` | Workload profile matching | Powers `axis profile match`; deterministic class inference for 8 workload classes |
 | `internal/llmrouter` | Hybrid AI model routing | Powers `axis ai backends|roles|route`; local/cloud provider registry with semantic reflex classification |
 | `internal/cortex` | Optional MCP client for a coordination service | Powers `axis cortex`; FastMCP 3.x Streamable HTTP; no server in-tree |
+| `internal/terminals` | Read-only cross-machine Herdr terminal awareness | Experimental Layer 2 service over local Herdr Unix sockets and existing SSH transport; default-deny `~/.axis/terminals.yaml` opt-in, best-effort redaction, post-read identity recheck, and node-bound `~/.axis/terminals-cache.json` isolated from `ClusterSnapshot` |
 
 ## Verification Snapshot
 
@@ -314,11 +320,10 @@ V1 hardening is now mostly about durability, not feature growth:
 1. Keep this file, `README.md`, `SECURITY.md`, and the CI/release/security workflows current as the orientation layer.
 2. Keep Dependabot and `govulncheck` green so the protected-merge path stays actionable instead of noisy.
 3. Finish the remaining truth-integrity containment: correct Ollama running-state detection (A1/C4), then stop reporting confidence for unknown classifications (C2). Pairwise topology rendering (C1) is replaced by vantage-labeled reachability.
-4. Darwin CIDR collection (A2) is unblocked now that subnet equality is not rendered as an edge; it remains an independent fact-plane correctness fix.
-5. Continue the placement feasibility/objective contract (B2/B3/B4): `spread` is live; remaining work includes OS/Arch feasibility filters and further objectives (`headroom`, `fastest`, `local`, `preserve`) before expanding workload taxonomy.
-6. Push resident-model VRAM peak probes where truth-backed process metrics are available; the multi-runtime resident-model view (Ollama + llama-server + MLX) is now live.
-7. Refine reservation accounting into a clearer cluster RAM balancing model.
-8. Add more SSH/integration coverage around the transport layer and end-to-end execution paths.
+4. Continue the placement feasibility/objective contract (B2/B3/B4): `spread` is live; remaining work includes OS/Arch feasibility filters and further objectives (`headroom`, `fastest`, `local`, `preserve`) before expanding workload taxonomy.
+5. Push resident-model VRAM peak probes where truth-backed process metrics are available; the multi-runtime resident-model view (Ollama + llama-server + MLX) is now live.
+6. Refine reservation accounting into a clearer cluster RAM balancing model.
+7. Add more SSH/integration coverage around the transport layer and end-to-end execution paths.
 
 ## Decommissioned
 

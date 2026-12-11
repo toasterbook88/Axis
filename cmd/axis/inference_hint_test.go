@@ -188,6 +188,9 @@ func TestModelChoicesFromAIConfig_SecurityAndProbe(t *testing.T) {
 		byID[c.ID] = c
 	}
 	local := byID["ai-role:default"]
+	if local.ConfiguredBackendKind != config.AIBackendOpenAICompatible {
+		t.Fatalf("role missing configured kind: %+v", local)
+	}
 	if local.SecurityClass != agent.BackendLocal {
 		t.Fatalf("loopback security=%v", local.SecurityClass)
 	}

@@ -10,7 +10,7 @@ An Axis agent session has one chat backend. `bindAgentModelChoice` (`cmd/axis/ag
 
 `RoutingBackend` (`internal/agent/routing.go`) sends each turn to either the primary or the cheap backend, and the chosen backend still receives the tool list. Startup attaches it only when a cheap model is set and the active protocol is cloud (`cmd/axis/agent_startup_model.go`). A local driver never enters that path.
 
-`spawn_subagent` is hidden by `neverTool` (`internal/agent/scope.go`). The child inherits the parent's backend (`internal/agent/subagent.go`). It splits work across nodes. It does not split work across models.
+`spawn_subagent` is a deferred tool in observe, edit and exec and hidden in cluster (`delegateTool` in `internal/agent/scope.go`). The child inherits the parent's backend (`internal/agent/subagent.go`). It splits work across nodes. It does not split work across models.
 
 A substrate that uses more than one model needs a call that asks a second backend for text and leaves the driver in place.
 

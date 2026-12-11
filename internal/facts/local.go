@@ -3,7 +3,6 @@ package facts
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/procutil"
 )
 
 // LocalCollector collects facts from the local machine.
@@ -23,28 +23,28 @@ type LocalCollector struct {
 
 var runAppleFoundationModelsProbeFn = runAppleFoundationModelsProbe
 var buildAppleFoundationModelsHelperFn = buildAppleFoundationModelsHelper
-var appleFoundationModelsProbeCommandFn = exec.CommandContext
-var appleFoundationModelsBuildCommandFn = exec.CommandContext
+var appleFoundationModelsProbeCommandFn = procutil.CommandContext
+var appleFoundationModelsBuildCommandFn = procutil.CommandContext
 var appleFoundationModelsCacheDirFn = func() string { return persist.AxisPath("cache") }
 var appleFoundationModelsReadFileFn = os.ReadFile
 var appleFoundationModelsWriteFileFn = os.WriteFile
 
 var runOllamaDiscoveryFn = func(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "bash", "-c", OllamaDiscoveryScript).Output()
+	return procutil.CommandContext(ctx, "bash", "-c", OllamaDiscoveryScript).Output()
 }
 var runLlamaServerDiscoveryFn = func(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "bash", "-c", LlamaServerDiscoveryScript).Output()
+	return procutil.CommandContext(ctx, "bash", "-c", LlamaServerDiscoveryScript).Output()
 }
 var runMLXDiscoveryFn = func(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "bash", "-c", MLXDiscoveryScript).Output()
+	return procutil.CommandContext(ctx, "bash", "-c", MLXDiscoveryScript).Output()
 }
 var runLocalEndpointsFn = func(ctx context.Context, cmd string) (string, error) {
-	out, err := exec.CommandContext(ctx, "bash", "-c", cmd).Output()
+	out, err := procutil.CommandContext(ctx, "bash", "-c", cmd).Output()
 	return string(out), err
 }
 
 var runDiskutilInfo = func(ctx context.Context, device string) (string, error) {
-	out, err := exec.CommandContext(ctx, "diskutil", "info", device).Output()
+	out, err := procutil.CommandContext(ctx, "diskutil", "info", device).Output()
 	if err != nil {
 		return "", err
 	}

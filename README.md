@@ -23,7 +23,7 @@ Install to `~/.local/bin` (no `sudo`), then check the binary. macOS and Linux on
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.28.0 AXIS_REQUIRE_PINNED=1 \
+  | AXIS_VERSION=v0.31.0 AXIS_REQUIRE_PINNED=1 \
     AXIS_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
@@ -101,7 +101,7 @@ Each layer is subordinate to the one below it. Advisory surfaces never override 
 | Platforms | macOS and Linux, amd64 and arm64. **Windows is not supported.** |
 | Installer | `bash`, `curl`, and `sha256sum` or `shasum` |
 | Cluster | Key-based SSH from this machine to every node in `nodes.yaml` |
-| Source builds | Go 1.26.11 or newer and `make`. Go 1.21+ downloads 1.26.11 itself unless `GOTOOLCHAIN` pins another toolchain. |
+| Source builds | Go 1.26.12 or newer and `make`. Go 1.21+ downloads 1.26.12 itself unless `GOTOOLCHAIN` pins another toolchain. |
 
 ## Install
 
@@ -128,7 +128,7 @@ The [Quick start](#quick-start) command is the recommended workstation install. 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.28.0 AXIS_REQUIRE_PINNED=1 bash
+  | AXIS_VERSION=v0.31.0 AXIS_REQUIRE_PINNED=1 bash
 ```
 
 A system install may remove verified user-local AXIS copies so only one `axis` is on `PATH`. Set `AXIS_KEEP_LEGACY=1` to keep them.
@@ -176,7 +176,7 @@ Preview an install without writing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.28.0 bash
+  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.31.0 bash
 ```
 
 </details>
@@ -266,7 +266,7 @@ On an interactive terminal, bare `axis` opens `axis agent`; piped or scripted, i
 
 | Command | Purpose |
 | --- | --- |
-| `axis mcp serve` | MCP server over stdio (default) or Streamable HTTP (`--transport http`, requires `--token-env`); 21 read-only diagnostics + 3 advisory lease primitives. External-agent recipe: `docs/runbooks/external-agent-substrate.md` |
+| `axis mcp serve` | MCP server over stdio (default) or Streamable HTTP (`--transport http`, requires `--token-env`); 24 read-only diagnostics + 3 advisory lease primitives. External-agent recipe: `docs/runbooks/external-agent-substrate.md` |
 | `axis mcp client` | MCP client (`list`, `tools`, `call`, …) |
 | `axis ai` / `axis cortex` | Inference routing and vector-memory helpers |
 
@@ -337,6 +337,7 @@ For a system-wide install, remove `/usr/local/bin/axis` with `sudo` instead.
 | [`docs/architecture.md`](docs/architecture.md) | Layered architecture reference |
 | [`docs/daemon-service.md`](docs/daemon-service.md) | launchd and systemd user service |
 | [`docs/troubleshooting.md`](docs/troubleshooting.md) | Common failures and fixes |
+| [`docs/runbooks/workflows-and-grok-gate.md`](docs/runbooks/workflows-and-grok-gate.md) | PR/CI vs advisory bots (Grok gate, Copilot, Cursor) |
 | [`nodes.example.yaml`](nodes.example.yaml) | Annotated cluster config |
 | [`docs/`](docs/) | Authority contracts (`authority-*.md`: reservation, secrets, execution, …) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
@@ -345,8 +346,8 @@ For a system-wide install, remove `/usr/local/bin/axis` with `sudo` instead.
 
 | Item | Value |
 | --- | --- |
-| Latest release | [**v0.28.0**](https://github.com/toasterbook88/axis/releases/tag/v0.28.0) (tag commit `044887e0`) |
-| Supported security line | `v0.28.x` (see [`SECURITY.md`](SECURITY.md)) |
+| Latest release | [**v0.31.0**](https://github.com/toasterbook88/axis/releases/tag/v0.31.0) (tag commit `5c605330`) |
+| Supported security line | `v0.31.x` (see [`SECURITY.md`](SECURITY.md)) |
 | Release builds | darwin and linux × amd64 and arm64 (reproducible GoReleaser builds) |
 
 ## Build and test

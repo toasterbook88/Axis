@@ -58,18 +58,21 @@ Examples:
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			_, err := runAgentConsoleStartup(ctx, agentStartupInputs{
-				model:     model,
-				provider:  "auto",
-				maxTurns:  25,
-				maxTokens: 32768,
-				timeout:   5 * time.Minute,
-				autonomy:  autonomy,
+			a, err := runAgentConsoleStartup(ctx, agentStartupInputs{
+				model:             model,
+				provider:          "auto",
+				maxTurns:          25,
+				maxTokens:         defaultAgentMaxTokens,
+				followModelWindow: true,
+				timeout:           5 * time.Minute,
+				autonomy:          autonomy,
 				// The workspace owns the screen; nothing may write to it
 				// outside the renderer.
 				out:     io.Discard,
 				program: newWorkspaceProgram,
 			}, cmd.ErrOrStderr())
+			// Sub-agents end with the workspace session.
+			closeAgentSession(a, cmd.ErrOrStderr())
 			return err
 		},
 	}

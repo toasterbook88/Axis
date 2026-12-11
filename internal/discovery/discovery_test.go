@@ -811,6 +811,7 @@ func TestBeaconRegistryTracksChangesAndPrunesExpired(t *testing.T) {
 }
 
 func TestLocalIPFallsBackWhenInterfaceLookupFails(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return nil })()
 	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
 		return nil, errors.New("boom")
 	})
@@ -821,7 +822,20 @@ func TestLocalIPFallsBackWhenInterfaceLookupFails(t *testing.T) {
 	}
 }
 
+func TestLocalIPUsesRouteSourceWhenInterfaceLookupFails(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return net.ParseIP("192.0.2.10") })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return nil, errors.New("boom")
+	})
+	defer restore()
+
+	if got := localIP(); got != "192.0.2.10" {
+		t.Fatalf("localIP() = %q, want 192.0.2.10", got)
+	}
+}
+
 func TestLocalIPReturnsFirstNonLoopbackIPv4(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return nil })()
 	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
 		return []net.Addr{
 			&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
@@ -833,6 +847,124 @@ func TestLocalIPReturnsFirstNonLoopbackIPv4(t *testing.T) {
 	if got := localIP(); got != "10.1.2.3" {
 		t.Fatalf("localIP() = %q, want 10.1.2.3", got)
 	}
+}
+
+func TestLocalIPSkipsLinkLocalAndPointToPoint(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return nil })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
+			&net.IPNet{IP: net.ParseIP("169.254.1.1"), Mask: net.CIDRMask(16, 32)},
+			&net.IPNet{IP: net.ParseIP("10.0.0.1"), Mask: net.CIDRMask(30, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.10"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	})
+	defer restore()
+
+	if got := localIP(); got != "192.0.2.10" {
+		t.Fatalf("localIP() = %q, want 192.0.2.10", got)
+	}
+}
+
+func TestLocalIPPrefersDefaultRouteSource(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return net.ParseIP("192.0.2.20") })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("192.0.2.10"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.20"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	})
+	defer restore()
+
+	if got := localIP(); got != "192.0.2.20" {
+		t.Fatalf("localIP() = %q, want 192.0.2.20", got)
+	}
+}
+
+func TestLocalIPSkipsNarrowRouteWhenWiderAddressExists(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return net.ParseIP("10.0.0.1") })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("10.0.0.1"), Mask: net.CIDRMask(30, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.10"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	})
+	defer restore()
+
+	if got := localIP(); got != "192.0.2.10" {
+		t.Fatalf("localIP() = %q, want 192.0.2.10", got)
+	}
+}
+
+func TestLocalIPIgnoresLinkLocalRouteSource(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return net.ParseIP("169.254.1.1") })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("169.254.1.1"), Mask: net.CIDRMask(16, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.10"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	})
+	defer restore()
+
+	if got := localIP(); got != "192.0.2.10" {
+		t.Fatalf("localIP() = %q, want 192.0.2.10", got)
+	}
+}
+
+func TestKernelRouteSourceIsUsableWhenPresent(t *testing.T) {
+	ip := kernelRouteSourceIP()
+	if ip == nil {
+		t.Skip("no IPv4 default route")
+	}
+	if !beaconIPv4Usable(ip) {
+		t.Fatal("kernel route source is not a beacon candidate")
+	}
+}
+
+func TestLocalIPKeepsSoleHostRoute(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return nil })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("100.64.0.8"), Mask: net.CIDRMask(32, 32)},
+		}, nil
+	})
+	defer restore()
+
+	if got := localIP(); got != "100.64.0.8" {
+		t.Fatalf("localIP() = %q, want 100.64.0.8", got)
+	}
+}
+
+func TestRefreshBeaconAddressFollowsRouteChange(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return net.ParseIP("192.0.2.20") })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("192.0.2.10"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.20"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	})
+	defer restore()
+
+	beacon := Beacon{IP: "192.0.2.10"}
+	refreshBeaconAddress(&beacon)
+	if beacon.IP != "192.0.2.20" {
+		t.Fatalf("beacon.IP = %q, want 192.0.2.20", beacon.IP)
+	}
+}
+
+func TestRefreshBeaconAddressKeepsLastUsableAddress(t *testing.T) {
+	defer stubRouteSourceIP(t, func() net.IP { return nil })()
+	restore := stubInterfaceAddrs(t, func() ([]net.Addr, error) {
+		return nil, errors.New("boom")
+	})
+	defer restore()
+
+	beacon := Beacon{IP: "192.0.2.10"}
+	refreshBeaconAddress(&beacon)
+	if beacon.IP != "192.0.2.10" {
+		t.Fatalf("beacon.IP = %q, want 192.0.2.10", beacon.IP)
+	}
+	refreshBeaconAddress(nil)
 }
 
 type collectorFunc func(context.Context) (*models.NodeFacts, error)
@@ -892,6 +1024,15 @@ func stubInterfaceAddrs(t *testing.T, fn func() ([]net.Addr, error)) func() {
 	interfaceAddrs = fn
 	return func() {
 		interfaceAddrs = prev
+	}
+}
+
+func stubRouteSourceIP(t *testing.T, fn func() net.IP) func() {
+	t.Helper()
+	prev := routeSourceIP
+	routeSourceIP = fn
+	return func() {
+		routeSourceIP = prev
 	}
 }
 
@@ -956,5 +1097,49 @@ func TestDiscoverCopiesSystemReserveIntoFacts(t *testing.T) {
 	}
 	if got := n.ReservableRAM(); got != 16384-4096 {
 		t.Fatalf("ReservableRAM() = %d, want total - system_reserve_mb = %d", got, 16384-4096)
+	}
+}
+
+// The broadcaster must not pin the source address chosen when its socket was
+// opened: after DHCP renewal or an interface change that address can vanish
+// and every later beacon would be dropped. An unconnected wildcard socket lets
+// the kernel choose the current source on each send.
+func TestBeaconSenderIsUnconnectedAndWildcardBound(t *testing.T) {
+	conn, err := openBeaconSender()
+	if err != nil {
+		t.Fatalf("open beacon sender: %v", err)
+	}
+	defer conn.Close()
+	if remote := conn.RemoteAddr(); remote != nil {
+		t.Fatalf("beacon sender is connected to %v; each send must choose its own source", remote)
+	}
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || !local.IP.IsUnspecified() {
+		t.Fatalf("beacon sender is bound to a specific address; want the wildcard")
+	}
+}
+
+func TestBeaconSenderDeliversEverySend(t *testing.T) {
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	conn, err := openBeaconSender()
+	if err != nil {
+		t.Fatalf("open beacon sender: %v", err)
+	}
+	defer conn.Close()
+	to := listener.LocalAddr().(*net.UDPAddr)
+	for i, payload := range []string{"first", "second"} {
+		if err := sendBeaconPacket(conn, []byte(payload), to); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		_ = listener.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 64)
+		n, _, err := listener.ReadFromUDP(buf)
+		if err != nil || string(buf[:n]) != payload {
+			t.Fatalf("receive %d: got %q, %v; want %q", i, buf[:n], err, payload)
+		}
 	}
 }

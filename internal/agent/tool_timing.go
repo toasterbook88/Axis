@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/chat"
@@ -56,7 +58,19 @@ func (w *approvalWait) total() time.Duration {
 
 // timedDispatch runs one tool call and returns its execution time, with
 // approval waits removed: a call declined after a long prompt never ran.
+//
+// A call that starts after its session ended is refused without running. In
+// an async sub-agent, a call refused for want of approval says so, because
+// no operator saw it.
 func (a *Agent) timedDispatch(ctx context.Context, tc chat.ToolCall) (string, time.Duration, error) {
+	if err := a.sessionErr(); err != nil {
+		return "", 0, err
+	}
+	var refused *atomic.Bool
+	if a.unattended {
+		refused = new(atomic.Bool)
+		ctx = context.WithValue(ctx, unattendedRefusalKey{}, refused)
+	}
 	parent, _ := ctx.Value(approvalWaitKey{}).(*approvalWait)
 	wait := &approvalWait{parent: parent}
 	start := time.Now()
@@ -64,6 +78,9 @@ func (a *Agent) timedDispatch(ctx context.Context, tc chat.ToolCall) (string, ti
 	elapsed := time.Since(start) - wait.total()
 	if elapsed < 0 {
 		elapsed = 0
+	}
+	if err != nil && refused != nil && refused.Load() {
+		err = fmt.Errorf("%w (%s)", err, unattendedRefusalHint)
 	}
 	return result, elapsed, err
 }

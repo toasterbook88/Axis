@@ -52,7 +52,8 @@ func DisplayScope(mode AutonomyMode) string {
 // placement, with no workspace, git, or MCP access.
 func clusterTool(name string) bool {
 	switch name {
-	case "axis_status", "axis_facts", "axis_models", "axis_place", "axis_reservations":
+	case "axis_status", "axis_facts", "axis_models", "axis_place", "axis_reservations",
+		"axis_terminal_list", "axis_terminal_status":
 		return true
 	default:
 		return false
@@ -63,6 +64,7 @@ func observeTool(name string) bool {
 	switch name {
 	case "read_file", "list_directory", "grep_search", "symbol_search", "todo",
 		"axis_status", "axis_facts", "axis_models", "axis_place", "axis_reservations",
+		"axis_terminal_list", "axis_terminal_status", "axis_terminal_read",
 		"git_status", "git_diff", "git_log", consultModelTool:
 		return true
 	default:
@@ -95,13 +97,52 @@ func execTool(name string) bool {
 
 func neverTool(name string) bool {
 	switch name {
-	case "spawn_subagent", "fleet_exec", "run_on_node", "remote_write_file",
-		"remote_tail_logs", "remote_read_file", "remote_grep", "remote_list",
-		"run_background":
+	case "fleet_exec", "run_on_node", "remote_write_file",
+		"remote_tail_logs", "run_background":
 		return true
 	default:
 		return false
 	}
+}
+
+// delegateTool is the peer-loop set: spawning a sub-agent and reading the
+// tasks an async one leaves in the store. It is visible at observe, edit and
+// exec and hidden at cluster. Delegation never widens what a session can do:
+// a child shares the root's approvals and is capped at the root's scope.
+func delegateTool(name string) bool {
+	switch name {
+	case "spawn_subagent", "check_task", "list_background_tasks":
+		return true
+	default:
+		return false
+	}
+}
+
+// remoteReadTool is the bounded read-only set over a configured node's SSH
+// dial. It is visible at observe, edit and exec and hidden at cluster, so a
+// sub-agent given a target node can read there.
+func remoteReadTool(name string) bool {
+	switch name {
+	case "remote_read_file", "remote_grep", "remote_list":
+		return true
+	default:
+		return false
+	}
+}
+
+func terminalTool(name string) bool {
+	switch name {
+	case "axis_terminal_list", "axis_terminal_status", "axis_terminal_read":
+		return true
+	default:
+		return false
+	}
+}
+
+// deferredBuiltin is the built-in tools that load behind the tool_search and
+// tool_call bridge unless an eager allowlist names them or deferral is off.
+func deferredBuiltin(name string) bool {
+	return delegateTool(name) || remoteReadTool(name) || terminalTool(name)
 }
 
 // observeDeferred is registered but not a read. Observe must not advertise it.
@@ -109,8 +150,7 @@ func neverTool(name string) bool {
 // until a later PR names a grant for them.
 func observeDeferred(name string) bool {
 	switch name {
-	case "undo_last", "review_changes", "check_task",
-		"list_background_tasks", "branch_session", "rollback_session",
+	case "undo_last", "review_changes", "branch_session", "rollback_session",
 		"web_fetch", "web_search":
 		return true
 	default:
@@ -130,6 +170,9 @@ func toolVisible(name string, scope ToolScope) bool {
 		return clusterTool(name)
 	}
 	if strings.HasPrefix(name, "mcp_") || observeTool(name) {
+		return true
+	}
+	if delegateTool(name) || remoteReadTool(name) {
 		return true
 	}
 	if observeDeferred(name) {
@@ -154,6 +197,17 @@ func toolVisible(name string, scope ToolScope) bool {
 // is being offered. It explains the active scope and autonomy escalation without
 // advertising prohibited names.
 func VisibleToolPrompt(names []string, optScope ...ToolScope) string {
+	scope := ScopeObserve
+	if len(optScope) > 0 && optScope[0] != "" {
+		scope = optScope[0]
+	}
+	return visibleToolPrompt(names, scope, false)
+}
+
+// visibleToolPrompt is VisibleToolPrompt with the reader named. A sub-agent
+// answers to its parent, not the operator, so its scope line says to report
+// the mode a task needs in its answer instead of asking anyone to elevate.
+func visibleToolPrompt(names []string, currScope ToolScope, child bool) string {
 	if len(names) == 0 {
 		return "Tools you may call right now: none. Do not invent tool names. Footer status is chrome, not cluster inventory."
 	}
@@ -166,9 +220,9 @@ func VisibleToolPrompt(names []string, optScope ...ToolScope) string {
 	}
 	b.WriteString("Do not call a tool that is not in this list. Footer status is chrome, not cluster inventory.\n")
 
-	currScope := ScopeObserve
-	if len(optScope) > 0 && optScope[0] != "" {
-		currScope = optScope[0]
+	if child {
+		b.WriteString(childScopeLine(currScope))
+		return b.String()
 	}
 
 	switch currScope {
@@ -196,4 +250,21 @@ func offeredTool(names []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// childScopeLine is the scope line of a sub-agent's tool list. The child
+// cannot change the mode and cannot reach the operator, so it says what it
+// would need in its answer and stops there.
+func childScopeLine(scope ToolScope) string {
+	const report = " You are a sub-agent: when the task needs a tool outside this list, do not ask anyone to change the mode; say in your final answer which mode the task needs (edit or full) and what you could not do.\n"
+	switch scope {
+	case ScopeCluster:
+		return "Current autonomy scope: cluster (AXIS cluster reads only)." + report
+	case ScopeEdit:
+		return "Current autonomy scope: edit (workspace file modifications permitted; no shell commands)." + report
+	case ScopeExec:
+		return "Current autonomy scope: exec (guarded shell execution and workspace modifications permitted).\n"
+	default:
+		return "Current autonomy scope: observe (read-only inspection)." + report
+	}
 }

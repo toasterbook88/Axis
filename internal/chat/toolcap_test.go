@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -231,8 +232,29 @@ func TestMultiByteOutputOverCapIsCutAtDefault(t *testing.T) {
 
 func TestToolResultCapMatchesConversation(t *testing.T) {
 	for _, tokens := range []int{0, -1, 1024, 4096, 8192, 32768} {
-		if got, want := ToolResultCap(tokens), toolResultCap(NewConversation(tokens).maxChars); got != want {
+		if got, want := ToolResultCap(tokens), NewConversation(tokens).entryCap; got != want {
 			t.Fatalf("ToolResultCap(%d) = %d, want %d", tokens, got, want)
 		}
 	}
+}
+
+func TestHistoryWindowSaturatesAndPreservesEntryCap(t *testing.T) {
+	c := NewConversation(math.MaxInt)
+	if c.maxChars != math.MaxInt || c.entryCap != math.MaxInt {
+		t.Fatalf("initial chars=%d cap=%d", c.maxChars, c.entryCap)
+	}
+	c = NewConversation(8192)
+	c.SetTokenBudget(math.MaxInt)
+	if c.maxChars != math.MaxInt || c.entryCap != 8192 {
+		t.Fatalf("resized chars=%d cap=%d", c.maxChars, c.entryCap)
+	}
+}
+
+func TestReplaceRangeHonorsEntryCapAfterWindowChange(t *testing.T) {
+	c := NewConversation(4096)
+	c.SetTokenBudget(131072)
+	original := strings.Repeat("中文", 8192)
+	msg := Message{Role: RoleTool, ToolCallID: "fixture", Content: original}
+	c.ReplaceRange(0, 0, []Message{msg})
+	requireCapped(t, lastTool(t, c), original, 4096)
 }

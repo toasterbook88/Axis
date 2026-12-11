@@ -1700,7 +1700,7 @@ func TestAgentModelConcurrentAccess(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < 2000; i++ {
-			a.SetModel(fmt.Sprintf("model-%d", i%7))
+			a.SetBackend(a.Backend(), BackendLocal, 0, fmt.Sprintf("model-%d", i%7))
 		}
 	}()
 	for {

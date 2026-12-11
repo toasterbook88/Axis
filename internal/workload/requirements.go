@@ -63,7 +63,7 @@ func Apply(match models.WorkloadProfileMatch, reqs *models.TaskRequirements) {
 		if floor := inferLocalLLMMinRAMMB(view); floor > reqs.MinFreeRAMMB {
 			reqs.MinFreeRAMMB = floor
 		}
-		if shouldRequireOllama(view, match.Class) {
+		if signals.explicitOllama {
 			addTools(reqs, "ollama")
 		}
 	}
@@ -188,28 +188,6 @@ func inferLocalLLMMinRAMMB(d descriptionView) int64 {
 	}
 }
 
-func shouldRequireOllama(d descriptionView, class models.WorkloadClass) bool {
-	if class != models.ClassLocalLLMInference && class != models.ClassLongContextInference {
-		return false
-	}
-	if d.has("ollama") {
-		return true
-	}
-	if hasNonOllamaExplicitBackend(d) {
-		return false
-	}
-	switch {
-	case d.has("llm"):
-		return true
-	case d.hasAny("13b", "14b", "32b", "34b", "70b"):
-		return true
-	case d.has("inference"):
-		return true
-	default:
-		return false
-	}
-}
-
 func hasNonOllamaExplicitBackend(d descriptionView) bool {
 	return d.hasAny(
 		"mlx",
@@ -249,7 +227,22 @@ func resolveWorkloadMatch(desc string, opts []InferRequirementsOptions) models.W
 	return matchFromSignals(analyzeDescription(desc))
 }
 
-var explicitRAMRegex = regexp.MustCompile(`(?i)\b(?:needs|needing|requiring|requires|min|minimum)\s*(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
+// explicitRAMRegex matches both keyword-led forms ("needs 500GB RAM",
+// "minimum of 16 GB") and bare unit-attached forms ("16 GB memory", "4096MB")
+// promised by InferRequirements' doc comment. The keyword is optional and may
+// be followed by "of"; the size unit is always required immediately after the
+// number so plain numbers ("run 16 parallel jobs", "item 32 of 64") never
+// match. A number followed by a size unit that is not memory ("the 16 gb file
+// downloaded") can still match — unit-attached matching is the deliberate
+// trade-off to keep the documented bare forms parsing.
+//
+// RE2 has no lookbehind, so the number is anchored by alternatives instead:
+// keyword-led, start of string, or a preceding character that is not a word
+// character, comma, or period. The last rule keeps a number from matching as
+// the suffix of a larger numeric token — "needs 1,024MB RAM" and
+// "needs .5GB RAM" do not match (they yield 0), never a partial value like
+// 24MB or 5120MB.
+var explicitRAMRegex = regexp.MustCompile(`(?i)(?:\b(?:needs|needing|requiring|requires|min|minimum)\s*(?:of\s*)?|^|[^\w.,])(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)(?:\s*(?:of\s*)?(?:free\s*)?(?:ram|memory))?\b`)
 
 // parseExplicitRAM extracts requested RAM values in MB from natural language descriptions.
 func parseExplicitRAM(desc string) int64 {

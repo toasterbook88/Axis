@@ -21,6 +21,7 @@ import (
 	"github.com/toasterbook88/axis/internal/auth"
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/mesh"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/ui"
 )
 
@@ -455,11 +456,11 @@ func findDaemonPID(addr string) (int, error) {
 	if strings.HasPrefix(addr, "/") {
 		// Use fuser to find the process holding the unix socket. fuser writes
 		// PIDs to stdout and extra info to stderr.
-		out, err := exec.Command("fuser", addr).Output()
+		out, err := procutil.Command("fuser", addr).Output()
 		if err != nil {
 			// fuser is absent on macOS and minimal images; fall back to lsof,
 			// which is portable and understands socket paths (-Fp prints "p<pid>").
-			out, err = exec.Command("lsof", "-Fp", "--", addr).Output()
+			out, err = procutil.Command("lsof", "-Fp", "--", addr).Output()
 			if err != nil {
 				// Not an error if neither tool is available or no process is found.
 				return 0, nil
@@ -480,7 +481,7 @@ func findDaemonPID(addr string) (int, error) {
 		return 0, fmt.Errorf("split host/port: %w", err)
 	}
 
-	out, err := exec.Command("lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp").Output()
+	out, err := procutil.Command("lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp").Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {

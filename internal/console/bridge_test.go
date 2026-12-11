@@ -600,3 +600,14 @@ func TestStreamWriterThoughtEdgeCases(t *testing.T) {
 		t.Fatalf("reassembled UTF-8 stream = %q, want %q", streamed.String(), "ok🚀")
 	}
 }
+
+// A verbose sub-agent spawn receipt reaches the transcript as a notice.
+func TestBridgeNoteIsANotice(t *testing.T) {
+	rec := &recorder{}
+	b := NewBridge(rec, 1, fixedNow)
+	b.Note("sub-agent bg-1 async | node: none (not set by parent)")
+	lines := rec.entries(80)
+	if len(lines) != 1 || !strings.Contains(lines[0], "sub-agent bg-1 async | node: none") || !strings.Contains(lines[0], "21:35:00") {
+		t.Fatalf("entries = %q", lines)
+	}
+}

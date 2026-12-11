@@ -13,7 +13,7 @@ make install-user          # ~/.local/bin/axis
 # make install              # $GOPATH/bin/axis (legacy; often not on PATH)
 ```
 
-Requires Go 1.26.11+ (`go.mod` is authoritative).
+Requires Go 1.26.12+ (`go.mod` is authoritative).
 
 Prove which binary you are running:
 
@@ -128,6 +128,8 @@ private vulnerability reporting instead of a public issue.
 - Keep PRs small and focused on a single concern
 - New features need a spec reviewed before code is written and a review of the finished diff;
   every PR resolves and lists its review and bot findings before merge; see `AGENTS.md` §8
+- For which GitHub checks are required vs which bots are advisory (AXIS Grok gate, Copilot,
+  Cursor), see [`docs/runbooks/workflows-and-grok-gate.md`](docs/runbooks/workflows-and-grok-gate.md)
 - Include test coverage for new behavior where practical
 - Reference the relevant issue if one exists
 - All existing tests must pass (`go test ./...`)

@@ -176,7 +176,7 @@ func (a *Agent) sendRound(ctx context.Context, backend ChatBackend, bud budgetSt
 	if !overflow || !a.learnOverflow(bud.gen, o, req) {
 		return resp, err
 	}
-	_, _, learned := a.backendState()
+	_, _, learned, _ := a.backendState()
 	if learned.gen != bud.gen {
 		return resp, err
 	}
