@@ -253,7 +253,7 @@ func (c *RemoteCollector) tryBundleCollect(ctx context.Context, facts *models.No
 		note("cpu_cores", "parse failed")
 	}
 	res.CPUModel = strings.TrimSpace(kv["cpu_model"])
-	res.MemoryTopology, res.MemoryClass = detectMemoryTopology(osName, facts.Arch, res.CPUModel)
+	res.MemoryTopology, res.MemoryClass = DetectMemoryTopology(osName, facts.Arch, res.CPUModel)
 
 	if osName == "darwin" {
 		if totalBytes, err := strconv.ParseInt(strings.TrimSpace(kv["hw_memsize"]), 10, 64); err == nil && totalBytes > 0 {
