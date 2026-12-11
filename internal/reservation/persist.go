@@ -226,22 +226,7 @@ func (l *Ledger) Load() error {
 }
 
 func (l *Ledger) replaceEntriesLocked(entries []*Entry) {
-
-	l.mu.Lock()
-	l.entries = make(map[string]*Entry)
-	l.totalReserved = 0
-	for _, e := range entries {
-		l.entries[e.ID] = e
-		l.totalReserved += e.RAMMB
-	}
-	// Startup reconciliation pass (in-memory only; persist after unlocking mu).
-	reclaimed, receipts := l.reclaimInMemoryLocked()
-	var snap []*Entry
-	if reclaimed > 0 {
-		snap = l.snapshotEntriesLocked()
-	}
-	l.mu.Unlock()
-
+	reclaimed, receipts, snap := l.loadEntriesLocked(entries)
 	if reclaimed > 0 {
 		if reclaimed > 0 {
 			l.logger.Info("startup reconciliation complete", "reclaimed", reclaimed)
@@ -428,4 +413,24 @@ func encodeLedgerSnapshot(entries []*Entry) ([]byte, error) {
 		return nil, fmt.Errorf("%w: managed ledger would exceed admission read limit", ErrManagedHold)
 	}
 	return data, nil
+}
+
+// loadEntriesLocked replaces the in-memory entries and reclaims stale leases
+// in memory only. It writes nothing: a caller bound to a directory descriptor
+// persists the result through that binding.
+func (l *Ledger) loadEntriesLocked(entries []*Entry) (int, []repairs.RepairEvent, []*Entry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = make(map[string]*Entry)
+	l.totalReserved = 0
+	for _, e := range entries {
+		l.entries[e.ID] = e
+		l.totalReserved += e.RAMMB
+	}
+	reclaimed, receipts := l.reclaimInMemoryLocked()
+	var snap []*Entry
+	if reclaimed > 0 {
+		snap = l.snapshotEntriesLocked()
+	}
+	return reclaimed, receipts, snap
 }

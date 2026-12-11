@@ -302,6 +302,13 @@ func TestProjectManifestRejectsUnsupportedOrAmbiguousProfile(t *testing.T) {
 		{"unsafe GPU split", func(plan *modelplan.EnginePlan) { plan.Selected.Profile.SplitMode = "layer" }},
 		{"duplicate qualification", func(plan *modelplan.EnginePlan) { plan.Candidates = append(plan.Candidates, plan.Candidates[0]) }},
 		{"out-of-volume artifact", func(plan *modelplan.EnginePlan) { plan.Selected.Artifact.Path = "/candidate/other/reference.gguf" }},
+		// Launch settings the qualifying receipt never measured: same total
+		// context and resource budget, different slot split.
+		{"unmeasured slot split", func(plan *modelplan.EnginePlan) {
+			plan.Selected.Profile.Slots *= 2
+			plan.Selected.Profile.ContextPerSlot /= 2
+		}},
+		{"unmeasured batch size", func(plan *modelplan.EnginePlan) { plan.Selected.Profile.BatchSize *= 2 }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newFixture(t, models.AcceleratorCUDA)
@@ -434,6 +441,13 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 		// Exercise the historical user-scope records without issuing new
 		// user-scope qualifications through the real planner.
 		plan.Selected.Profile.Supervisor = target.Supervisor
+		// A real historical plan carried a candidate key that matched its
+		// selection; keep the edited fixture consistent with that.
+		key, err := modelplan.SelectionKey(*plan.Selected)
+		if err != nil || len(plan.Candidates) != 1 {
+			t.Fatalf("historical fixture key: %v, %d candidates", err, len(plan.Candidates))
+		}
+		plan.Candidates[0].Key = key
 	}
 	planData := marshal(t, plan)
 	preview, err := PreviewManifest(planData, target)
