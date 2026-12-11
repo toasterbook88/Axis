@@ -811,8 +811,10 @@ func (w *networkWorker) observe(ctx context.Context, r networkRootRecord) (Netwo
 		result.State = "retention-inconclusive"
 		return result, errors.New("retained record disagrees with live kernel or recovery units")
 	}
-	if !present && r.Phase != "rolled-back" {
-		result.State = "rolled-back"
+	// A prepared record has no table yet and still reserves its port. Any later
+	// phase whose table is gone is not a successful rollback.
+	if !present && r.Phase != "rolled-back" && r.Phase != "prepared" {
+		return result, errors.New("accepted record has no installed table")
 	}
 	return result, nil
 }
@@ -968,7 +970,25 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 	}
 	r.Phase = "rolled-back"
 	if err = w.write(w.path(r.Plan.ID), r); err != nil {
-		return result, err
+		recoveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		timerActive, timerErr := w.timerActive(recoveryCtx, r.Plan.ID, "rollback")
+		var recoveryActive bool
+		var recCheckErr error
+		for _, kind := range []string{"recovery", "emergency"} {
+			active, e := w.timerActive(recoveryCtx, r.Plan.ID, kind)
+			if e != nil {
+				recCheckErr = errors.Join(recCheckErr, e)
+				continue
+			}
+			recoveryActive = recoveryActive || active
+		}
+		result.TablePresent = present
+		result.TimerActive = timerActive
+		result.RecoveryActive = recoveryActive
+		combined := errors.Join(err, timerErr, recCheckErr)
+		result.Error = combined.Error()
+		return result, combined
 	}
 	if disarm {
 		for _, kind := range []string{"rollback", "recovery", "emergency"} {

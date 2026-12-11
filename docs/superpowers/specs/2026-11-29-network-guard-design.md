@@ -118,9 +118,11 @@ transaction. Timer rollback acquires the same lock, waiting with a bounded timeo
 and systemd retry if busy. Normal-user frontend never manipulates this state.
 Apply creates root state exclusively before arming its timer; this stores the
 plan, table marker, absolute deadline and phase, without claiming installation.
-The random plan ID is consumed for this boot in root-owned runtime state and cannot
-be re-applied. Root records are retained for the boot; a later boot rejects plans
-with the prior boot identity. User journals cannot authorize reuse. Runtime state
+The random plan ID is consumed for this boot in root-owned runtime state.
+An incomplete prepared record with the same plan digest and the same snapshot
+digest may be resumed by that same plan. Every other record for that ID is
+single-use and cannot be re-applied. Root records are retained for the boot; a later
+boot rejects plans with the prior boot identity. User journals cannot authorize reuse. Runtime state
 is cross-checked against systemd and nft on every operation.
 
 Table `inet axis_guard_<32-hex-plan-id>` has the plan ID and digest in its ownership

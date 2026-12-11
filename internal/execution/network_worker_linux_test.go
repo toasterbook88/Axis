@@ -4,6 +4,8 @@ package execution
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1001,5 +1003,95 @@ func TestNetworkWorkerPlanIDCreateIsExclusive(t *testing.T) {
 	}
 	if stored.Plan.Digest != f.plan.Digest && stored.Plan.Digest != other.Digest {
 		t.Fatal("stored digest matches neither plan")
+	}
+}
+
+func TestNetworkWorkerInspectAbsentTableReportsActualPhase(t *testing.T) {
+	for _, phase := range []string{"prepared", "rollback-failed"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			if err := os.Mkdir(f.worker.directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+			record := networkRootRecord{
+				Plan:           f.plan,
+				Marker:         "axis-network-guard:" + f.plan.ID + ":" + f.plan.Digest,
+				Deadline:       f.plan.CreatedAt.Add(time.Duration(f.plan.RollbackSeconds) * time.Second),
+				Phase:          phase,
+				SnapshotDigest: strings.Repeat("ab", 32),
+			}
+			if phase != "prepared" {
+				payload := []byte("snapshot")
+				sum := sha256.Sum256(payload)
+				record.SnapshotDigest = hex.EncodeToString(sum[:])
+				dir := filepath.Dir(f.worker.snapshot(f.plan.ID))
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(f.worker.snapshotDirectory, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(f.worker.snapshot(f.plan.ID), payload, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := networkWriteRecord(f.worker.path(f.plan.ID), record); err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.run("inspect")
+			if phase == "prepared" {
+				if err != nil || got.State != "prepared" || got.TablePresent {
+					t.Fatalf("inspect state=%q err=%v tablePresent=%v", got.State, err, got.TablePresent)
+				}
+			} else if err == nil || got.State != "rollback-failed" || got.TablePresent {
+				t.Fatalf("inspect state=%q err=%v tablePresent=%v", got.State, err, got.TablePresent)
+			}
+			stored, err := f.worker.read(f.plan.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.Phase != phase {
+				t.Fatalf("record phase=%s", stored.Phase)
+			}
+			other := f.plan
+			other.ID = strings.Repeat("b", 32)
+			other.Digest = ""
+			digest, err := NetworkPlanDigest(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other.Digest = digest
+			f.plan = other
+			if _, err = f.run("apply"); err == nil || !strings.Contains(err.Error(), "conflicting active guard") {
+				t.Fatalf("portErr=%v", err)
+			}
+		})
+	}
+}
+
+func TestNetworkWorkerRollbackWriteFailureReportsLiveTimer(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.apply(t)
+	f.worker.write = func(path string, r networkRootRecord) error {
+		if r.Phase == "rolled-back" {
+			return errors.New("injected record write failure")
+		}
+		return networkWriteRecord(path, r)
+	}
+	result, err := f.run("rollback")
+	if err == nil || !strings.Contains(err.Error(), "injected record write failure") {
+		t.Fatalf("write failure: %+v %v", result, err)
+	}
+	if result.State != "rollback-failed" || result.TablePresent || !result.TimerActive || result.RecoveryActive {
+		t.Fatalf("receipt hid the live timer: %+v", result)
+	}
+	if !f.units[networkUnit(f.plan.ID, "rollback")+".timer"].active {
+		t.Fatal("rollback disarmed the timer after a failed record write")
+	}
+	if f.table {
+		t.Fatal("table remained after a successful delete")
 	}
 }
