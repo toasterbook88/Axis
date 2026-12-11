@@ -13,9 +13,22 @@ import (
 // authority. HoldPrepare atomically compares the full vector and retains its
 // fence until FinishPrepare durably records the exact terminal outcome. A
 // terminal abort also prevents later issuance if the request never arrived.
+// Each call carries the operator-signed decision, so the owner can verify the
+// intent against the enrolled operator key instead of trusting the caller.
 type PrepareGatewayOwner interface {
-	HoldPrepare(context.Context, PrepareGrantIntent) (PrepareGrant, error)
-	FinishPrepare(context.Context, PrepareGrantIntent, PrepareOutcome) (PrepareClosure, error)
+	HoldPrepare(context.Context, SignedDecision, PrepareGrantIntent) (PrepareGrant, error)
+	FinishPrepare(context.Context, SignedDecision, PrepareGrantIntent, PrepareOutcome) (PrepareClosure, error)
+}
+
+// SignedDecision is the operator approval exactly as signed. The plan is not
+// sent to the gateway owner.
+type SignedDecision struct {
+	Decision  []byte `json:"decision"`
+	Signature []byte `json:"signature"`
+}
+
+func signedDecision(req Request) SignedDecision {
+	return SignedDecision{Decision: slices.Clone(req.Decision), Signature: slices.Clone(req.Signature)}
 }
 
 type PrepareGrantIntent struct {
@@ -226,7 +239,7 @@ func (p *Preparer) prepareUnderGrant(ctx context.Context, v verifiedRequest, req
 	if record.Closure == nil {
 		outcome := *record.Outcome
 		closure, err := boundedOwnerCall(ctx, func(callCtx context.Context) (PrepareClosure, error) {
-			return p.grants.owner.FinishPrepare(callCtx, copyPrepareIntent(intent), outcome)
+			return p.grants.owner.FinishPrepare(callCtx, signedDecision(record.Request), copyPrepareIntent(intent), outcome)
 		})
 		if err != nil {
 			return Prepared{}, fmt.Errorf("%w: %w", ErrGateway, err)
@@ -320,7 +333,7 @@ func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, reco
 	fresh := p.checkFresh(v, p.now())
 	if fresh == nil {
 		grant, err := boundedOwnerCall(ctx, func(callCtx context.Context) (PrepareGrant, error) {
-			return p.grants.owner.HoldPrepare(callCtx, copyPrepareIntent(intent))
+			return p.grants.owner.HoldPrepare(callCtx, signedDecision(record.Request), copyPrepareIntent(intent))
 		})
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrGateway, err)
