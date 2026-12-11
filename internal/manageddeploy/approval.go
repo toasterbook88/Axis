@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,11 +39,28 @@ type Request struct {
 }
 
 type Target struct {
-	NodeID     string     `json:"node_id"`
-	UID        uint32     `json:"uid"`
-	Supervisor string     `json:"supervisor"`
-	Namespace  string     `json:"namespace"`
-	Bind       netip.Addr `json:"bind"`
+	NodeID                    string     `json:"node_id"`
+	UID                       uint32     `json:"uid"`
+	GID                       uint32     `json:"gid,omitempty"`
+	SupplementaryGroupsSHA256 string     `json:"supplementary_groups_sha256,omitempty"`
+	Supervisor                string     `json:"supervisor"`
+	Namespace                 string     `json:"namespace"`
+	Bind                      netip.Addr `json:"bind"`
+}
+
+// SupplementaryGroupsDigest binds a numeric group set into the signed target.
+// A set containing the root group is ineligible.
+func SupplementaryGroupsDigest(groups []uint32) (string, error) {
+	if slices.Contains(groups, 0) {
+		return "", fmt.Errorf("%w: root cannot be a supplementary payload group", ErrApproval)
+	}
+	sorted := append([]uint32{}, groups...)
+	slices.Sort(sorted)
+	encoded, err := json.Marshal(slices.Compact(sorted))
+	if err != nil {
+		return "", err
+	}
+	return digest(encoded), nil
 }
 
 type RouteVersion struct {
@@ -185,7 +203,7 @@ func eligibleDevice(s *modelplan.EngineSelection, vramMB int64) bool {
 	case models.AcceleratorMetal:
 		return p.Supervisor == "launchd" && s.DeviceFingerprint == "" && p.DeviceSelector == "" && p.SplitMode == "" && vramMB == 0
 	case models.AcceleratorCUDA:
-		return p.Supervisor == "systemd-user" && validDigest(s.DeviceFingerprint) && p.DeviceSelector == "CUDA0" && p.SplitMode == "none" && vramMB > 0
+		return isLinuxSystemd(p.Supervisor) && validDigest(s.DeviceFingerprint) && p.DeviceSelector == "CUDA0" && p.SplitMode == "none" && vramMB > 0
 	default:
 		return false
 	}
@@ -241,11 +259,25 @@ func validSignature(req Request, key ed25519.PublicKey) bool {
 
 func validTarget(target Target) bool {
 	return validID(target.NodeID) && models.NormalizeStableID(target.NodeID) == target.NodeID && target.UID > 0 &&
-		validID(target.Namespace) && (target.Supervisor == "launchd" || target.Supervisor == "systemd-user") &&
+		validID(target.Namespace) && validSupervisorTarget(target) &&
 		target.Bind.IsValid() && target.Bind.Zone() == "" && !target.Bind.Is4In6() &&
 		!target.Bind.IsUnspecified() && !target.Bind.IsMulticast()
 }
 
+func validSupervisorTarget(target Target) bool {
+	switch target.Supervisor {
+	case models.SupervisorSystemdSystem:
+		return target.GID > 0 && validDigest(target.SupplementaryGroupsSHA256)
+	case "launchd", "systemd-user":
+		return target.GID == 0 && target.SupplementaryGroupsSHA256 == ""
+	default:
+		return false
+	}
+}
+
+func isLinuxSystemd(supervisor string) bool {
+	return supervisor == "systemd-user" || supervisor == models.SupervisorSystemdSystem
+}
 func validRoutes(scope RouteScope) bool {
 	if (scope.Mode != "canary" && scope.Mode != "production") || len(scope.Before) == 0 {
 		return false

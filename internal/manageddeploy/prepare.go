@@ -51,6 +51,9 @@ type Preparer struct {
 	gateway   GatewayAdmission
 	policy    AdmissionPolicy
 	now       func() time.Time
+
+	// Historical user-scope guest fixtures exercise native reconciliation.
+	allowUserSystemdFixture bool
 }
 
 type Prepared struct {
@@ -199,6 +202,9 @@ func (p *Preparer) lockJournal(ctx context.Context) (func(), error) {
 
 func (p *Preparer) checkFresh(verified verifiedRequest, now time.Time) error {
 	d := verified.decision
+	if d.Target.Supervisor == "systemd-user" && !p.allowUserSystemdFixture {
+		return fmt.Errorf("%w: user-managed Linux receipts are available for reconciliation only", ErrApproval)
+	}
 	if now.Before(d.IssuedAt) || !now.Before(d.ExpiresAt) {
 		return ErrExpired
 	}

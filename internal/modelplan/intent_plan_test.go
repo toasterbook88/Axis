@@ -69,7 +69,7 @@ func enginePlanFixture(t *testing.T) (Intent, Evidence, *models.ClusterSnapshot,
 				{Vendor: "nvidia", Index: new(0), IndexSource: "nvidia-smi", DeviceFingerprint: fixtureDigest("0"),
 					VRAMMB: 16384, VRAMFreeMB: 800, VRAMFreeMeasured: true, Capabilities: []string{"cuda"}},
 			}
-			record.Profile.Supervisor = "systemd-user"
+			record.Profile.Supervisor = models.SupervisorSystemdSystem
 			record.Profile.DeviceSelector = "CUDA0"
 			record.Profile.SplitMode = "none"
 			record.Device = &DeviceMeasurement{Fingerprint: fixtureDigest("d"), Index: new(0), ObservedAt: observed,
@@ -121,6 +121,20 @@ func TestPlanEngineUsesScopedVRAMAndChargesUnknownDeviceOnSameHost(t *testing.T)
 	refreshFixtureAdmission(t, snapshot)
 	if _, err := PlanEngine(intent, evidence, snapshot, now); !errors.Is(err, ErrEnginePublication) {
 		t.Fatalf("device totals exceeding host VRAM commitment were accepted: %v", err)
+	}
+}
+
+func TestPlanEngineRequiresSystemScopeForCUDA(t *testing.T) {
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	intent.AllowedNodeIDs = []string{"physical-cuda"}
+	for i := range evidence.Receipts {
+		if evidence.Receipts[i].Profile.Accelerator == models.AcceleratorCUDA {
+			evidence.Receipts[i].Profile.Supervisor = "systemd-user"
+		}
+	}
+	plan, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || plan.Selected != nil || plan.Status == engineQualified {
+		t.Fatalf("a historical user-manager profile qualified for a new managed system deployment: %+v, %v", plan, err)
 	}
 }
 

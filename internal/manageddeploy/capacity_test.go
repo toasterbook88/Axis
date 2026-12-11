@@ -18,6 +18,44 @@ func (probe capacityProbe) AdmissionForClaim(ctx context.Context, path string, c
 	return probe(ctx, path, claim)
 }
 
+func TestHistoricalUserScopeReplaysWithoutNewClaimsOrHolds(t *testing.T) {
+	t.Setenv(persist.AxisHomeEnv, t.TempDir())
+	current := newFixture(t, models.AcceleratorCUDA)
+	manifest := fixtureManifest(t, current)
+	target := current.target
+	target.Supervisor, target.GID, target.SupplementaryGroupsSHA256 = "systemd-user", 0, ""
+	legacy := newTargetFixture(t, models.AcceleratorCUDA, fixtureTime, target, manifest.Artifact, manifest.Engine)
+	gatewayCalls := 0
+	preparer := legacy.open(t, routeCheck(func(context.Context, RouteScope) error {
+		gatewayCalls++
+		return nil
+	}))
+	preparer.allowUserSystemdFixture = false
+	req := legacy.sign(t)
+	if _, err := preparer.Prepare(t.Context(), req); !errors.Is(err, ErrApproval) || gatewayCalls != 0 {
+		t.Fatalf("historical request reached new route or journal admission: %v, %d calls", err, gatewayCalls)
+	}
+	assertNoClaim(t, preparer)
+
+	preparer.allowUserSystemdFixture = true
+	prior, err := preparer.Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preparer.allowUserSystemdFixture = false
+	if receipt, err := preparer.Prepare(t.Context(), req); err != nil || receipt != prior || gatewayCalls != 1 {
+		t.Fatalf("existing historical receipt did not replay: %+v, %v, %d route calls", receipt, err, gatewayCalls)
+	}
+	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	probe := capacityProbe(func(context.Context, string, reservation.ManagedClaim) (reservation.ManagedObservation, error) {
+		t.Fatal("historical user scope reached ledger admission")
+		return reservation.ManagedObservation{}, nil
+	})
+	if _, err := preparer.ReserveCapacity(t.Context(), req, ledger, probe); !errors.Is(err, ErrApproval) || gatewayCalls != 1 {
+		t.Fatalf("historical receipt was eligible for a new capacity hold: %v, %d route calls", err, gatewayCalls)
+	}
+}
+
 func TestReserveCapacityPersistsIntentAndConfirmsExactHold(t *testing.T) {
 	t.Setenv(persist.AxisHomeEnv, t.TempDir())
 	fixture := newFixtureAt(t, models.AcceleratorCUDA, time.Now().UTC())
