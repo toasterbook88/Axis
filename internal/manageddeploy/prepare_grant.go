@@ -65,6 +65,14 @@ type prepareGrantRecord struct {
 	StoreIdentity string             `json:"store_identity"`
 	Outcome       *PrepareOutcome    `json:"outcome,omitempty"`
 	Closure       *PrepareClosure    `json:"closure,omitempty"`
+	// Reconciliation retires a stranded record by operator decision.
+	Reconciliation *ReconciledPrepare `json:"reconciliation,omitempty"`
+}
+
+// releasesDeployment reports whether a record no longer reserves its
+// deployment ID: a closed abort, or a record the operator reconciled.
+func (r prepareGrantRecord) releasesDeployment() bool {
+	return r.Reconciliation != nil || (r.Closure != nil && r.Outcome.Abort != "")
 }
 
 // prepareOwnerCallTimeout bounds each gateway owner call made while the
@@ -163,7 +171,12 @@ func (p *Preparer) validatePrepareGrants(state journal) error {
 		if err := record.validateOutcome(operation, prepared); err != nil {
 			return err
 		}
-		if record.Closure == nil || record.Outcome.Abort == "" {
+		if record.Reconciliation != nil {
+			if err := p.checkReconciliation(id, record, operation, prepared, v.decision); err != nil {
+				return err
+			}
+		}
+		if !record.releasesDeployment() {
 			if deployments[intent.DeploymentID] {
 				return ErrJournal
 			}
@@ -219,6 +232,11 @@ func (p *Preparer) prepareUnderGrant(ctx context.Context, v verifiedRequest, req
 		return Prepared{}, err
 	}
 	record, exists := state.PrepareGrants[intent.OperationID]
+	// A reconciled record is terminal, whatever its outcome says and under
+	// any later enrollment. It never reaches the owner again.
+	if exists && record.Reconciliation != nil {
+		return Prepared{}, ErrGateway
+	}
 	if exists && record.Intent.ID != intent.ID {
 		return Prepared{}, ErrConflict
 	}
@@ -269,7 +287,7 @@ func (p *Preparer) recordPrepareIntent(state *journal, intent PrepareGrantIntent
 		}
 	}
 	for _, record := range state.PrepareGrants {
-		if record.Intent.DeploymentID == intent.DeploymentID && (record.Closure == nil || record.Outcome.Abort == "") {
+		if record.Intent.DeploymentID == intent.DeploymentID && !record.releasesDeployment() {
 			return ErrConflict
 		}
 	}
@@ -394,7 +412,7 @@ func (p *Preparer) requirePrepareClosure(state journal, id string) error {
 	}
 	// A closure is usable only under the enrollment that issued it. After the
 	// target rebinds to a later generation, an earlier closure grants nothing.
-	if !exists || p.grants == nil || record.Closure == nil || record.Outcome.Abort != "" ||
+	if !exists || p.grants == nil || record.Reconciliation != nil || record.Closure == nil || record.Outcome.Abort != "" ||
 		record.Intent.Generation != p.grants.generation {
 		return ErrGateway
 	}

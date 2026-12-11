@@ -313,7 +313,7 @@ func (s replacementStore) project(sel replacementSelector, controller, native []
 		return zero, err
 	}
 	for _, prepare := range ops.PrepareGrants {
-		if prepare.Closure == nil || prepare.StoreIdentity != s.owners[0].identity() {
+		if (prepare.Closure == nil && prepare.Reconciliation == nil) || prepare.StoreIdentity != s.owners[0].identity() {
 			return zero, ErrJournal
 		}
 	}
@@ -338,6 +338,11 @@ func (s replacementStore) project(sel replacementSelector, controller, native []
 		}
 		if n, ok := history.Effects[r.LaunchIntentID]; ok && n.Dispatch.Key != launchKey(v.decision, r.Receipt) {
 			return zero, ErrLaunchState
+		}
+		if r.Started == nil && ops.PrepareGrants[id].Reconciliation != nil {
+			// A reconciled operation never reserved or launched, so it carries
+			// no effect into the replacement store.
+			continue
 		}
 		if r.Started == nil {
 			// Enrollment cannot move a still-pending v1 apply onto a format
@@ -428,6 +433,9 @@ func (p *Preparer) ReadInitialApply(ctx context.Context, historyPath string, req
 	state, err := p.decodeJournal(pair.controller.Original)
 	if err != nil {
 		return HistoricalApply{}, err
+	}
+	if state.PrepareGrants[verified.decision.OperationID].Reconciliation != nil {
+		return HistoricalApply{}, ErrGateway
 	}
 	r, ok := state.Operations[verified.decision.OperationID]
 	if !ok || !bytes.Equal(req.Decision, r.Request.Decision) || !bytes.Equal(req.Signature, r.Request.Signature) || !bytes.Equal(req.Plan, r.Request.Plan) {
