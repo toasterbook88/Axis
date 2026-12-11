@@ -1,11 +1,14 @@
 package persist
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // LockFile acquires an exclusive advisory lock for the store at path, using a
@@ -22,6 +25,20 @@ import (
 // state.Update or skills.Update while holding a lock — including indirectly
 // via state.Load, which persists pending migrations through Update.
 func LockFile(path string) (release func(), err error) {
+	return lockFile(context.Background(), path)
+}
+
+// LockFileContext waits for the same advisory lock and stops when ctx ends.
+func LockFileContext(ctx context.Context, path string) (release func(), err error) {
+	return lockFile(ctx, path)
+}
+
+func lockFile(ctx context.Context, path string) (release func(), err error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
@@ -29,7 +46,7 @@ func LockFile(path string) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening lock for %s: %w", filepath.Base(path), err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := waitForLock(ctx, int(f.Fd())); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
 	}
@@ -40,4 +57,26 @@ func LockFile(path string) (release func(), err error) {
 			_ = f.Close()
 		})
 	}, nil
+}
+
+func waitForLock(ctx context.Context, fd int) error {
+	if ctx == nil || ctx.Done() == nil {
+		return syscall.Flock(fd, syscall.LOCK_EX)
+	}
+	timer := time.NewTicker(10 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }

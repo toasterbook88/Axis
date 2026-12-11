@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +88,15 @@ type LaunchManifest struct {
 	TotalContext int                           `json:"total_context"`
 	PeakRAMMB    int64                         `json:"peak_ram_mb"`
 	PeakVRAMMB   int64                         `json:"peak_vram_mb"`
+	Argv         []string                      `json:"argv"`
+	Environment  string                        `json:"environment_policy"`
+}
+
+type ManifestPreview struct {
+	PlanID         string         `json:"plan_id"`
+	PlanSHA256     string         `json:"plan_sha256"`
+	ManifestSHA256 string         `json:"manifest_sha256"`
+	Manifest       LaunchManifest `json:"manifest"`
 }
 
 // SigningInput gives the external operator signer the exact bytes to sign.
@@ -102,14 +112,22 @@ func (m LaunchManifest) Digest() (string, error) {
 	return digest(data), nil
 }
 
-// ProjectManifest parses the exact plan and constructs the single allowed
-// launch manifest for the local target. It performs no filesystem or network IO.
-func ProjectManifest(rawPlan []byte, target Target) (LaunchManifest, error) {
+// PreviewManifest projects the exact plan into the launch manifest an operator
+// can review before signing. It performs no filesystem or network IO.
+func PreviewManifest(rawPlan []byte, target Target) (ManifestPreview, error) {
 	plan, err := readPlan(rawPlan)
 	if err != nil {
-		return LaunchManifest{}, err
+		return ManifestPreview{}, err
 	}
-	return projectManifest(plan, target)
+	manifest, err := projectManifest(plan, target)
+	if err != nil {
+		return ManifestPreview{}, err
+	}
+	hash, err := manifest.Digest()
+	if err != nil {
+		return ManifestPreview{}, err
+	}
+	return ManifestPreview{PlanID: plan.ID, PlanSHA256: digest(rawPlan), ManifestSHA256: hash, Manifest: manifest}, nil
 }
 
 func readPlan(rawPlan []byte) (modelplan.EnginePlan, error) {
@@ -149,9 +167,17 @@ func projectManifest(plan modelplan.EnginePlan, target Target) (LaunchManifest, 
 	if matches != 1 || qualification.PeakRAMMB <= 0 || !eligibleDevice(s, qualification.PeakVRAMMB) {
 		return LaunchManifest{}, fmt.Errorf("%w: missing or ambiguous qualified resource and device evidence", ErrApproval)
 	}
+	contextSize := p.ContextPerSlot * p.Slots
+	argv := []string{s.Engine.Path, "-m", s.Artifact.Path, "--host", target.Bind.String(), "--port", strconv.Itoa(p.Port),
+		"--ctx-size", strconv.Itoa(contextSize), "--parallel", strconv.Itoa(p.Slots), "--n-gpu-layers", strconv.Itoa(p.GPULayers),
+		"--batch-size", strconv.Itoa(p.BatchSize), "--ubatch-size", strconv.Itoa(p.MicroBatchSize), "--fit", "off", "--no-kv-unified"}
+	if p.Accelerator == models.AcceleratorCUDA {
+		argv = append(argv, "--device", p.DeviceSelector, "--split-mode", p.SplitMode)
+	}
 	return LaunchManifest{Schema: manifestSchema, Target: target, Artifact: s.Artifact, Engine: s.Engine,
-		Profile: p, Device: s.DeviceFingerprint, TotalContext: p.ContextPerSlot * p.Slots,
-		PeakRAMMB: qualification.PeakRAMMB, PeakVRAMMB: qualification.PeakVRAMMB}, nil
+		Profile: p, Device: s.DeviceFingerprint, TotalContext: contextSize,
+		PeakRAMMB: qualification.PeakRAMMB, PeakVRAMMB: qualification.PeakVRAMMB,
+		Argv: argv, Environment: "axis.engine-environment/v1"}, nil
 }
 
 func eligibleDevice(s *modelplan.EngineSelection, vramMB int64) bool {

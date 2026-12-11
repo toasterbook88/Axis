@@ -119,3 +119,27 @@ For a CUDA receipt, use accelerator `cuda`, supervisor `systemd-user`, `device_s
 A ledger must establish its committed contents. A present, valid empty entries array establishes zero commitments. A missing ledger or a nonzero lease without a historically verified physical target leaves admission unavailable for every node, and planning exits 6. A clean installation establishes this file through the normal authorized reservation lifecycle. A refresh cannot establish an absent ledger. Once the authorized writer has persisted an explicit ledger, use a fresh daemon publication. Legacy leases with an unknown target remain charged until they are safely released or reclaimed through their existing owner.
 
 A plan records an evidence-based decision. Managed apply must separately verify current capacity, artifact and binary identity, device visibility, port, supervisor ownership, and ready routing. The legacy `--from-plan` loader accepts `axis.model-run/v1`, while intent planning emits `axis.engine-plan/v1`.
+
+## Review a managed launch manifest
+
+Save the successful planner output byte for byte and run the offline preview.
+
+```sh
+axis model launch-manifest --plan ./plan.json --target ./target.json
+```
+
+The target declaration gives the stable node ID, supervisor account and namespace, and exact bind IP.
+
+```json
+{
+  "node_id": "example-target",
+  "uid": 1234,
+  "supervisor": "launchd",
+  "namespace": "example-managed",
+  "bind": "192.0.2.8"
+}
+```
+
+Inspect the emitted plan and manifest digests, executable and artifact identities, argument vector, target, and resource budgets. The command reads these two files. It does not start a process or contact the daemon or gateway. The target helper must obtain its trust configuration independently of the declaration used for preview.
+
+The vector sets total context to context per slot multiplied by the slot count and disables automatic memory fitting. Check that the exact measured build accepts the vector and reports the requested per-slot context at runtime. On CUDA the target rechecks the physical fingerprint and exposes the single corresponding UUID to the process. [llama.cpp server options and `/props`](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)

@@ -33,14 +33,7 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 	if !ok || record.Receipt.DecisionHash != digest(req.Decision) {
 		return nil, fmt.Errorf("%w: no matching prepared generation", ErrConflict)
 	}
-	owner := reservation.ManagedOwner{DeploymentID: d.DeploymentID, OperationID: d.OperationID,
-		Generation: record.Receipt.Generation, DecisionSHA256: record.Receipt.DecisionHash}
-	claim := reservation.ManagedClaim{Owner: owner, Node: verified.selectedNode, TargetStableID: p.target.NodeID,
-		DeviceFingerprint: verified.manifest.Device, RAMMB: verified.manifest.PeakRAMMB, VRAMMB: verified.manifest.PeakVRAMMB,
-		DispatchBefore: d.ExpiresAt}
-	if freshUntil := verified.planCreatedAt.Add(p.policy.MaxPlanAge); freshUntil.Before(claim.DispatchBefore) {
-		claim.DispatchBefore = freshUntil
-	}
+	claim := p.reservationClaim(verified, record.Receipt)
 	if record.ReservationIntentID != "" {
 		entry, err := readCapacityReceipt(claim)
 		if err != nil {
@@ -69,7 +62,7 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 		return nil, err
 	}
 	if record.ReservationIntentID == "" {
-		record.ReservationIntentID = owner.ReservationID()
+		record.ReservationIntentID = claim.Owner.ReservationID()
 		state.Operations[d.OperationID] = record
 		if err := p.writeJournal(state); err != nil {
 			return nil, err
@@ -82,6 +75,19 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 		return nil, err
 	}
 	return p.recordCapacity(state, record, entry)
+}
+
+func (p *Preparer) reservationClaim(verified verifiedRequest, receipt Prepared) reservation.ManagedClaim {
+	d := verified.decision
+	owner := reservation.ManagedOwner{DeploymentID: d.DeploymentID, OperationID: d.OperationID,
+		Generation: receipt.Generation, DecisionSHA256: receipt.DecisionHash}
+	before := d.ExpiresAt
+	if freshUntil := verified.planCreatedAt.Add(p.policy.MaxPlanAge); freshUntil.Before(before) {
+		before = freshUntil
+	}
+	return reservation.ManagedClaim{Owner: owner, Node: verified.selectedNode, TargetStableID: p.target.NodeID,
+		DeviceFingerprint: verified.manifest.Device, RAMMB: verified.manifest.PeakRAMMB, VRAMMB: verified.manifest.PeakVRAMMB,
+		DispatchBefore: before}
 }
 
 func (p *Preparer) recordCapacity(state journal, record preparedRecord, entry *reservation.Entry) (*reservation.Entry, error) {
