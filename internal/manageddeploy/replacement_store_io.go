@@ -98,6 +98,10 @@ func (o storeOwner) acquire(ctx context.Context) (*os.File, error) {
 
 type boundStores struct{ owners []storeOwner }
 
+// syncBoundDirectory makes a bound store's directory entries durable. Tests
+// replace it to fail after a rename has already made a write visible.
+var syncBoundDirectory = func(dir *os.File) error { return dir.Sync() }
+
 func (s boundStores) checkOwners() error {
 	for _, o := range s.owners {
 		root, err := o.open()
@@ -129,7 +133,7 @@ func (s boundStores) syncStoreParent(path string) error {
 		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := syncBoundDirectory(dir); err != nil {
 		return err
 	}
 	return s.checkOwners()
@@ -198,7 +202,7 @@ func (s boundStores) writeBound(path string, data []byte) error {
 		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := syncBoundDirectory(dir); err != nil {
 		return err
 	}
 	return s.checkOwners()
