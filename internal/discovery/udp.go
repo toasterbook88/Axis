@@ -309,24 +309,33 @@ func udpSecret(cfg *config.Config) string {
 }
 
 func mergeBeaconNode(discovered map[string]config.NodeConfig, b Beacon) {
-	if key, exists := discoveredNodeKey(discovered, b.Name, b.StableID); exists {
+	mergeDiscoveredNode(discovered, beaconNodeConfig(b))
+}
+
+func mergeDiscoveredNode(discovered map[string]config.NodeConfig, incoming config.NodeConfig) {
+	if key, exists := discoveredNodeKey(discovered, incoming.Name, incoming.StableID); exists {
 		existing := discovered[key]
+		existing.ReservationNameClaims = mergeReservationClaims(existing, incoming)
 		if existing.StableID == "" {
-			existing.StableID = models.NormalizeStableID(b.StableID)
-			discovered[key] = existing
+			existing.StableID = models.NormalizeStableID(incoming.StableID)
 		}
+		discovered[key] = existing
 		return
 	}
+	discovered[incoming.Name] = incoming
+}
 
-	discovered[b.Name] = config.NodeConfig{
-		Name:       beaconNodeConfig(b).Name,
-		Hostname:   beaconNodeConfig(b).Hostname,
-		StableID:   beaconNodeConfig(b).StableID,
-		SSHUser:    beaconNodeConfig(b).SSHUser,
-		Role:       beaconNodeConfig(b).Role,
-		SSHPort:    beaconNodeConfig(b).SSHPort,
-		TimeoutSec: beaconNodeConfig(b).TimeoutSec,
+func mergeReservationClaims(nodes ...config.NodeConfig) map[string]string {
+	claims := make(map[string]string)
+	for _, node := range nodes {
+		for name, id := range node.ReservationNameClaims {
+			models.MergeReservationNameClaim(claims, name, id)
+		}
+		if node.StableID != "" {
+			models.MergeReservationNameClaim(claims, node.Name, node.StableID)
+		}
 	}
+	return claims
 }
 
 func discoveredNodeKey(discovered map[string]config.NodeConfig, name, stableID string) (string, bool) {

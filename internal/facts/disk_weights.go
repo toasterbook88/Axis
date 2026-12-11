@@ -172,8 +172,12 @@ func volumeMountFor(path string, vols []models.Volume) string {
 	clean := filepath.Clean(path)
 	best := ""
 	for _, v := range vols {
+		if v.Mount == "" {
+			continue
+		}
 		m := filepath.Clean(v.Mount)
-		if clean == m || strings.HasPrefix(clean, m+string(os.PathSeparator)) {
+		prefix := strings.TrimSuffix(m, string(os.PathSeparator)) + string(os.PathSeparator)
+		if clean == m || strings.HasPrefix(clean, prefix) {
 			if len(m) > len(best) {
 				best = m
 			}

@@ -157,15 +157,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 		discovered[n.Name] = n
 	}
 	for _, n := range seeded {
-		if key, exists := discoveredNodeKey(discovered, n.Name, n.StableID); exists {
-			existing := discovered[key]
-			if existing.StableID == "" {
-				existing.StableID = n.StableID
-				discovered[key] = existing
-			}
-			continue
-		}
-		discovered[n.Name] = n
+		mergeDiscoveredNode(discovered, n)
 	}
 
 	if includeUDP && cfg.Discovery != nil && cfg.Discovery.Enabled {
@@ -215,11 +207,12 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 		case <-ctx.Done():
 			wg.Done()
 			results[i] = models.NodeFacts{
-				Name:        node.Name,
-				Role:        node.Role,
-				Status:      models.StatusUnreachable,
-				Error:       ctx.Err().Error(),
-				CollectedAt: time.Now().UTC(),
+				Name:                  node.Name,
+				ReservationNameClaims: mergeReservationClaims(node),
+				Role:                  node.Role,
+				Status:                models.StatusUnreachable,
+				Error:                 ctx.Err().Error(),
+				CollectedAt:           time.Now().UTC(),
 				Epistemic: &models.EpistemicState{
 					Source:     models.SourceLiveProbe,
 					VerifiedBy: models.VerifiedByConfig,
@@ -294,6 +287,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 
 			// Propagate config-driven per-node system reserve into observed facts.
 			nf.SystemReserveMB = nc.SystemReserveMB
+			nf.ReservationNameClaims = mergeReservationClaims(nc)
 			nf.PopulateMemoryMetrics()
 
 			results[idx] = *nf

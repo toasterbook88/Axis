@@ -1,6 +1,7 @@
 package snapshotview
 
 import (
+	"maps"
 	"os"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -42,12 +43,19 @@ func Clone(snap *models.ClusterSnapshot) *models.ClusterSnapshot {
 	}
 
 	clone := *snap
+	clone.ReservationTargets = maps.Clone(snap.ReservationTargets)
 	if snap.Freshness != nil {
 		freshness := *snap.Freshness
 		clone.Freshness = &freshness
 	}
 	if snap.Publication != nil {
 		publication := *snap.Publication
+		if admission := publication.Ledger.Admission; admission != nil {
+			copy := *admission
+			copy.Nodes = maps.Clone(admission.Nodes)
+			copy.ReservationNames = append([]string(nil), admission.ReservationNames...)
+			publication.Ledger.Admission = &copy
+		}
 		clone.Publication = &publication
 	}
 	if snap.Vantage != nil {
@@ -57,6 +65,7 @@ func Clone(snap *models.ClusterSnapshot) *models.ClusterSnapshot {
 	clone.Nodes = make([]models.NodeFacts, len(snap.Nodes))
 	for i, node := range snap.Nodes {
 		nodeCopy := node
+		nodeCopy.ReservationNameClaims = maps.Clone(node.ReservationNameClaims)
 		if node.Resources != nil {
 			res := *node.Resources
 			res.GPUs = cloneGPUInfos(node.Resources.GPUs)

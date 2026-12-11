@@ -13,7 +13,7 @@ import (
 	"github.com/toasterbook88/axis/internal/procutil"
 )
 
-func localResources(ctx context.Context) (*models.Resources, bool) {
+func localResources(ctx context.Context, identity *models.NodeIdentity) (*models.Resources, bool) {
 	r := &models.Resources{Pressure: "none"}
 	partial := false
 
@@ -71,7 +71,7 @@ func localResources(ctx context.Context) (*models.Resources, bool) {
 	}
 
 	// GPU (best-effort, never causes partial)
-	r.GPUs = localGPUs(ctx)
+	r.GPUs = localGPUs(ctx, identity)
 	if util, ok := localGPUUtilPercent(ctx); ok {
 		r.GPUUtilPercent = &util
 	}

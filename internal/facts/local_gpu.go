@@ -2,6 +2,9 @@ package facts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
 	"runtime"
 	"strconv"
 	"strings"
@@ -10,11 +13,11 @@ import (
 	"github.com/toasterbook88/axis/internal/procutil"
 )
 
-func localGPUs(ctx context.Context) []models.GPUInfo {
+func localGPUs(ctx context.Context, identity *models.NodeIdentity) []models.GPUInfo {
 	if runtime.GOOS == "darwin" {
 		return localGPUsDarwin(ctx)
 	}
-	return localGPUsLinux(ctx)
+	return localGPUsLinux(ctx, identity)
 }
 
 func localGPUsDarwin(ctx context.Context) []models.GPUInfo {
@@ -87,9 +90,9 @@ func parseVRAMMB(s string) int {
 	return val
 }
 
-func localGPUsLinux(ctx context.Context) []models.GPUInfo {
+func localGPUsLinux(ctx context.Context, identity *models.NodeIdentity) []models.GPUInfo {
 	// Try nvidia-smi first for NVIDIA GPUs
-	gpus := localGPUsNvidiaSMI(ctx)
+	gpus := localGPUsNvidiaSMI(ctx, identity)
 
 	// Fallback: lspci for non-NVIDIA or if nvidia-smi unavailable
 	lspciGPUs := localGPUsLspci(ctx)
@@ -105,7 +108,7 @@ func localGPUsLinux(ctx context.Context) []models.GPUInfo {
 // nvidiaSMIMemoryQuery is the memory probe used by the local collector, the
 // remote gpu command, and the remote fact bundle. The utilization probe and
 // the resident index,uuid probe do not use it.
-const nvidiaSMIMemoryQuery = "--query-gpu=index,name,memory.total,memory.free"
+const nvidiaSMIMemoryQuery = "--query-gpu=index,name,memory.total,memory.free,uuid"
 
 func localNvidiaSMIMemoryArgs() []string {
 	return []string{"nvidia-smi", nvidiaSMIMemoryQuery, "--format=csv,noheader,nounits"}
@@ -157,13 +160,13 @@ func withoutNvidiaSMIFailures(out string) string {
 // parseGPUCollectOutput reads the output of linuxGPUCollectCommand,
 // darwinGPUCollectCommand or the fact bundle's gpu field. system_profiler
 // output has "Chipset Model". Otherwise each line is classified on its own: a
-// full nvidia-smi row (four columns, integer index) is an NVIDIA GPU, and any
+// full nvidia-smi row (indexed memory with optional UUID) is an NVIDIA GPU, and any
 // other line is an lspci model name classified by its text, since a name can
 // hold ", " too ("Advanced Micro Devices, Inc."). nvidia-smi failure lines are
 // dropped first. When nvidia-smi rows are present, lspci's NVIDIA lines are
 // skipped as duplicates, as in localGPUsLinux. It returns nil when the output
 // holds no GPU line.
-func parseGPUCollectOutput(out string) []models.GPUInfo {
+func parseGPUCollectOutput(identity *models.NodeIdentity, out string) []models.GPUInfo {
 	out = strings.TrimSpace(withoutNvidiaSMIFailures(out))
 	if out == "" {
 		return nil
@@ -177,15 +180,14 @@ func parseGPUCollectOutput(out string) []models.GPUInfo {
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, ", ")
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
-		}
-		if gpu, ok := nvidiaSMIIndexedGPU(parts); ok {
+		parts := readGPURow(line)
+		if gpu, ok := nvidiaSMIIndexedGPU(identity, parts); ok {
 			rows = append(rows, gpu)
 			continue
 		}
-		named = append(named, models.GPUFromString(line))
+		if !strings.Contains(strings.ToLower(line), "gpu-") {
+			named = append(named, models.GPUFromString(line))
+		}
 	}
 	gpus := rows
 	for _, g := range named {
@@ -197,34 +199,34 @@ func parseGPUCollectOutput(out string) []models.GPUInfo {
 	return gpus
 }
 
-func localGPUsNvidiaSMI(ctx context.Context) []models.GPUInfo {
+func localGPUsNvidiaSMI(ctx context.Context, identity *models.NodeIdentity) []models.GPUInfo {
 	args := localNvidiaSMIMemoryArgs()
 	out, err := procutil.CommandContext(ctx, args[0], args[1:]...).Output()
 	if err != nil {
 		return nil
 	}
-	return parseNvidiaSMIOutput(string(out))
+	return parseNvidiaSMIOutput(identity, string(out))
 }
 
-func parseNvidiaSMIOutput(out string) []models.GPUInfo {
+func parseNvidiaSMIOutput(identity *models.NodeIdentity, out string) []models.GPUInfo {
 	var gpus []models.GPUInfo
 	for _, line := range strings.Split(strings.TrimSpace(withoutNvidiaSMIFailures(out)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, ", ")
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
-		}
-		// Four columns are index,name,memory.total,memory.free. The index
+		parts := readGPURow(line)
+		// The indexed query includes memory.total, memory.free and optional UUID. The index
 		// must parse. Memory cells that are [N/A] or unparseable keep the
 		// row instead of dropping the GPU: an unparseable memory.total leaves
 		// VRAMMB=0, and VRAMFreeMeasured is true only when memory.free parses.
 		if len(parts) >= 4 {
-			if gpu, ok := nvidiaSMIIndexedGPU(parts); ok {
+			if gpu, ok := nvidiaSMIIndexedGPU(identity, parts); ok {
 				gpus = append(gpus, gpu)
 			}
+			continue
+		}
+		if len(parts) == 0 || strings.Contains(strings.ToLower(line), "gpu-") {
 			continue
 		}
 		name := parts[0]
@@ -251,8 +253,21 @@ func parseNvidiaSMIOutput(out string) []models.GPUInfo {
 	return gpus
 }
 
-func nvidiaSMIIndexedGPU(parts []string) (models.GPUInfo, bool) {
-	if len(parts) != 4 {
+func readGPURow(line string) []string {
+	reader := csv.NewReader(strings.NewReader(line))
+	reader.TrimLeadingSpace = true
+	parts, err := reader.Read()
+	if err != nil {
+		return nil
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+func nvidiaSMIIndexedGPU(identity *models.NodeIdentity, parts []string) (models.GPUInfo, bool) {
+	if len(parts) != 4 && len(parts) != 5 {
 		return models.GPUInfo{}, false
 	}
 	index, err := strconv.Atoi(parts[0])
@@ -278,7 +293,25 @@ func nvidiaSMIIndexedGPU(parts []string) (models.GPUInfo, bool) {
 		gpu.VRAMFreeMB = free
 		gpu.VRAMFreeMeasured = true
 	}
+	if len(parts) == 5 && identity != nil {
+		gpu.DeviceFingerprint = nvidiaFingerprint(identity.StableID, parts[4])
+	}
 	return gpu, true
+}
+
+// Hash the UUID with the node identity before retaining the observation.
+func nvidiaFingerprint(nodeID, uuid string) string {
+	nodeID = models.NormalizeStableID(nodeID)
+	uuid = strings.ToLower(strings.TrimSpace(uuid))
+	if nodeID == "" || !strings.HasPrefix(uuid, "gpu-") || len(uuid) != 40 ||
+		uuid[12] != '-' || uuid[17] != '-' || uuid[22] != '-' || uuid[27] != '-' {
+		return ""
+	}
+	if decoded, err := hex.DecodeString(strings.ReplaceAll(uuid[4:], "-", "")); err != nil || len(decoded) != 16 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("axis.nvidia-gpu/v1\x00" + nodeID + "\x00" + uuid))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func localGPUsLspci(ctx context.Context) []models.GPUInfo {

@@ -1,0 +1,287 @@
+package modelplan
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/models"
+)
+
+func enginePlanFixture(t *testing.T) (Intent, Evidence, *models.ClusterSnapshot, time.Time) {
+	t.Helper()
+	now := time.Date(2032, 12, 5, 10, 1, 0, 0, time.UTC)
+	observed := now.Add(-2 * time.Second)
+	policy := EnginePolicy{
+		Revision: "test-policy", PublicationMaxAgeSeconds: 60, ReceiptMaxAgeSeconds: 300,
+		DeviceMeasurementMaxAgeSeconds: 60, HeadroomBasisPoints: new(int64(1000)),
+		MaxTTFTMS: 500, MinDecodeTokensPerSec: 20, BenchmarkProtocolSHA256: fixtureDigest("a"),
+	}
+	digest, err := intentFingerprint(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := Intent{
+		Schema: ModelIntentSchema, ArtifactDigests: []string{fixtureDigest("b")}, RequiredCapabilities: []string{"chat", "streaming"},
+		ContextTokensPerRequest: 4096, ConcurrentRequests: 1, PolicyRevision: policy.Revision,
+	}
+	evidence := Evidence{Schema: EngineEvidenceSchema, Policy: policy}
+	snapshot := &models.ClusterSnapshot{
+		Publication: &models.PublicationEnvelope{
+			ID: "fixture-publication", Source: "daemon-cache", AssembledAt: now.Add(-time.Second),
+			Facts: models.PublicationFactsEvidence{Available: true, ObservedAt: observed},
+			Ledger: models.PublicationLedgerEvidence{Available: true, Digest: fixtureDigest("e"),
+				Admission: &models.PublicationAdmission{Digest: fixtureDigest("f"), Nodes: map[string]models.NodeAdmissionCommitment{}}},
+		},
+	}
+	refreshFixtureAdmission(t, snapshot)
+	for _, key := range []string{"cuda", "metal"} {
+		const artifactSize = 1024 * 1024 * 1024
+		node := models.NodeFacts{
+			Name: "node-" + key, Status: models.StatusComplete, CollectedAt: observed,
+			Identity: &models.NodeIdentity{StableID: "physical-" + key}, ReservationTargetID: "physical-" + key,
+			Resources: &models.Resources{RAMTotalMB: 32768, RAMFreeMB: 16000,
+				Volumes: []models.Volume{{Mount: "/models", Kind: "local"}}},
+			DiskWeights: []models.DiskWeight{{Path: "/models/fixture.gguf", Volume: "/models", Bytes: artifactSize, Format: "gguf"}},
+			Tools:       []models.ToolInfo{{Name: "llama-server", Path: "/opt/llama/bin/llama-server", Version: "test-version"}},
+		}
+		record := ProfileReceipt{
+			ID: "receipt-" + key, NodeID: node.Identity.StableID, CapturedAt: now.Add(-time.Second),
+			ExpiresAt: now.Add(time.Minute), PolicyDigest: digest,
+			Artifact: IntentArtifact{Path: "/models/fixture.gguf", Volume: "/models", SHA256: fixtureDigest("b"), Bytes: artifactSize},
+			Engine:   IntentEngine{Name: "llama.cpp", Path: node.Tools[0].Path, Version: node.Tools[0].Version, SHA256: fixtureDigest("c")},
+			Profile: IntentLaunchProfile{ID: "one-slot", Accelerator: models.AcceleratorType(key), ContextPerSlot: 4096,
+				Slots: 1, GPULayers: 99, BatchSize: 512, MicroBatchSize: 128, Port: 8080},
+			Capabilities: []string{"streaming", "chat"}, PeakRAMMB: 2048, KVCacheMB: 512, RuntimeScratchMB: 256,
+			Performance: &ProfilePerformance{BenchmarkProtocolSHA256: policy.BenchmarkProtocolSHA256, TTFTMS: 300, DecodeTokensPerSec: 50},
+		}
+		if key == "cuda" {
+			node.OS = "linux"
+			node.Resources.MemoryTopology = models.MemoryTopologyStandard
+			node.Resources.GPUs = []models.GPUInfo{
+				{Vendor: "nvidia", Index: new(1), IndexSource: "nvidia-smi", DeviceFingerprint: fixtureDigest("d"),
+					VRAMMB: 16384, VRAMFreeMB: 13000, VRAMFreeMeasured: true, Capabilities: []string{"cuda"}},
+				{Vendor: "nvidia", Index: new(0), IndexSource: "nvidia-smi", DeviceFingerprint: fixtureDigest("0"),
+					VRAMMB: 16384, VRAMFreeMB: 800, VRAMFreeMeasured: true, Capabilities: []string{"cuda"}},
+			}
+			record.Profile.Supervisor = "systemd-user"
+			record.Profile.DeviceSelector = "CUDA0"
+			record.Profile.SplitMode = "none"
+			record.Device = &DeviceMeasurement{Fingerprint: fixtureDigest("d"), Index: new(0), ObservedAt: observed,
+				FreeMB: new(int64(12500)), TotalMB: 16384}
+			record.PeakVRAMMB = 4096
+		} else {
+			node.OS = "darwin"
+			node.Resources.MemoryTopology = models.MemoryTopologyUnified
+			node.Resources.GPUs = []models.GPUInfo{{Vendor: "apple", Capabilities: []string{"metal"}}}
+			record.Profile.Supervisor = "launchd"
+			record.PeakRAMMB = 8192
+		}
+		snapshot.Nodes = append(snapshot.Nodes, node)
+		evidence.Receipts = append(evidence.Receipts, record)
+	}
+	return intent, evidence, snapshot, now
+}
+
+func refreshFixtureAdmission(t *testing.T, snapshot *models.ClusterSnapshot) {
+	t.Helper()
+	admission := snapshot.Publication.Ledger.Admission
+	digest, err := models.FingerprintAdmission(admission.Nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.Digest = digest
+}
+
+func fixtureDigest(nibble string) string { return "sha256:" + strings.Repeat(nibble, 64) }
+
+func TestPlanEngineHardwareProfilesAndStableIdentity(t *testing.T) {
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	result, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || result.Selected == nil || result.Status != engineQualified ||
+		result.Selected.Profile.Accelerator != models.AcceleratorCUDA || result.Selected.DeviceFingerprint != fixtureDigest("d") ||
+		result.Candidates[0].VRAMAvailableMB == nil || *result.Candidates[0].VRAMAvailableMB != 12500 {
+		t.Fatalf("expected physical CUDA choice despite changed observed index: %+v, %v", result, err)
+	}
+
+	slices.Reverse(snapshot.Nodes)
+	slices.Reverse(evidence.Receipts)
+	slices.Reverse(intent.RequiredCapabilities)
+	snapshot.Publication.ID = "refreshed-publication"
+	snapshot.Publication.Ledger.Digest = fixtureDigest("2")
+	repeated, err := PlanEngine(intent, evidence, snapshot, now.Add(time.Second))
+	if err != nil || repeated.ID != result.ID {
+		t.Fatalf("ordering, audit time or heartbeat changed plan identity: %s, %v", repeated.ID, err)
+	}
+	snapshot.Nodes[1].Resources.RAMFreeMB--
+	changed, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || changed.ID == result.ID {
+		t.Fatalf("changed capacity kept plan identity: %s, %v", changed.ID, err)
+	}
+
+	snapshot.Publication.Ledger.Admission.Nodes["physical-cuda"] = models.NodeAdmissionCommitment{VRAMMB: 10000}
+	refreshFixtureAdmission(t, snapshot)
+	switched, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || switched.Selected == nil || switched.Selected.Profile.Accelerator != models.AcceleratorMetal ||
+		switched.Candidates[0].VRAMAvailableMB != nil {
+		t.Fatalf("expected unified memory after discrete commitments: %+v, %v", switched, err)
+	}
+}
+
+func TestPlanEngineQualificationAndExclusions(t *testing.T) {
+	for _, tc := range []struct {
+		name, nodeStatus, planStatus string
+		alter                        func(*Intent, *Evidence, *models.ClusterSnapshot, time.Time)
+	}{
+		{"lower published free memory", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Resources.GPUs[0].VRAMFreeMB = 4000
+		}},
+		{"duplicate device", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Resources.GPUs[1].DeviceFingerprint = s.Nodes[0].Resources.GPUs[0].DeviceFingerprint
+		}},
+		{"unverified benchmark", engineCanary, engineCanary, func(_ *Intent, e *Evidence, _ *models.ClusterSnapshot, _ time.Time) {
+			e.Receipts[0].Performance.BenchmarkProtocolSHA256 = fixtureDigest("3")
+		}},
+		{"stricter intent", engineRefused, "no-selection", func(i *Intent, _ *Evidence, _ *models.ClusterSnapshot, _ time.Time) {
+			i.ServingLimits = &ServingLimits{MaxTTFTMS: new(int64(200))}
+		}},
+		{"looser intent", engineQualified, engineQualified, func(i *Intent, _ *Evidence, _ *models.ClusterSnapshot, _ time.Time) {
+			i.ServingLimits = &ServingLimits{MaxTTFTMS: new(int64(800))}
+		}},
+		{"port conflict", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].ResidentModels = []models.ResidentModel{{Port: 8080}}
+		}},
+		{"stale node", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, now time.Time) {
+			s.Nodes[0].CollectedAt = now.Add(-61 * time.Second)
+		}},
+		{"future collector", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, now time.Time) {
+			s.Nodes[0].CollectedAt = now
+		}},
+		{"wrong engine version", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Tools[0].Version = "unverified"
+		}},
+		{"insufficient host memory", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Resources.RAMFreeMB = 1024
+		}},
+		{"thermal guard", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Resources.ThermalState = "critical"
+		}},
+		{"failed profile", engineFailed, "no-selection", func(_ *Intent, e *Evidence, _ *models.ClusterSnapshot, _ time.Time) {
+			e.Receipts[0].Failed = true
+			e.Receipts[0].PeakRAMMB = 0
+			e.Receipts[0].PeakVRAMMB = 0
+			e.Receipts[0].Performance = nil
+		}},
+		{"unsupported engine", engineRefused, "no-selection", func(_ *Intent, e *Evidence, _ *models.ClusterSnapshot, _ time.Time) {
+			e.Receipts[0].Engine.Name = "mlx"
+			e.Receipts[0].Profile.GPULayers = 0
+		}},
+		{"memory pressure", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Resources.MemoryPSIFullAvg10 = 71
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			intent, evidence, snapshot, now := enginePlanFixture(t)
+			evidence.Receipts = evidence.Receipts[:1]
+			tc.alter(&intent, &evidence, snapshot, now)
+			plan, err := PlanEngine(intent, evidence, snapshot, now)
+			if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Status != tc.nodeStatus || plan.Status != tc.planStatus {
+				t.Fatalf("plan = %+v, %v", plan, err)
+			}
+		})
+	}
+}
+
+func TestPlanEngineRejectsMissingOrMalformedEvidence(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	s.Publication.Ledger.Admission = nil
+	if _, err := PlanEngine(i, e, s, now); !errors.Is(err, ErrEnginePublication) {
+		t.Fatalf("missing admission = %v", err)
+	}
+	i, e, s, now = enginePlanFixture(t)
+	s.Publication.Ledger.Admission.Nodes["physical-cuda"] = models.NodeAdmissionCommitment{VRAMMB: 1}
+	if _, err := PlanEngine(i, e, s, now); !errors.Is(err, ErrEnginePublication) {
+		t.Fatalf("unbound projection contents = %v", err)
+	}
+	i, e, s, now = enginePlanFixture(t)
+	e.Receipts[0].CapturedAt = now.Add(time.Second)
+	if _, err := PlanEngine(i, e, s, now); !errors.Is(err, ErrInvalidIntent) {
+		t.Fatalf("future receipt = %v", err)
+	}
+}
+
+func TestPlanEngineRefusesConflictingBundleBeforePublication(t *testing.T) {
+	i, e, _, now := enginePlanFixture(t)
+	other := e.Receipts[0]
+	other.ID = "receipt-unrequested"
+	other.Artifact.SHA256 = fixtureDigest("1")
+	conflict := other
+	conflict.ID = "receipt-conflict"
+	conflict.PeakVRAMMB++
+	e.Receipts = append(e.Receipts, other, conflict)
+	if _, err := PlanEngine(i, e, nil, now); !errors.Is(err, ErrInvalidIntent) {
+		t.Fatalf("conflicting private receipts must fail before publication: %v", err)
+	}
+}
+
+func TestPlanEngineRequiresUnambiguousArtifactAndCUDAFacts(t *testing.T) {
+	for _, mutate := range []struct {
+		name  string
+		apply func(*models.NodeFacts)
+	}{
+		{"same path with different tool version", func(n *models.NodeFacts) {
+			other := n.Tools[0]
+			other.Version = "other"
+			n.Tools = append(n.Tools, other)
+		}},
+		{"same path with different weights", func(n *models.NodeFacts) {
+			other := n.DiskWeights[0]
+			other.Bytes++
+			n.DiskWeights = append(n.DiskWeights, other)
+		}},
+		{"same mount with network volume", func(n *models.NodeFacts) {
+			n.Resources.Volumes = append(n.Resources.Volumes, models.Volume{Mount: "/models", Kind: "network"})
+		}},
+		{"network mount shadows named root", func(n *models.NodeFacts) {
+			n.Resources.Volumes = append(n.Resources.Volumes, models.Volume{Mount: "/models", Kind: "network"})
+			n.Resources.Volumes[0].Mount = "/"
+			n.DiskWeights[0].Volume = "/"
+		}},
+		{"repo directory reported as GGUF", func(n *models.NodeFacts) {
+			n.DiskWeights[0].Source = "hf-hub"
+		}},
+		{"unindexed matching device", func(n *models.NodeFacts) {
+			other := n.Resources.GPUs[0]
+			other.Index = nil
+			n.Resources.GPUs = append(n.Resources.GPUs, other)
+		}},
+		{"second NVIDIA device has no fingerprint", func(n *models.NodeFacts) {
+			n.Resources.GPUs[1].DeviceFingerprint = ""
+		}},
+	} {
+		t.Run(mutate.name, func(t *testing.T) {
+			i, e, s, now := enginePlanFixture(t)
+			e.Receipts = e.Receipts[:1]
+			if mutate.name == "network mount shadows named root" {
+				e.Receipts[0].Artifact.Volume = "/"
+			}
+			mutate.apply(&s.Nodes[0])
+			plan, err := PlanEngine(i, e, s, now)
+			if err != nil || plan.Selected != nil || plan.Candidates[0].Status != engineUnknown {
+				t.Fatalf("ambiguous evidence accepted: %+v, %v", plan, err)
+			}
+		})
+	}
+}
+
+func TestPlanEngineVerifiesBudgetBeyondWeights(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	e.Receipts = e.Receipts[1:]
+	e.Receipts[0].PeakRAMMB = 1024
+	plan, err := PlanEngine(i, e, s, now)
+	if err != nil || plan.Selected != nil || !strings.Contains(plan.Candidates[0].Reason, "KV cache") {
+		t.Fatalf("weights-only budget accepted: %+v, %v", plan, err)
+	}
+}

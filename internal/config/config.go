@@ -34,17 +34,19 @@ type NodeEndpoint struct {
 // stable_id is an optional operator seed used for locality/dedupe only; it
 // does not override observed node identity.
 type NodeConfig struct {
-	Name              string         `json:"name" yaml:"name"`
-	Hostname          string         `json:"hostname" yaml:"hostname"`
-	Endpoints         []NodeEndpoint `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
-	StableID          string         `json:"stable_id,omitempty" yaml:"stable_id,omitempty"`
-	SSHUser           string         `json:"ssh_user" yaml:"ssh_user"`
-	Role              string         `json:"role,omitempty" yaml:"role,omitempty"`
-	SSHPort           int            `json:"ssh_port,omitempty" yaml:"ssh_port,omitempty"`
-	TimeoutSec        int            `json:"timeout_sec,omitempty" yaml:"timeout_sec,omitempty"`
-	DialTimeoutSec    int            `json:"dial_timeout_sec,omitempty" yaml:"dial_timeout_sec,omitempty"`
-	CollectTimeoutSec int            `json:"collect_timeout_sec,omitempty" yaml:"collect_timeout_sec,omitempty"`
-	SystemReserveMB   int64          `json:"system_reserve_mb,omitempty" yaml:"system_reserve_mb,omitempty"`
+	// ReservationNameClaims are held by discovery for the current sweep.
+	ReservationNameClaims map[string]string `json:"-" yaml:"-"`
+	Name                  string            `json:"name" yaml:"name"`
+	Hostname              string            `json:"hostname" yaml:"hostname"`
+	Endpoints             []NodeEndpoint    `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
+	StableID              string            `json:"stable_id,omitempty" yaml:"stable_id,omitempty"`
+	SSHUser               string            `json:"ssh_user" yaml:"ssh_user"`
+	Role                  string            `json:"role,omitempty" yaml:"role,omitempty"`
+	SSHPort               int               `json:"ssh_port,omitempty" yaml:"ssh_port,omitempty"`
+	TimeoutSec            int               `json:"timeout_sec,omitempty" yaml:"timeout_sec,omitempty"`
+	DialTimeoutSec        int               `json:"dial_timeout_sec,omitempty" yaml:"dial_timeout_sec,omitempty"`
+	CollectTimeoutSec     int               `json:"collect_timeout_sec,omitempty" yaml:"collect_timeout_sec,omitempty"`
+	SystemReserveMB       int64             `json:"system_reserve_mb,omitempty" yaml:"system_reserve_mb,omitempty"`
 
 	// Labels are operator-declared capability tags (e.g. "egress=lan-only",
 	// "role=builder"). They are Assigned state — config truth, not observed

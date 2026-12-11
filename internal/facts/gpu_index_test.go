@@ -1,13 +1,16 @@
 package facts
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 func TestParseNvidiaSMIOutput_FourColumnsRecordIndex(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, 24564, 20000\n1, NVIDIA GeForce RTX 3080, 10240, 0\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("got %d gpus, want 2", len(gpus))
 	}
@@ -30,7 +33,7 @@ func TestParseNvidiaSMIOutput_NonIntegerIndexDropsRow(t *testing.T) {
 	// memory.total but numeric memory.free → kept with VRAMMB=0 and
 	// VRAMFreeMeasured=true (only memory.free decides the flag).
 	input := "nope, NVIDIA GeForce RTX 4090, 24564, 20000\n0, NVIDIA GeForce RTX 3080, not-a-number, 10\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 1 {
 		t.Fatalf("got %d gpus, want 1 (only the valid-index row)", len(gpus))
 	}
@@ -49,11 +52,11 @@ func TestParseNvidiaSMIOutput_NonIntegerIndexDropsRow(t *testing.T) {
 }
 
 func TestParseNvidiaSMIOutput_LegacyWidthsLeaveIndexNil(t *testing.T) {
-	three := parseNvidiaSMIOutput("NVIDIA GeForce RTX 4090, 24564, 20480")
+	three := parseNvidiaSMIOutput(nil, "NVIDIA GeForce RTX 4090, 24564, 20480")
 	if len(three) != 1 || three[0].Index != nil || three[0].IndexSource != "" || three[0].VRAMFreeMB != 20480 || !three[0].VRAMFreeMeasured {
 		t.Fatalf("three-column = %+v", three)
 	}
-	two := parseNvidiaSMIOutput("NVIDIA GeForce RTX 4090, 24564")
+	two := parseNvidiaSMIOutput(nil, "NVIDIA GeForce RTX 4090, 24564")
 	if len(two) != 1 || two[0].Index != nil || two[0].IndexSource != "" || two[0].VRAMFreeMeasured || two[0].VRAMMB != 24564 {
 		t.Fatalf("two-column = %+v", two)
 	}
@@ -61,7 +64,7 @@ func TestParseNvidiaSMIOutput_LegacyWidthsLeaveIndexNil(t *testing.T) {
 
 func TestParseNvidiaSMIOutput_NATotalMemoryKeepsRow(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, [N/A], 20000\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 1 {
 		t.Fatalf("got %d gpus, want 1", len(gpus))
 	}
@@ -85,7 +88,7 @@ func TestParseNvidiaSMIOutput_NATotalMemoryKeepsRow(t *testing.T) {
 
 func TestParseNvidiaSMIOutput_NAFreeMemoryKeepsRow(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, 24564, [N/A]\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 1 {
 		t.Fatalf("got %d gpus, want 1", len(gpus))
 	}
@@ -103,7 +106,7 @@ func TestParseNvidiaSMIOutput_NAFreeMemoryKeepsRow(t *testing.T) {
 
 func TestParseNvidiaSMIOutput_BothNAMemoryKeepsRow(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, [N/A], [N/A]\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 1 {
 		t.Fatalf("got %d gpus, want 1", len(gpus))
 	}
@@ -124,7 +127,7 @@ func TestParseNvidiaSMIOutput_BothNAMemoryKeepsRow(t *testing.T) {
 
 func TestParseNvidiaSMIOutput_MixedNumericAndNARows(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, 24564, 20000\n1, NVIDIA GeForce RTX 3080, [N/A], [N/A]\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("got %d gpus, want 2", len(gpus))
 	}
@@ -141,7 +144,7 @@ func TestParseNvidiaSMIOutput_MixedNumericAndNARows(t *testing.T) {
 
 func TestParseNvidiaSMIOutput_NumericRowsStillWork(t *testing.T) {
 	input := "0, NVIDIA GeForce RTX 4090, 24564, 20000\n1, NVIDIA GeForce RTX 3080, 10240, 0\n"
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("got %d gpus, want 2", len(gpus))
 	}
@@ -161,11 +164,31 @@ func TestMetalAndLspciLeaveGPUIndexNil(t *testing.T) {
 		}
 	}
 	lspci := "NVIDIA Corporation GA102 [GeForce RTX 3090]"
-	gpu := parseNvidiaSMIOutput(lspci)
+	gpu := parseNvidiaSMIOutput(nil, lspci)
 	if len(gpu) != 1 || gpu[0].Index != nil || gpu[0].IndexSource != "" {
 		t.Fatalf("lspci-shaped line = %+v", gpu)
 	}
 	if strings.Contains(lspci, ", ") {
 		t.Fatal("fixture accidentally looks like nvidia-smi csv")
+	}
+}
+
+func TestGPUFingerprintDoesNotDependOnIndexOrExposeUUID(t *testing.T) {
+	const uuid = "GPU-01234567-89ab-cdef-abcd-ef0123456789"
+	a := models.NewNodeIdentity("target-a", "fixture")
+	b := models.NewNodeIdentity("target-b", "fixture")
+	first := parseGPUCollectOutput(a, "3, NVIDIA Example, 24564, 20000, "+uuid)
+	next := parseNvidiaSMIOutput(a, "0, NVIDIA Example, 24564, 18000, "+uuid)
+	other := parseGPUCollectOutput(b, "0, NVIDIA Example, 24564, 18000, "+uuid)
+	if len(first) != 1 || len(next) != 1 || len(other) != 1 {
+		t.Fatalf("GPU rows dropped: %v, %v, %v", first, next, other)
+	}
+	if got := first[0].DeviceFingerprint; !strings.HasPrefix(got, "sha256:") || got != next[0].DeviceFingerprint ||
+		got == other[0].DeviceFingerprint || next[0].VRAMFreeMB != 18000 {
+		t.Fatalf("invalid scoped GPU observation: %v, %v, %v", first, next, other)
+	}
+	data, err := json.Marshal(next)
+	if err != nil || strings.Contains(string(data), uuid) {
+		t.Fatalf("raw identifier escaped collection: %q, %v", data, err)
 	}
 }

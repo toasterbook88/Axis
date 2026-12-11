@@ -60,14 +60,15 @@ const (
 // Index is set only when a collector parsed an nvidia-smi index. Nil means
 // the row had no index fact (legacy csv, Metal, or lspci).
 type GPUInfo struct {
-	Vendor           string   `json:"vendor" yaml:"vendor"`                                             // apple, nvidia, amd, intel, unknown
-	Model            string   `json:"model" yaml:"model"`                                               // e.g. "Apple M3 Pro", "NVIDIA GeForce RTX 4090"
-	Index            *int     `json:"index,omitempty" yaml:"index,omitempty"`                           // nvidia-smi index; nil when the collector did not record one
-	IndexSource      string   `json:"index_source,omitempty" yaml:"index_source,omitempty"`             // "nvidia-smi" when Index was parsed from that query
-	VRAMMB           int      `json:"vram_mb,omitempty" yaml:"vram_mb,omitempty"`                       // 0 means unknown or unified
-	VRAMFreeMB       int      `json:"vram_free_mb,omitempty" yaml:"vram_free_mb,omitempty"`             // measured free VRAM; valid when VRAMFreeMeasured is true or VRAMFreeMB > 0
-	VRAMFreeMeasured bool     `json:"vram_free_measured,omitempty" yaml:"vram_free_measured,omitempty"` // true when VRAMFreeMB was explicitly measured (even if 0 MB free)
-	Capabilities     []string `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`             // metal, cuda, rocm, vulkan
+	Vendor            string   `json:"vendor" yaml:"vendor"`                                             // apple, nvidia, amd, intel, unknown
+	Model             string   `json:"model" yaml:"model"`                                               // e.g. "Apple M3 Pro", "NVIDIA GeForce RTX 4090"
+	Index             *int     `json:"index,omitempty" yaml:"index,omitempty"`                           // nvidia-smi index; nil when the collector did not record one
+	DeviceFingerprint string   `json:"device_fingerprint,omitempty" yaml:"device_fingerprint,omitempty"` // scoped NVIDIA device identity
+	IndexSource       string   `json:"index_source,omitempty" yaml:"index_source,omitempty"`             // "nvidia-smi" when Index was parsed from that query
+	VRAMMB            int      `json:"vram_mb,omitempty" yaml:"vram_mb,omitempty"`                       // 0 means unknown or unified
+	VRAMFreeMB        int      `json:"vram_free_mb,omitempty" yaml:"vram_free_mb,omitempty"`             // measured free VRAM; valid when VRAMFreeMeasured is true or VRAMFreeMB > 0
+	VRAMFreeMeasured  bool     `json:"vram_free_measured,omitempty" yaml:"vram_free_measured,omitempty"` // true when VRAMFreeMB was explicitly measured (even if 0 MB free)
+	Capabilities      []string `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`             // metal, cuda, rocm, vulkan
 }
 
 // GPUName returns the model string for display purposes.
@@ -284,17 +285,20 @@ type NodeFacts struct {
 	// reach this node (e.g. via concurrent TCP pinging of its Addresses).
 	// This allows "SDN-lite" routing over the fastest link (like a GbE switch)
 	// while maintaining the logical SSHTarget for SSH identity/auth checks.
-	ResolvedDialTarget string           `json:"resolved_dial_target,omitempty" yaml:"resolved_dial_target,omitempty"`
-	Identity           *NodeIdentity    `json:"identity,omitempty" yaml:"identity,omitempty"`
-	OS                 string           `json:"os,omitempty" yaml:"os,omitempty"`                 // darwin, linux
-	OSVersion          string           `json:"os_version,omitempty" yaml:"os_version,omitempty"` // e.g. 26.4, 6.1.0
-	Arch               string           `json:"arch,omitempty" yaml:"arch,omitempty"`
-	Resources          *Resources       `json:"resources,omitempty" yaml:"resources,omitempty"`
-	Addresses          []NetworkAddress `json:"addresses,omitempty" yaml:"addresses,omitempty"`
-	Tools              []ToolInfo       `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Ollama             *OllamaInfo      `json:"ollama,omitempty" yaml:"ollama,omitempty"`
-	ResidentModels     []ResidentModel  `json:"resident_models,omitempty" yaml:"resident_models,omitempty"`
-	LocalEndpoints     *LocalEndpoints  `json:"local_endpoints,omitempty" yaml:"local_endpoints,omitempty"`
+	ResolvedDialTarget    string            `json:"resolved_dial_target,omitempty" yaml:"resolved_dial_target,omitempty"`
+	ReservationNameClaims map[string]string `json:"-" yaml:"-"`
+	// ReservationTargetID binds a name to a physical identity before discovery deduplication.
+	ReservationTargetID string           `json:"reservation_target_id,omitempty" yaml:"reservation_target_id,omitempty"`
+	Identity            *NodeIdentity    `json:"identity,omitempty" yaml:"identity,omitempty"`
+	OS                  string           `json:"os,omitempty" yaml:"os,omitempty"`                 // darwin, linux
+	OSVersion           string           `json:"os_version,omitempty" yaml:"os_version,omitempty"` // e.g. 26.4, 6.1.0
+	Arch                string           `json:"arch,omitempty" yaml:"arch,omitempty"`
+	Resources           *Resources       `json:"resources,omitempty" yaml:"resources,omitempty"`
+	Addresses           []NetworkAddress `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+	Tools               []ToolInfo       `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Ollama              *OllamaInfo      `json:"ollama,omitempty" yaml:"ollama,omitempty"`
+	ResidentModels      []ResidentModel  `json:"resident_models,omitempty" yaml:"resident_models,omitempty"`
+	LocalEndpoints      *LocalEndpoints  `json:"local_endpoints,omitempty" yaml:"local_endpoints,omitempty"`
 	// DiskWeights: weight files/trees on local volumes, not loaded. Truncated = the scan hit its budget.
 	DiskWeights          []DiskWeight               `json:"disk_weights,omitempty" yaml:"disk_weights,omitempty"`
 	DiskWeightsTruncated bool                       `json:"disk_weights_truncated,omitempty" yaml:"disk_weights_truncated,omitempty"`
@@ -427,10 +431,24 @@ type PublicationFactsEvidence struct {
 // PublicationLedgerEvidence identifies the reservation authority used by the
 // publication. Digest is a SHA-256 hash of the canonical active-entry set.
 type PublicationLedgerEvidence struct {
-	Available  bool   `json:"available" yaml:"available"`
-	Digest     string `json:"digest,omitempty" yaml:"digest,omitempty"`
-	EntryCount int    `json:"entry_count" yaml:"entry_count"`
-	Warning    string `json:"warning,omitempty" yaml:"warning,omitempty"`
+	Available  bool                  `json:"available" yaml:"available"`
+	Digest     string                `json:"digest,omitempty" yaml:"digest,omitempty"`
+	EntryCount int                   `json:"entry_count" yaml:"entry_count"`
+	Warning    string                `json:"warning,omitempty" yaml:"warning,omitempty"`
+	Admission  *PublicationAdmission `json:"admission,omitempty" yaml:"admission,omitempty"`
+}
+
+// PublicationAdmission contains committed capacity by physical target, with
+// no credit for a caller's parent reservation.
+type PublicationAdmission struct {
+	ReservationNames []string                           `json:"-" yaml:"-"`
+	Digest           string                             `json:"digest" yaml:"digest"`
+	Nodes            map[string]NodeAdmissionCommitment `json:"nodes" yaml:"nodes"`
+}
+
+type NodeAdmissionCommitment struct {
+	RAMMB  int64 `json:"ram_mb" yaml:"ram_mb"`
+	VRAMMB int64 `json:"vram_mb" yaml:"vram_mb"`
 }
 
 // PublicationStateEvidence identifies the legacy state input used for
@@ -446,14 +464,16 @@ type PublicationStateEvidence struct {
 // ClusterSnapshot is the principal output of AXIS: a compact structured
 // summary of cluster state for consumption by frontier models and operators.
 type ClusterSnapshot struct {
-	Timestamp   time.Time            `json:"timestamp" yaml:"timestamp"`
-	Status      SnapshotStatus       `json:"status" yaml:"status"`
-	Nodes       []NodeFacts          `json:"nodes" yaml:"nodes"`
-	Summary     ClusterSummary       `json:"summary" yaml:"summary"`
-	Warnings    []Warning            `json:"warnings,omitempty" yaml:"warnings,omitempty"`
-	Freshness   *DiscoveryFreshness  `json:"freshness,omitempty" yaml:"freshness,omitempty"`
-	Publication *PublicationEnvelope `json:"publication,omitempty" yaml:"publication,omitempty"`
-	Vantage     *VantageInfo         `json:"vantage,omitempty" yaml:"vantage,omitempty"`
+	// ReservationTargets is the internal current name map from before deduplication.
+	ReservationTargets map[string]string    `json:"-" yaml:"-"`
+	Timestamp          time.Time            `json:"timestamp" yaml:"timestamp"`
+	Status             SnapshotStatus       `json:"status" yaml:"status"`
+	Nodes              []NodeFacts          `json:"nodes" yaml:"nodes"`
+	Summary            ClusterSummary       `json:"summary" yaml:"summary"`
+	Warnings           []Warning            `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	Freshness          *DiscoveryFreshness  `json:"freshness,omitempty" yaml:"freshness,omitempty"`
+	Publication        *PublicationEnvelope `json:"publication,omitempty" yaml:"publication,omitempty"`
+	Vantage            *VantageInfo         `json:"vantage,omitempty" yaml:"vantage,omitempty"`
 }
 
 // VantageInfo identifies the node that performed discovery for a snapshot.

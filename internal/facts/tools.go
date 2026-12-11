@@ -425,6 +425,25 @@ type toolDef struct {
 	name       string
 	class      models.ToolClass
 	versionCmd string // command to get version, empty if none
+	// versionLine, when set, means the tool prints its version on stderr
+	// among other lines: the output is read with stderr merged and only the
+	// first line starting with this prefix is parsed.
+	versionLine string
+}
+
+// llamaVersionLine is the prefix of the line llama.cpp's --version prints on
+// stderr, after any backend loading lines.
+const llamaVersionLine = "version:"
+
+// selectVersionLine returns the first line of out that starts with prefix,
+// or "" when none does.
+func selectVersionLine(out, prefix string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	return ""
 }
 
 // defaultToolDefs returns the tightly scoped set of tools to detect in Phase 1.
@@ -439,8 +458,8 @@ func defaultToolDefs() []toolDef {
 		{name: "ollama", class: models.ToolClassAICLI, versionCmd: "ollama --version"},
 		{name: "mlx_lm", class: models.ToolClassAICLI, versionCmd: "mlx_lm --help"},
 		{name: "mlx_lm.server", class: models.ToolClassAICLI, versionCmd: "mlx_lm.server --help"},
-		{name: "llama-cli", class: models.ToolClassAICLI, versionCmd: "llama-cli --version"},
-		{name: "llama-server", class: models.ToolClassAICLI, versionCmd: "llama-server --version"},
+		{name: "llama-cli", class: models.ToolClassAICLI, versionCmd: "llama-cli --version", versionLine: llamaVersionLine},
+		{name: "llama-server", class: models.ToolClassAICLI, versionCmd: "llama-server --version", versionLine: llamaVersionLine},
 		{name: "node", class: models.ToolClassRuntime, versionCmd: "node --version"},
 		{name: "swift", class: models.ToolClassBuild, versionCmd: "swift --version"},
 		{name: "cargo", class: models.ToolClassBuild, versionCmd: "cargo --version"},
@@ -468,7 +487,12 @@ func DiscoverTools(ctx context.Context) []models.ToolInfo {
 
 		if td.versionCmd != "" {
 			parts := strings.Fields(td.versionCmd)
-			if out, err := runToolVersionCommand(ctx, parts[0], parts[1:]...).Output(); err == nil {
+			cmd := runToolVersionCommand(ctx, parts[0], parts[1:]...)
+			if td.versionLine != "" {
+				if out, err := cmd.CombinedOutput(); err == nil {
+					ti.Version = parseVersionString(selectVersionLine(string(out), td.versionLine))
+				}
+			} else if out, err := cmd.Output(); err == nil {
 				ti.Version = parseVersionString(string(out))
 			}
 		}

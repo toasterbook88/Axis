@@ -157,6 +157,8 @@ Exit codes (`cmd/axis/exit.go`): 0 `ExitOK` · 1 `ExitErrGeneric` · 2 `ExitErrC
 - `~/.axis/nodes.yaml`: `name`, `hostname`, `ssh_user` required; optional `role`, `ssh_port`, `timeout_sec`,
   `stable_id`, `discovery.*`. Unknown keys are rejected.
 - `~/.axis/ai.yaml`: optional inference backends and roles (`docs/runbooks/ai-config.md`).
+- `~/.axis/engine-evidence.json`: owner-only operator evidence for `axis model plan --intent`.
+  Intent planning reads this file, an explicit intent and the local daemon publication.
 - State under `~/.axis/` (owner-only `0700`/`0600`): `state.json`, `skills.json`, `snapshot.json`,
   `ledger.json`, `events*.jsonl`, `logs/task-*.log`, `logs/agent-*.jsonl`, `*-history.json`.
   Corrupt `state.json` and `skills.json` files are quarantined to `.corrupt-*` and surfaced as warnings.

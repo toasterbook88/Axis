@@ -335,6 +335,22 @@ func registerRoutesSource(mux *http.ServeMux, cache snapshotCache, authn apiAuth
 			writeError(w, http.StatusServiceUnavailable, "snapshot cache unavailable")
 			return
 		}
+		if r.URL.Query().Get("intent") == "engine-selection" {
+			provider, ok := cache.(interface {
+				EngineIntentMeta() (daemon.EngineIntentMetadata, error)
+			})
+			if !ok {
+				writeError(w, http.StatusServiceUnavailable, "engine intent metadata unavailable")
+				return
+			}
+			meta, err := provider.EngineIntentMeta()
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, meta)
+			return
+		}
 		writeJSON(w, http.StatusOK, cache.Meta())
 	}, authn))
 

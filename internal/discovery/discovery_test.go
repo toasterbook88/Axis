@@ -13,6 +13,7 @@ import (
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/facts"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/snapshot"
 )
 
 func TestOrderedNodesSortsDeterministically(t *testing.T) {
@@ -1142,4 +1143,84 @@ func TestBeaconSenderDeliversEverySend(t *testing.T) {
 			t.Fatalf("receive %d: got %q, %v; want %q", i, buf[:n], err, payload)
 		}
 	}
+}
+
+func TestDiscoveryPreservesConflictingNameClaimsForAdmission(t *testing.T) {
+	defer stubDiscoveryIsLocalConfig(t, func(config.NodeConfig) bool { return false })()
+	defer stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
+			return &models.NodeFacts{
+				Name: nc.Name, Identity: models.NewNodeIdentity("target-a", "fixture"),
+				Status: models.StatusComplete,
+			}, nil
+		})
+	})()
+	cfg := &config.Config{Nodes: []config.NodeConfig{{Name: "shared", StableID: "target-a", Hostname: "node.example.invalid"}}}
+	seed := []config.NodeConfig{{Name: "shared", StableID: "target-b", Hostname: "other.example.invalid"}}
+	nodes := DiscoverSeeded(t.Context(), cfg, seed)
+	if len(nodes) != 1 || nodes[0].Identity.StableID != "target-a" {
+		t.Fatalf("discovery lost the configured target: %+v", nodes)
+	}
+	if claim, exists := nodes[0].ReservationNameClaims["shared"]; !exists || claim != "" {
+		t.Fatalf("discovery discarded the competing name claim: %+v", nodes)
+	}
+}
+
+func TestBeaconRegistryRetainsUnexpiredConflict(t *testing.T) {
+	registry := NewBeaconRegistry()
+	registry.UpdateFromBeacon(Beacon{Name: "shared", StableID: "target-a"})
+	registry.UpdateFromBeacon(Beacon{Name: "shared", StableID: "target-b"})
+	nodes := registry.Snapshot()
+	if len(nodes) != 1 {
+		t.Fatalf("unexpected registry routes: %+v", nodes)
+	}
+	if claim, exists := nodes[0].ReservationNameClaims["shared"]; !exists || claim != "" {
+		t.Fatalf("beacon registry dropped the unexpired conflicting claim: %+v", nodes)
+	}
+	for claim := range registry.claims {
+		if claim.stableID == "target-a" {
+			registry.claims[claim] = time.Now().Add(-time.Second)
+		}
+	}
+	nodes = registry.Snapshot()
+	if len(nodes) != 1 || nodes[0].ReservationNameClaims["shared"] != "target-b" {
+		t.Fatalf("expired claim still blocks the current owner: %+v", nodes)
+	}
+}
+
+func TestDiscoverKeepsAlternateAliasClaimsAcrossStableIdentityMerge(t *testing.T) {
+	cfg := &config.Config{
+		Nodes:     []config.NodeConfig{{Name: "primary", StableID: "target-a", Role: "worker", Hostname: "one.example.invalid"}},
+		Discovery: &config.DiscoveryConfig{Enabled: true},
+	}
+	first := config.NodeConfig{Name: "shared", StableID: "target-a", Hostname: "one.example.invalid"}
+	second := config.NodeConfig{Name: "shared", StableID: "target-b", Hostname: "two.example.invalid"}
+	defer stubDiscoveryIsLocalConfig(t, func(config.NodeConfig) bool { return false })()
+	defer stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
+			return &models.NodeFacts{
+				Name: nc.Name, Role: nc.Role, Status: models.StatusComplete,
+				Identity: models.NewNodeIdentity(nc.StableID, "fixture"),
+			}, nil
+		})
+	})()
+	assertConflict := func(nodes []models.NodeFacts) {
+		t.Helper()
+		built := snapshot.Build(nodes)
+		target, exists := built.ReservationTargets["shared"]
+		if len(nodes) != 2 || !exists || target != "" || built.ReservationTargets["primary"] != "target-a" {
+			t.Fatalf("suppressed alias claim escaped admission: %+v; nodes=%+v", built.ReservationTargets, nodes)
+		}
+	}
+
+	assertConflict(DiscoverSeeded(t.Context(), cfg, []config.NodeConfig{first, second}))
+	defer stubDiscoveryStartUDP(t, func(_ context.Context, _ *config.Config, discovered map[string]config.NodeConfig, lock *sync.Mutex) {
+		lock.Lock()
+		defer lock.Unlock()
+		for _, candidate := range []config.NodeConfig{first, second} {
+			mergeBeaconNode(discovered, Beacon{Name: candidate.Name, StableID: candidate.StableID, IP: candidate.Hostname})
+		}
+	})()
+	defer stubDiscoveryBeaconWait(t, func(context.Context, time.Duration) bool { return true })()
+	assertConflict(Discover(t.Context(), cfg))
 }

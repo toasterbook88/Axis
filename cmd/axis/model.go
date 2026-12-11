@@ -77,18 +77,31 @@ func modelCmd() *cobra.Command {
 }
 
 func modelPlanCmd() *cobra.Command {
-	var cacheAddr, format, writeProfile string
+	var cacheAddr, format, writeProfile, intentPath string
 	var port int
 	var live bool
 	cmd := &cobra.Command{
-		Use:          "plan <spec|weights>",
+		Use:          "plan <spec|weights> | --intent <file>",
 		Short:        "Dry-run evaluation of cluster nodes for model placement",
-		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
-		PreRunE:      validateOutputFormat(&format, "text", "json", "yaml"),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if isEngineIntentPlan(cmd) {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			if isEngineIntentPlan(cmd) {
+				return validateEngineIntentFlags(cmd, &format)
+			}
+			return validateOutputFormat(&format, "text", "json", "yaml")(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 45*time.Second)
 			defer cancel()
+			if isEngineIntentPlan(cmd) {
+				return runEngineIntentPlan(ctx, cmd, intentPath, time.Now().UTC())
+			}
 			return runModelPlan(ctx, cmd, args[0], port, live, cacheAddr, format)
 		},
 	}
@@ -97,6 +110,7 @@ func modelPlanCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&live, "live", false, "Bypass daemon cache and perform live fleet discovery")
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: text, json, or yaml")
 	cmd.Flags().StringVar(&writeProfile, "write-profile", "", "Write the selected axis.model-run/v1 profile to this path")
+	cmd.Flags().StringVar(&intentPath, "intent", "", "Plan an approved model intent from the local daemon publication and private evidence")
 	return cmd
 }
 

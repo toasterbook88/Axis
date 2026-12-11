@@ -5,6 +5,7 @@ package snapshot
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -18,6 +19,21 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 	var deduped []models.NodeFacts
 	seenStableID := make(map[string]bool)
 	seenName := make(map[string]bool)
+	targets := make(map[string]string)
+	for _, n := range nodes {
+		target := ""
+		if n.Identity != nil && n.Status == models.StatusComplete {
+			target = models.NormalizeStableID(n.Identity.StableID)
+		}
+		models.MergeReservationNameClaim(targets, n.Name, target)
+	}
+	for _, n := range nodes {
+		for name, claimed := range n.ReservationNameClaims {
+			if _, observed := targets[name]; observed {
+				models.MergeReservationNameClaim(targets, name, claimed)
+			}
+		}
+	}
 
 	// Pass 1: Config nodes win.
 	for _, n := range nodes {
@@ -52,9 +68,10 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 	}
 
 	snap := &models.ClusterSnapshot{
-		Timestamp: time.Now().UTC(),
-		Status:    models.SnapshotHealthy,
-		Nodes:     deduped,
+		Timestamp:          time.Now().UTC(),
+		Status:             models.SnapshotHealthy,
+		Nodes:              deduped,
+		ReservationTargets: targets,
 	}
 
 	var totalRAM, freeRAM int64
@@ -63,6 +80,7 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 	for i := range deduped {
 		deduped[i].NetworkClass = classifyNetwork(&deduped[i])
 		n := &deduped[i]
+		n.ReservationTargetID = targets[strings.ToLower(n.Name)]
 		n.PopulateMemoryMetrics()
 
 		// Count reachable and aggregate resources

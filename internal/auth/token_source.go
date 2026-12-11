@@ -322,3 +322,12 @@ func (f *FileToken) pollLocked() {
 	f.cur.Store(&token)
 	f.log().Info("api token reloaded", "path", f.path)
 }
+
+// ReadExistingToken reads the configured token without creating or rotating it.
+func ReadExistingToken() (string, error) {
+	if token := os.Getenv("AXIS_API_TOKEN"); token != "" {
+		return token, nil
+	}
+	_, token, err := readTokenFile(TokenPath())
+	return token, err
+}
