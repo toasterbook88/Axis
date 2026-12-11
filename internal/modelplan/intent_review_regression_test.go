@@ -41,6 +41,11 @@ func TestIntentRequiresExplicitCapabilities(t *testing.T) {
 	if !errors.Is(err, ErrInvalidIntent) {
 		t.Fatalf("missing required_capabilities: status=%q err=%v", plan.Status, err)
 	}
+	intent.RequiredCapabilities = []string{}
+	plan, err = PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || plan.Status != engineQualified {
+		t.Fatalf("explicit empty required_capabilities: status=%q err=%v", plan.Status, err)
+	}
 }
 
 func TestIntentRejectsConflictingContentForOnePath(t *testing.T) {
@@ -70,5 +75,10 @@ func TestIntentUsesLowerCurrentDeviceReadingAcrossProfiles(t *testing.T) {
 	plan, err := PlanEngine(intent, evidence, snapshot, now)
 	if err != nil || plan.Selected != nil {
 		t.Fatalf("newer 4000 MB reading for device did not prevent selection: status=%s selected=%+v error=%v", plan.Status, plan.Selected, err)
+	}
+	evidence.Receipts[1].ExpiresAt = now.Add(-time.Nanosecond)
+	plan, err = PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || plan.Selected == nil || plan.Selected.ReceiptID != old.ID {
+		t.Fatalf("expired device reading affected current selection: %+v, %v", plan.Selected, err)
 	}
 }
