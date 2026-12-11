@@ -192,22 +192,22 @@ func TestManagedAdmissionNeedsWriterFenceAndCurrentBoundCapacity(t *testing.T) {
 func TestManagedGrantRecoversSameReceiptAfterUncertainWrite(t *testing.T) {
 	a, b := managedLedgers(t)
 	claim := testManagedClaim("once", deviceA, 1200, 1000)
-	write := writeLedgerFile
+	write := writeManagedLedger
 	if err := a.LockFile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.UnlockFile)
-	writeLedgerFile = func(path string, data []byte) error {
-		if err := write(path, data); err != nil {
+	writeManagedLedger = func(store *ManagedLedger, root *os.Root, data []byte) error {
+		if err := write(store, root, data); err != nil {
 			return err
 		}
 		return errors.New("outcome unavailable after rename")
 	}
-	t.Cleanup(func() { writeLedgerFile = write })
+	t.Cleanup(func() { writeManagedLedger = write })
 	if _, err := a.ReserveManaged(t.Context(), claim, fixedObservation(t)); err == nil {
 		t.Fatal("uncertain write reported success")
 	}
-	writeLedgerFile = write
+	writeManagedLedger = write
 	if _, err := a.Reserve(Entry{ID: "ordinary", Node: managedNode, RAMMB: 100}); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +220,39 @@ func TestManagedGrantRecoversSameReceiptAfterUncertainWrite(t *testing.T) {
 	changed.VRAMMB++
 	if _, err := a.ReserveManaged(t.Context(), changed, fixedObservation(t)); err == nil {
 		t.Fatal("different resource request reused the operation ID")
+	}
+}
+
+func TestManagedGrantRejectsReplacedWriterLock(t *testing.T) {
+	ledger, _ := managedLedgers(t)
+	before := readLedgerBytes(t)
+	store, err := BindManagedLedger(Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := Path() + ".lock"
+	probe := admissionProbe(func(ctx context.Context, path string, claim ManagedClaim) (ManagedObservation, error) {
+		observed, err := fixedObservation(t).AdmissionForClaim(ctx, path, claim)
+		if err != nil {
+			return observed, err
+		}
+		if err := os.Rename(lock, lock+".previous"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return observed, nil
+	})
+	claim := testManagedClaim("lock-swap", deviceA, 1200, 1000)
+	if _, err := ledger.ReserveManagedAt(t.Context(), store, claim, probe); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("managed grant accepted a replacement writer lock: %v", err)
+	}
+	if _, err := store.ReadEntries(); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("bound hold read accepted a replacement writer lock: %v", err)
+	}
+	if !bytes.Equal(before, readLedgerBytes(t)) {
+		t.Fatal("ledger was modified after the lock was replaced")
 	}
 }
 

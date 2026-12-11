@@ -15,6 +15,9 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 	if ledger == nil || authority == nil {
 		return nil, reservation.ErrManagedHold
 	}
+	if err := p.ledger.Check(); err != nil {
+		return nil, err
+	}
 	req, verified, err := p.verify(req)
 	if err != nil {
 		return nil, err
@@ -35,7 +38,7 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 	}
 	claim := p.reservationClaim(verified, record.Receipt)
 	if record.ReservationIntentID != "" {
-		entry, err := readCapacityReceipt(claim)
+		entry, err := p.readCapacityReceipt(claim)
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +73,7 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 	} else if err := persist.SyncParentStrict(p.path); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
-	entry, err := ledger.ReserveManaged(ctx, claim, authority)
+	entry, err := ledger.ReserveManagedAt(ctx, p.ledger, claim, authority)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +102,8 @@ func (p *Preparer) recordCapacity(state journal, record preparedRecord, entry *r
 	return entry, nil
 }
 
-func readCapacityReceipt(claim reservation.ManagedClaim) (*reservation.Entry, error) {
-	entries, err := reservation.ReadDiskEntries()
+func (p *Preparer) readCapacityReceipt(claim reservation.ManagedClaim) (*reservation.Entry, error) {
+	entries, err := p.ledger.ReadEntries()
 	if err != nil {
 		return nil, fmt.Errorf("%w: read managed capacity: %w", ErrJournal, err)
 	}
@@ -111,9 +114,6 @@ func readCapacityReceipt(claim reservation.ManagedClaim) (*reservation.Entry, er
 		if entry.Managed.Owner != claim.Owner || entry.TargetStableID != claim.TargetStableID ||
 			entry.Managed.DeviceFingerprint != claim.DeviceFingerprint || entry.RAMMB != claim.RAMMB || entry.VRAMMB != claim.VRAMMB {
 			return nil, fmt.Errorf("%w: committed managed capacity differs from the approved claim", ErrJournal)
-		}
-		if err := persist.SyncParentStrict(reservation.Path()); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrJournal, err)
 		}
 		return entry, nil
 	}

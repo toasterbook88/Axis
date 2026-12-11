@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
-	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/repairs"
 )
 
@@ -267,36 +266,67 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
 		return nil, ErrManagedHold
 	}
-	return l.reserve(context.Background(), req, time.Time{}, nil)
+	return l.reserve(context.Background(), Path(), req, time.Time{}, nil, nil)
 }
 
-func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Time, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
+func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBefore time.Time,
+	store *ManagedLedger, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
+	var root *os.Root
+	if store != nil {
+		var err error
+		root, err = store.open()
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+	}
 	wasLocked := l.lockFile != nil
+	if store == nil && wasLocked && l.lockFile.Name() != path+".lock" {
+		return nil, fmt.Errorf("reservation: existing lock belongs to another ledger")
+	}
 	if !wasLocked {
 		lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if err := l.lockFileLocked(lockCtx); err != nil {
+		var err error
+		if store != nil {
+			err = l.lockManagedStore(lockCtx, store, root)
+		} else {
+			err = l.lockFileAtLocked(lockCtx, path)
+		}
+		if err != nil {
 			return nil, err
 		}
 		defer l.unlockFileLocked()
 	}
-	if err := l.reloadLocked(); err != nil {
-		return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
-	}
 	var observation ManagedObservation
-	if managedAdmission != nil {
+	if store == nil {
+		if err := l.reloadAtLocked(path); err != nil {
+			return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
+		}
+	} else {
+		if err := store.verifyHeldLock(l.lockFile); err != nil {
+			return nil, err
+		}
 		// An absent, ambiguous or historic unbound commitment cannot serve as
 		// an empty pool. Read the same committed ledger under the writer lock.
-		if _, err := ReadAdmission(); err != nil {
+		data, err := store.read(root)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
 		}
-		var err error
+		entries, err := decodeAdmissionEntries(data)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
+		}
+		l.replaceEntriesLocked(entries)
 		observation, err = managedAdmission(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
+		}
+		if err := store.Check(); err != nil {
+			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -442,16 +472,22 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		return result, err
 	}
 	if replay {
-		if err := persist.SyncParentStrict(Path()); err != nil {
+		if err := store.sync(root); err != nil {
 			return nil, fmt.Errorf("reservation: sync managed hold: %w", err)
 		}
 		return result, nil
 	}
 
 	// An unwritten lease would vanish at the next reload while its task runs.
-	writeErr := l.writeSnapshot(snap)
-	if writeErr == nil && managedAdmission != nil {
-		writeErr = persist.SyncParentStrict(Path())
+	var writeErr error
+	if store == nil {
+		writeErr = l.writeSnapshotAt(path, snap)
+	} else {
+		var data []byte
+		data, writeErr = encodeLedgerSnapshot(snap)
+		if writeErr == nil {
+			writeErr = writeManagedLedger(store, root, data)
+		}
 	}
 	if writeErr != nil {
 		l.mu.Lock()

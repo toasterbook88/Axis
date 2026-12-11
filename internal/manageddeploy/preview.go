@@ -12,11 +12,11 @@ import (
 // ReadManifestPreview reads explicitly supplied inputs for operator review.
 // These inputs do not establish the target helper's local trust configuration.
 func ReadManifestPreview(planPath, targetPath string) (ManifestPreview, error) {
-	plan, err := readPreviewInput(planPath, maxPlanBytes)
+	plan, err := readBoundedInput(planPath, maxPlanBytes)
 	if err != nil {
 		return ManifestPreview{}, fmt.Errorf("read engine plan: %w", err)
 	}
-	data, err := readPreviewInput(targetPath, maxApproval)
+	data, err := readBoundedInput(targetPath, maxApproval)
 	if err != nil {
 		return ManifestPreview{}, fmt.Errorf("read manifest target: %w", err)
 	}
@@ -27,7 +27,7 @@ func ReadManifestPreview(planPath, targetPath string) (ManifestPreview, error) {
 	return PreviewManifest(plan, target)
 }
 
-func readPreviewInput(path string, limit int64) ([]byte, error) {
+func readBoundedInput(path string, limit int64) ([]byte, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err

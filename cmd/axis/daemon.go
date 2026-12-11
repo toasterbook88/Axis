@@ -59,6 +59,13 @@ func daemonCmd() *cobra.Command {
 					Kind:    "daemon_version",
 					Message: "daemon metadata is missing version information; restart axis serve from current main",
 				})
+			case meta.LedgerUnavailable:
+				status = "ledger-unavailable"
+				ok = false
+				warnings = append(warnings, machineWarning{
+					Kind:    "reservation_ledger",
+					Message: "daemon could not load the reservation ledger; restore ledger availability and refresh",
+				})
 			case !meta.Ready:
 				status = "unavailable"
 				ok = false
@@ -595,14 +602,14 @@ func spawnFreshDaemon(listenAddr string) (int, error) {
 // A daemon waiting for a restart to apply nodes.yaml mesh settings is never
 // "current": axis daemon restart is the fix those warnings print.
 func daemonIsServing(meta daemon.Metadata, wantVersion string) bool {
-	return meta.Version == wantVersion && meta.Ready && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
+	return meta.Version == wantVersion && meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
 }
 
 // daemonIsStartingUp reports whether metadata describes wantVersion in a
 // transient not-yet-ready state, as opposed to a daemon that is wrong-version,
 // stale, or reporting an error. Only this state earns a grace period.
 func daemonIsStartingUp(meta daemon.Metadata, wantVersion string) bool {
-	return meta.Version == wantVersion && !meta.Ready && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
+	return meta.Version == wantVersion && !meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
 }
 
 // awaitDaemonServing polls until the daemon reports it is serving current, the

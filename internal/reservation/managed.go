@@ -73,7 +73,16 @@ type ManagedAdmission interface {
 // same transaction used by ordinary reservations. The caller must own the
 // current deployment fence for the entire call.
 func (l *Ledger) ReserveManaged(ctx context.Context, claim ManagedClaim, authority ManagedAdmission) (*Entry, error) {
-	if authority == nil || !validOwner(claim.Owner) || !canonicalTarget(claim.TargetStableID) || claim.DispatchBefore.IsZero() ||
+	store, err := BindManagedLedger(Path())
+	if err != nil {
+		return nil, err
+	}
+	return l.ReserveManagedAt(ctx, store, claim, authority)
+}
+
+// ReserveManagedAt uses one qualified ledger and lock for the whole transaction.
+func (l *Ledger) ReserveManagedAt(ctx context.Context, store *ManagedLedger, claim ManagedClaim, authority ManagedAdmission) (*Entry, error) {
+	if store == nil || authority == nil || !validOwner(claim.Owner) || !canonicalTarget(claim.TargetStableID) || claim.DispatchBefore.IsZero() ||
 		(claim.DeviceFingerprint != "" && !validFingerprint(claim.DeviceFingerprint)) ||
 		claim.VRAMMB < 0 || (claim.VRAMMB > 0) != (claim.DeviceFingerprint != "") {
 		return nil, ErrManagedHold
@@ -81,8 +90,8 @@ func (l *Ledger) ReserveManaged(ctx context.Context, claim ManagedClaim, authori
 	entry := Entry{ID: claim.Owner.ReservationID(), Node: claim.Node, TargetStableID: claim.TargetStableID,
 		OwnerExecID: claim.Owner.OperationID, OwnerSurface: "managed-deployment", RAMMB: claim.RAMMB, VRAMMB: claim.VRAMMB,
 		Managed: ManagedHold{Owner: claim.Owner, DeviceFingerprint: claim.DeviceFingerprint}}
-	return l.reserve(ctx, entry, claim.DispatchBefore, func(ctx context.Context) (ManagedObservation, error) {
-		return authority.AdmissionForClaim(ctx, Path(), claim)
+	return l.reserve(ctx, store.path, entry, claim.DispatchBefore, store, func(ctx context.Context) (ManagedObservation, error) {
+		return authority.AdmissionForClaim(ctx, store.path, claim)
 	})
 }
 

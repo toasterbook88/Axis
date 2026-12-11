@@ -45,6 +45,7 @@ type AdmissionPolicy struct {
 // prepared receipt describes a claim only. It cannot authorize dispatch.
 type Preparer struct {
 	path      string
+	ledger    *reservation.ManagedLedger
 	target    Target
 	gatewayID string
 	operator  ed25519.PublicKey
@@ -83,7 +84,7 @@ type journal struct {
 // NewPreparer takes its trust roots and journal directory from the target
 // service configuration. The directory must already be private and controlled
 // by that service. No part of the directory or gateway comes from the request.
-func NewPreparer(directory string, target Target, gatewayID string, operator ed25519.PublicKey, gateway GatewayAdmission, policy AdmissionPolicy) (*Preparer, error) {
+func NewPreparer(directory, ledgerPath string, target Target, gatewayID string, operator ed25519.PublicKey, gateway GatewayAdmission, policy AdmissionPolicy) (*Preparer, error) {
 	if !validTarget(target) || !validID(gatewayID) || len(operator) != ed25519.PublicKeySize ||
 		!validDigest(policy.ApprovedDigest) || policy.MaxPlanAge <= 0 {
 		return nil, fmt.Errorf("%w: invalid local target, gateway, operator key or approval policy", ErrApproval)
@@ -97,7 +98,11 @@ func NewPreparer(directory string, target Target, gatewayID string, operator ed2
 	if err := checkJournalDirectory(directory); err != nil {
 		return nil, err
 	}
-	return &Preparer{path: filepath.Join(directory, "operations.json"), target: target, gatewayID: gatewayID,
+	ledger, err := reservation.BindManagedLedger(ledgerPath)
+	if err != nil {
+		return nil, err
+	}
+	return &Preparer{path: filepath.Join(directory, "operations.json"), ledger: ledger, target: target, gatewayID: gatewayID,
 		operator: append(ed25519.PublicKey(nil), operator...), gateway: gateway, policy: policy, now: time.Now}, nil
 }
 
@@ -158,6 +163,9 @@ func (p *Preparer) claim(ctx context.Context, verified verifiedRequest, req Requ
 	}
 	if !qualifiedGateway {
 		return Prepared{}, nil
+	}
+	if err := p.ledger.Check(); err != nil {
+		return Prepared{}, err
 	}
 	receipt := Prepared{OperationID: d.OperationID, DeploymentID: d.DeploymentID,
 		Generation: *d.ExpectedGeneration + 1, DecisionHash: hash, ClaimedAt: now}

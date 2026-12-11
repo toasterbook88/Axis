@@ -110,7 +110,12 @@ func ledgerRecords(data []byte, strictLegacy bool) (json.RawMessage, bool, error
 // ReadDiskEntries reads the last committed ledger without creating a lock or
 // reclaiming reservations. It is suitable for diagnostic snapshots.
 func ReadDiskEntries() ([]*Entry, error) {
-	data, err := readCommittedLedger()
+	return ReadDiskEntriesAt(Path())
+}
+
+// ReadDiskEntriesAt reads a ledger at an already qualified physical path.
+func ReadDiskEntriesAt(path string) ([]*Entry, error) {
+	data, err := readCommittedLedger(path)
 	if err != nil {
 		return nil, err
 	}
@@ -126,10 +131,14 @@ func (l *Ledger) LockFile(ctx context.Context) error {
 }
 
 func (l *Ledger) lockFileLocked(ctx context.Context) error {
+	return l.lockFileAtLocked(ctx, Path())
+}
+
+func (l *Ledger) lockFileAtLocked(ctx context.Context, ledgerPath string) error {
 	if l.lockFile != nil {
 		return nil
 	}
-	path := Path() + ".lock"
+	path := ledgerPath + ".lock"
 	if err := persist.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("creating config directory for lock: %w", err)
 	}
@@ -137,7 +146,10 @@ func (l *Ledger) lockFileLocked(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening lock file: %w", err)
 	}
+	return l.takeFileLock(ctx, f)
+}
 
+func (l *Ledger) takeFileLock(ctx context.Context, f *os.File) error {
 	start := time.Now()
 	timeout := 500 * time.Millisecond
 	for {
@@ -147,7 +159,7 @@ func (l *Ledger) lockFileLocked(ctx context.Context) error {
 				return err
 			}
 		}
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
 		}
@@ -209,6 +221,11 @@ func (l *Ledger) Load() error {
 	if err != nil {
 		return fmt.Errorf("decode reservation ledger %s: %w", path, err)
 	}
+	l.replaceEntriesLocked(entries)
+	return nil
+}
+
+func (l *Ledger) replaceEntriesLocked(entries []*Entry) {
 
 	l.mu.Lock()
 	l.entries = make(map[string]*Entry)
@@ -236,7 +253,6 @@ func (l *Ledger) Load() error {
 		}
 	}
 
-	return nil
 }
 
 // reloadLocked replaces the in-memory entries with the ledger file. The
@@ -244,7 +260,10 @@ func (l *Ledger) Load() error {
 // since this ledger last read; writing a stale copy would drop its leases or
 // bring back ones it released. A missing file leaves memory as it is.
 func (l *Ledger) reloadLocked() error {
-	path := Path()
+	return l.reloadAtLocked(Path())
+}
+
+func (l *Ledger) reloadAtLocked(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -374,17 +393,27 @@ func (l *Ledger) snapshotEntriesLocked() []*Entry {
 // be called with the file lock held (fileMu) but WITHOUT l.mu, so the marshal
 // and write never block in-memory readers.
 func (l *Ledger) writeSnapshot(entries []*Entry) error {
-	path := Path()
+	return l.writeSnapshotAt(Path(), entries)
+}
+
+func (l *Ledger) writeSnapshotAt(path string, entries []*Entry) error {
 	if err := persist.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	data, err := encodeLedgerSnapshot(entries)
+	if err != nil {
+		return err
+	}
+	return writeLedgerFile(path, data)
+}
 
+func encodeLedgerSnapshot(entries []*Entry) ([]byte, error) {
 	var representation any = diskFormat{Entries: entries}
 	for _, entry := range entries {
 		if entry.Managed != (ManagedHold{}) {
 			for _, record := range entries {
 				if !boundEntry(*record) || (strings.HasPrefix(record.ID, managedIDPrefix) && !validManagedEntry(*record)) {
-					return fmt.Errorf("%w: invalid entry in managed ledger", ErrManagedHold)
+					return nil, fmt.Errorf("%w: invalid entry in managed ledger", ErrManagedHold)
 				}
 			}
 			representation = managedDiskFormat{Schema: managedLedgerSchema, Entries: managedDiskEntries{Records: entries}}
@@ -393,10 +422,10 @@ func (l *Ledger) writeSnapshot(entries []*Entry) error {
 	}
 	data, err := json.MarshalIndent(representation, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, managed := representation.(managedDiskFormat); managed && len(data) > maxAdmissionLedgerBytes {
-		return fmt.Errorf("%w: managed ledger would exceed admission read limit", ErrManagedHold)
+		return nil, fmt.Errorf("%w: managed ledger would exceed admission read limit", ErrManagedHold)
 	}
-	return writeLedgerFile(path, data)
+	return data, nil
 }
