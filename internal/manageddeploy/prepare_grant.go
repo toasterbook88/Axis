@@ -59,8 +59,29 @@ type prepareGrantRecord struct {
 // another handler for longer than this.
 var prepareOwnerCallTimeout = 15 * time.Second
 
-func (p *Preparer) ownerCall(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, prepareOwnerCallTimeout)
+// boundedOwnerCall runs one owner call under prepareOwnerCallTimeout and
+// returns at the deadline even when the owner ignores its context. A reply
+// that arrives later is discarded, so it can neither hold the journal lock
+// nor drive a commit; the record stays open for an exact retry.
+func boundedOwnerCall[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	callCtx, cancel := context.WithTimeout(ctx, prepareOwnerCallTimeout)
+	defer cancel()
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := call(callCtx)
+		done <- result{value, err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-callCtx.Done():
+		var zero T
+		return zero, callCtx.Err()
+	}
 }
 
 type prepareGrantAuthority struct {
@@ -203,9 +224,10 @@ func (p *Preparer) prepareUnderGrant(ctx context.Context, v verifiedRequest, req
 		}
 	}
 	if record.Closure == nil {
-		callCtx, cancel := p.ownerCall(ctx)
-		closure, err := p.grants.owner.FinishPrepare(callCtx, copyPrepareIntent(intent), *record.Outcome)
-		cancel()
+		outcome := *record.Outcome
+		closure, err := boundedOwnerCall(ctx, func(callCtx context.Context) (PrepareClosure, error) {
+			return p.grants.owner.FinishPrepare(callCtx, copyPrepareIntent(intent), outcome)
+		})
 		if err != nil {
 			return Prepared{}, fmt.Errorf("%w: %w", ErrGateway, err)
 		}
@@ -248,7 +270,41 @@ func (p *Preparer) recordPrepareIntent(state *journal, intent PrepareGrantIntent
 		state.PrepareGrants = make(map[string]prepareGrantRecord)
 	}
 	state.PrepareGrants[intent.OperationID] = prepareGrantRecord{Request: req, Intent: intent, StoreIdentity: p.grants.store.owners[0].identity()}
+	if err := reservePrepareResolution(*state); err != nil {
+		delete(state.PrepareGrants, intent.OperationID)
+		return err
+	}
 	return p.writeJournal(*state)
+}
+
+// prepareResolutionSlack bounds the outcome, closure and operation receipt a
+// prepare record still needs beyond a second copy of its request.
+const prepareResolutionSlack = 16 << 10
+
+// reservePrepareResolution admits a journal only if every open prepare record
+// can still be resolved within the bound store limit. A successful outcome
+// writes the request again as the operation record, so each open record
+// reserves its encoded request plus a fixed slack until its closure.
+func reservePrepareResolution(state journal) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrJournal, err)
+	}
+	need := len(data)
+	for _, record := range state.PrepareGrants {
+		if record.Closure != nil {
+			continue
+		}
+		request, err := json.Marshal(record.Request)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrJournal, err)
+		}
+		need += len(request) + prepareResolutionSlack
+	}
+	if need > maxReplacementStoreBytes {
+		return fmt.Errorf("%w: journal has no room to resolve another prepare", ErrJournal)
+	}
+	return nil
 }
 
 func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, record *prepareGrantRecord, v verifiedRequest) error {
@@ -256,9 +312,9 @@ func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, reco
 	outcome := PrepareOutcome{IntentID: intent.ID}
 	fresh := p.checkFresh(v, p.now())
 	if fresh == nil {
-		callCtx, cancel := p.ownerCall(ctx)
-		grant, err := p.grants.owner.HoldPrepare(callCtx, copyPrepareIntent(intent))
-		cancel()
+		grant, err := boundedOwnerCall(ctx, func(callCtx context.Context) (PrepareGrant, error) {
+			return p.grants.owner.HoldPrepare(callCtx, copyPrepareIntent(intent))
+		})
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrGateway, err)
 		}
