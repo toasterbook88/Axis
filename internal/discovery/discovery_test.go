@@ -917,9 +917,8 @@ func TestKernelRouteSourceIsUsableWhenPresent(t *testing.T) {
 		t.Skip("no IPv4 default route")
 	}
 	if !beaconIPv4Usable(ip) {
-		t.Fatalf("kernel route source %s is not a beacon candidate", ip)
+		t.Fatal("kernel route source is not a beacon candidate")
 	}
-	t.Logf("kernel route source %s", ip)
 }
 
 func TestLocalIPKeepsSoleHostRoute(t *testing.T) {
@@ -1098,5 +1097,49 @@ func TestDiscoverCopiesSystemReserveIntoFacts(t *testing.T) {
 	}
 	if got := n.ReservableRAM(); got != 16384-4096 {
 		t.Fatalf("ReservableRAM() = %d, want total - system_reserve_mb = %d", got, 16384-4096)
+	}
+}
+
+// The broadcaster must not pin the source address chosen when its socket was
+// opened: after DHCP renewal or an interface change that address can vanish
+// and every later beacon would be dropped. An unconnected wildcard socket lets
+// the kernel choose the current source on each send.
+func TestBeaconSenderIsUnconnectedAndWildcardBound(t *testing.T) {
+	conn, err := openBeaconSender()
+	if err != nil {
+		t.Fatalf("open beacon sender: %v", err)
+	}
+	defer conn.Close()
+	if remote := conn.RemoteAddr(); remote != nil {
+		t.Fatalf("beacon sender is connected to %v; each send must choose its own source", remote)
+	}
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || !local.IP.IsUnspecified() {
+		t.Fatalf("beacon sender is bound to a specific address; want the wildcard")
+	}
+}
+
+func TestBeaconSenderDeliversEverySend(t *testing.T) {
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	conn, err := openBeaconSender()
+	if err != nil {
+		t.Fatalf("open beacon sender: %v", err)
+	}
+	defer conn.Close()
+	to := listener.LocalAddr().(*net.UDPAddr)
+	for i, payload := range []string{"first", "second"} {
+		if err := sendBeaconPacket(conn, []byte(payload), to); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		_ = listener.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 64)
+		n, _, err := listener.ReadFromUDP(buf)
+		if err != nil || string(buf[:n]) != payload {
+			t.Fatalf("receive %d: got %q, %v; want %q", i, buf[:n], err, payload)
+		}
 	}
 }

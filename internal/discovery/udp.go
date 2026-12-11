@@ -145,7 +145,7 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 	}
 
 	go func() {
-		conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4bcast, Port: port})
+		conn, err := openBeaconSender()
 		if err != nil {
 			return
 		}
@@ -166,10 +166,24 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 				if err != nil {
 					continue
 				}
-				_, _ = conn.Write(data)
+				_ = sendBeaconPacket(conn, data, &net.UDPAddr{IP: net.IPv4bcast, Port: port})
 			}
 		}
 	}()
+}
+
+// openBeaconSender opens the socket the broadcaster writes beacons through.
+// It is unconnected and bound to the wildcard address, so the kernel picks
+// the current source address on every send instead of pinning the one that
+// existed when the socket opened. Go enables SO_BROADCAST on UDP sockets.
+func openBeaconSender() (*net.UDPConn, error) {
+	return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+}
+
+// sendBeaconPacket writes one beacon datagram to the given destination.
+func sendBeaconPacket(conn *net.UDPConn, data []byte, to *net.UDPAddr) error {
+	_, err := conn.WriteToUDP(data, to)
+	return err
 }
 
 // ListenUDPShared binds a UDP port with SO_REUSEADDR and SO_REUSEPORT so the
