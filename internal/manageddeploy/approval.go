@@ -222,12 +222,28 @@ type verifiedRequest struct {
 }
 
 func verifyRequest(req Request, key ed25519.PublicKey, target Target, gatewayID string) (verifiedRequest, error) {
+	if !validSignature(req, key) {
+		return verifiedRequest{}, fmt.Errorf("%w: detached signature", ErrApproval)
+	}
+	v, err := decodeApplyRequest(req)
+	if err != nil {
+		return verifiedRequest{}, err
+	}
+	if v.decision.Target != target || v.decision.Routes.GatewayID != gatewayID {
+		return verifiedRequest{}, fmt.Errorf("%w: target or gateway scope", ErrApproval)
+	}
+	return v, nil
+}
+
+// decodeApplyRequest correlates the decision with the supplied plan. Admission
+// separately verifies the signature and the target's configured trust roots.
+func decodeApplyRequest(req Request) (verifiedRequest, error) {
 	var decision Decision
-	if !validSignature(req, key) || persist.DecodeStrictJSON(req.Decision, &decision) != nil {
-		return verifiedRequest{}, fmt.Errorf("%w: detached signature or decision encoding", ErrApproval)
+	if persist.DecodeStrictJSON(req.Decision, &decision) != nil {
+		return verifiedRequest{}, fmt.Errorf("%w: decision encoding", ErrApproval)
 	}
 	if decision.Schema != ApprovalSchema || decision.Action != "apply" || !validOperationID(decision.DeploymentID) || !validOperationID(decision.OperationID) ||
-		decision.Target != target || decision.Routes.GatewayID != gatewayID || !validRoutes(decision.Routes) ||
+		!validRoutes(decision.Routes) ||
 		decision.ExpectedGeneration == nil || *decision.ExpectedGeneration == math.MaxUint64 ||
 		decision.IssuedAt.IsZero() || !decision.IssuedAt.Before(decision.ExpiresAt) ||
 		(decision.Recovery != "none" && decision.Recovery != "restore-prior-within-approval") {
@@ -241,7 +257,7 @@ func verifyRequest(req Request, key ed25519.PublicKey, target Target, gatewayID 
 		(plan.Status == "canary-only" && decision.Routes.Mode != "canary") {
 		return verifiedRequest{}, fmt.Errorf("%w: plan identity, chronology or route scope", ErrApproval)
 	}
-	manifest, err := projectManifest(plan, target)
+	manifest, err := projectManifest(plan, decision.Target)
 	if err != nil {
 		return verifiedRequest{}, err
 	}

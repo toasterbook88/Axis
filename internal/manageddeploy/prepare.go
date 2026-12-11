@@ -240,16 +240,28 @@ func (p *Preparer) writeJournal(state journal) error {
 }
 
 func (p *Preparer) readJournal() (journal, error) {
-	var state journal
+	data, err := p.readJournalBytes()
+	if err != nil {
+		return journal{}, err
+	}
+	return p.decodeJournal(data)
+}
+
+func (p *Preparer) readJournalBytes() ([]byte, error) {
 	// Require explicit journal provisioning. A lost journal must never be
 	// interpreted as a new target with no prior operations.
 	if err := checkPrivate(p.path, false, false); err != nil {
-		return state, err
+		return nil, err
 	}
 	data, err := os.ReadFile(p.path)
 	if err != nil {
-		return state, fmt.Errorf("%w: %w", ErrJournal, err)
+		return nil, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
+	return data, nil
+}
+
+func (p *Preparer) decodeJournal(data []byte) (journal, error) {
+	var state journal
 	if persist.DecodeStrictJSON(data, &state) != nil || state.Schema != journalSchema || state.Target != p.target ||
 		state.GatewayID != p.gatewayID || state.Operations == nil {
 		return state, fmt.Errorf("%w: invalid operation record format", ErrJournal)
