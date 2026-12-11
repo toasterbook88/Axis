@@ -149,18 +149,29 @@ func LoadEvictionReceipt(receiptID string) (*EvictionReceipt, error) {
 // summed nvidia-smi memory.used, in MiB.
 func BuildEvictShellScript(targets []EvictTarget, mode EvictMode) string {
 	var sb strings.Builder
+	sb.WriteString(LegacyOwnershipGuard)
 	var pids []string
-	for _, t := range targets {
+	for i, t := range targets {
 		if t.PID > 0 {
 			pids = append(pids, strconv.Itoa(t.PID))
+			sb.WriteString(fmt.Sprintf("_axis_pid_is_unmanaged %d || :; ", t.PID))
 		}
 		sb.WriteString(evictIdentityGuard(t))
+		sb.WriteString(legacyUnitPreflight(i, t.SupervisorType, t.SupervisorUnit))
+		if unit := strings.TrimSpace(t.SupervisorUnit); mode == EvictModeForce && unit != "" && LegacySystemdScope(t.SupervisorType) != "" {
+			// The receipt must name exactly the binding that will be masked.
+			sb.WriteString("test \"$_axis_native_id\" = " + shellQuote(unit) + " || _axis_unknown_owner; ")
+		}
 	}
 	if mode != EvictModeFreeze {
 		sb.WriteString("if command -v nvidia-smi >/dev/null 2>&1; then _axis_vram_pre=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | awk '{s+=$1} END {print s+0}'); fi; ")
 	}
-	for _, t := range targets {
-		sb.WriteString(evictSupervisorAction(t, mode))
+	for i, t := range targets {
+		if t.PID > 0 {
+			sb.WriteString(fmt.Sprintf("_axis_pid_is_unmanaged %d || :; ", t.PID))
+			sb.WriteString(evictIdentityGuard(t))
+		}
+		sb.WriteString(evictSupervisorAction(i, t, mode))
 	}
 	if mode == EvictModeFreeze {
 		sb.WriteString("echo '" + EvictMarkerOk + ":freeze'")
@@ -193,35 +204,38 @@ func evictIdentityGuard(t EvictTarget) string {
 	return sb.String()
 }
 
-func evictSupervisorAction(t EvictTarget, mode EvictMode) string {
+func legacyUnitPreflight(index int, supervisor, unit string) string {
+	check := LegacyUnitCheck(supervisor, unit)
+	if strings.TrimSpace(unit) == "" || LegacySystemdScope(supervisor) == "" {
+		return check
+	}
+	return check + fmt.Sprintf("_axis_unit_%d=$_axis_native_id; ", index)
+}
+
+// LegacyUnitRecheck requires a checked canonical ID to retain its identity.
+func LegacyUnitRecheck(scope, unitArg string) string {
+	return "_axis_resolve_legacy_unit " + scope + " " + unitArg + "; " +
+		"test \"$_axis_native_id\" = " + unitArg + " || _axis_unknown_owner; "
+}
+
+func evictSupervisorAction(index int, t EvictTarget, mode EvictMode) string {
 	var sb strings.Builder
-	unit := strings.TrimSpace(t.SupervisorUnit)
-	if unit != "" {
+	scope := LegacySystemdScope(t.SupervisorType)
+	if scope != "" && strings.TrimSpace(t.SupervisorUnit) != "" {
+		unitArg := fmt.Sprintf("\"$_axis_unit_%d\"", index)
+		sb.WriteString(LegacyUnitRecheck(scope, unitArg))
+		action := "stop"
 		switch mode {
 		case EvictModeFreeze:
-			if t.SupervisorType == "systemd-user" {
-				sb.WriteString(fmt.Sprintf("systemctl --user freeze %s 2>/dev/null || true; ", shellQuote(unit)))
-			} else if t.SupervisorType == "systemd-system" {
-				sb.WriteString(fmt.Sprintf("systemctl freeze %s 2>/dev/null || true; ", shellQuote(unit)))
-			}
+			action = "freeze"
 		case EvictModeForce:
-			// Runtime mask dies on reboot. A persistent mask would still
-			// block the unit after the emergency is over.
-			if t.SupervisorType == "systemd-user" {
-				sb.WriteString(fmt.Sprintf("systemctl --user mask --runtime %s 2>/dev/null || true; ", shellQuote(unit)))
-			} else if t.SupervisorType == "systemd-system" {
-				sb.WriteString(fmt.Sprintf("systemctl mask --runtime %s 2>/dev/null || true; ", shellQuote(unit)))
-			}
-		default:
-			if t.SupervisorType == "systemd-user" {
-				sb.WriteString(fmt.Sprintf("systemctl --user stop %s 2>/dev/null || true; ", shellQuote(unit)))
-			} else if t.SupervisorType == "systemd-system" {
-				sb.WriteString(fmt.Sprintf("systemctl stop %s 2>/dev/null || true; ", shellQuote(unit)))
-			}
+			// Runtime masks live only until reboot.
+			action = "mask --runtime"
 		}
+		sb.WriteString("systemctl " + scope + " " + action + " -- " + unitArg + " 2>/dev/null || true; ")
 	}
 	if mode != EvictModeFreeze && t.PID > 0 {
-		sb.WriteString(fmt.Sprintf("kill -KILL %d 2>/dev/null || true; ", t.PID))
+		sb.WriteString(fmt.Sprintf("if _axis_pid_is_unmanaged %d; then kill -KILL %d 2>/dev/null || true; fi; ", t.PID, t.PID))
 	}
 	return sb.String()
 }
@@ -250,10 +264,15 @@ func evictWaitAndMarker(pids []string) string {
 			"_axis_delta=$((_axis_vram_pre - _axis_vram_post)); "+
 			"echo '"+EvictMarkerOk+":measured:'\"$_axis_delta\"; "+
 			"else "+
+			"_axis_gone=0; _axis_attempt=0; "+
+			"while [ \"$_axis_attempt\" -lt 30 ]; do _axis_active=0; "+
 			"for _p in %s; do _axis_note=$(kill -0 \"$_p\" 2>&1); _rc=$?; "+
-			"if [ \"$_rc\" -eq 0 ]; then echo \"evict timed out: pid $_p still running\" >&2; exit 1; fi; "+
-			"case \"$_axis_note\" in *[Pp]ermitted*|*[Pp]ermission*) echo \"evict cannot confirm pid $_p is gone\" >&2; exit 1;; esac; "+
+			"if [ \"$_rc\" -eq 0 ]; then _axis_active=1; "+
+			"else case \"$_axis_note\" in *[Pp]ermitted*|*[Pp]ermission*) echo \"evict cannot confirm pid $_p is gone\" >&2; exit 1;; esac; fi; "+
 			"done; "+
+			"if [ \"$_axis_active\" = 0 ]; then _axis_gone=1; break; fi; "+
+			"sleep 0.1 || break; _axis_attempt=$((_axis_attempt + 1)); done; "+
+			"if [ \"$_axis_gone\" != 1 ]; then echo 'evict timed out: targeted pid still running' >&2; exit 1; fi; "+
 			"echo '"+EvictMarkerOk+":unmeasured'; fi; ",
 		pidList, pidList,
 	)
@@ -262,24 +281,35 @@ func evictWaitAndMarker(pids []string) string {
 // BuildResumeShellScript generates a shell script that starts supervisor units or unfreezes services.
 func BuildResumeShellScript(receipt EvictionReceipt) string {
 	var sb strings.Builder
-	for _, inst := range receipt.EvictedInstances {
-		unit := strings.TrimSpace(inst.SupervisorUnit)
-		if unit != "" {
-			if receipt.Mode == string(EvictModeForce) {
-				if inst.SupervisorType == "systemd-user" {
-					sb.WriteString(fmt.Sprintf("systemctl --user unmask --runtime %s 2>/dev/null || true; ", shellQuote(unit)))
-				} else if inst.SupervisorType == "systemd-system" {
-					sb.WriteString(fmt.Sprintf("systemctl unmask --runtime %s 2>/dev/null || true; ", shellQuote(unit)))
-				}
-			}
-			if inst.SupervisorType == "systemd-user" {
-				sb.WriteString(fmt.Sprintf("systemctl --user unfreeze %s 2>/dev/null || true; ", shellQuote(unit)))
-				sb.WriteString(fmt.Sprintf("systemctl --user start %s 2>/dev/null || true; ", shellQuote(unit)))
-			} else if inst.SupervisorType == "systemd-system" {
-				sb.WriteString(fmt.Sprintf("systemctl unfreeze %s 2>/dev/null || true; ", shellQuote(unit)))
-				sb.WriteString(fmt.Sprintf("systemctl start %s 2>/dev/null || true; ", shellQuote(unit)))
-			}
+	sb.WriteString(LegacyOwnershipGuard)
+	force := receipt.Mode == string(EvictModeForce)
+	if force {
+		sb.WriteString(legacyRuntimeMaskGuard)
+	}
+	for i, inst := range receipt.EvictedInstances {
+		sb.WriteString(legacyUnitPreflight(i, inst.SupervisorType, inst.SupervisorUnit))
+		scope := LegacySystemdScope(inst.SupervisorType)
+		if force && scope != "" && strings.TrimSpace(inst.SupervisorUnit) != "" {
+			unitArg := fmt.Sprintf("\"$_axis_unit_%d\"", i)
+			sb.WriteString("_axis_mask_requires_clearance " + scope + " " + unitArg + " || :; ")
 		}
+	}
+	for i, inst := range receipt.EvictedInstances {
+		scope := LegacySystemdScope(inst.SupervisorType)
+		if scope == "" || strings.TrimSpace(inst.SupervisorUnit) == "" {
+			continue
+		}
+		unitArg := fmt.Sprintf("\"$_axis_unit_%d\"", i)
+		sb.WriteString(LegacyUnitRecheck(scope, unitArg))
+		if force {
+			sb.WriteString("if _axis_mask_requires_clearance " + scope + " " + unitArg + "; then ")
+			sb.WriteString("systemctl " + scope + " unmask --runtime -- " + unitArg + " || _axis_unknown_owner; ")
+			sb.WriteString(LegacyUnitRecheck(scope, unitArg))
+			sb.WriteString("if _axis_mask_requires_clearance " + scope + " " + unitArg + "; then _axis_unknown_owner; fi; fi; ")
+		}
+		sb.WriteString("systemctl " + scope + " unfreeze -- " + unitArg + " 2>/dev/null || true; ")
+		sb.WriteString(LegacyUnitRecheck(scope, unitArg))
+		sb.WriteString("systemctl " + scope + " start -- " + unitArg + " 2>/dev/null || true; ")
 	}
 	sb.WriteString("echo '" + EvictMarkerOk + "'")
 	return sb.String()

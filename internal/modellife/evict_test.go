@@ -2,7 +2,6 @@ package modellife
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,10 +31,10 @@ func TestBuildEvictShellScriptGeneratesSupervisorCommands(t *testing.T) {
 	}
 
 	script := BuildEvictShellScript(targets, EvictModeStop)
-	if !strings.Contains(script, "systemctl --user stop 'llama-27b.service'") {
+	if !strings.Contains(script, `systemctl --user stop -- "$_axis_unit_0"`) {
 		t.Errorf("expected systemctl --user stop, got: %s", script)
 	}
-	if !strings.Contains(script, "systemctl stop 'llama-7b.service'") {
+	if !strings.Contains(script, `systemctl --system stop -- "$_axis_unit_1"`) {
 		t.Errorf("expected systemctl stop, got: %s", script)
 	}
 	if !strings.Contains(script, "kill -KILL 4242") || !strings.Contains(script, "kill -KILL 4243") {
@@ -61,7 +60,7 @@ func TestBuildEvictShellScriptFreezeMode(t *testing.T) {
 	}
 
 	script := BuildEvictShellScript(targets, EvictModeFreeze)
-	if !strings.Contains(script, "systemctl --user freeze 'llama-27b.service'") {
+	if !strings.Contains(script, `systemctl --user freeze -- "$_axis_unit_0"`) {
 		t.Errorf("expected systemctl --user freeze, got: %s", script)
 	}
 	if strings.Contains(script, "kill -KILL") {
@@ -88,8 +87,8 @@ func TestBuildEvictShellScriptForceMasksRuntimeThenKills(t *testing.T) {
 	}
 
 	script := BuildEvictShellScript(targets, EvictModeForce)
-	userMask := "systemctl --user mask --runtime 'llama-27b.service'"
-	systemMask := "systemctl mask --runtime 'llama-7b.service'"
+	userMask := `systemctl --user mask --runtime -- "$_axis_unit_0"`
+	systemMask := `systemctl --system mask --runtime -- "$_axis_unit_1"`
 	if !strings.Contains(script, userMask) {
 		t.Errorf("expected user runtime mask, got: %s", script)
 	}
@@ -112,7 +111,7 @@ func TestBuildEvictShellScriptForceMasksRuntimeThenKills(t *testing.T) {
 	}
 
 	freezeScript := BuildEvictShellScript(targets[:1], EvictModeFreeze)
-	if !strings.Contains(freezeScript, "systemctl --user freeze 'llama-27b.service'") || strings.Contains(freezeScript, "kill -KILL") {
+	if !strings.Contains(freezeScript, `systemctl --user freeze -- "$_axis_unit_0"`) || strings.Contains(freezeScript, "kill -KILL") {
 		t.Errorf("freeze mode changed, got: %s", freezeScript)
 	}
 
@@ -123,12 +122,12 @@ func TestBuildEvictShellScriptForceMasksRuntimeThenKills(t *testing.T) {
 			{SupervisorType: "systemd-system", SupervisorUnit: "llama-7b.service"},
 		},
 	})
-	userUnmask := "systemctl --user unmask --runtime 'llama-27b.service'"
-	systemUnmask := "systemctl unmask --runtime 'llama-7b.service'"
-	if !strings.Contains(resume, userUnmask) || strings.Index(resume, userUnmask) > strings.Index(resume, "systemctl --user start 'llama-27b.service'") {
+	userUnmask := `systemctl --user unmask --runtime -- "$_axis_unit_0"`
+	systemUnmask := `systemctl --system unmask --runtime -- "$_axis_unit_1"`
+	if !strings.Contains(resume, userUnmask) || strings.Index(resume, userUnmask) > strings.Index(resume, `systemctl --user start -- "$_axis_unit_0"`) {
 		t.Errorf("user unmask must precede start, got: %s", resume)
 	}
-	if !strings.Contains(resume, systemUnmask) || strings.Index(resume, systemUnmask) > strings.Index(resume, "systemctl start 'llama-7b.service'") {
+	if !strings.Contains(resume, systemUnmask) || strings.Index(resume, systemUnmask) > strings.Index(resume, `systemctl --system start -- "$_axis_unit_1"`) {
 		t.Errorf("system unmask must precede start, got: %s", resume)
 	}
 }
@@ -146,7 +145,7 @@ func TestBuildResumeShellScript(t *testing.T) {
 		},
 	}
 	script := BuildResumeShellScript(receipt)
-	if !strings.Contains(script, "systemctl --user start 'llama-27b.service'") {
+	if !strings.Contains(script, `systemctl --user start -- "$_axis_unit_0"`) {
 		t.Errorf("expected systemctl --user start, got: %s", script)
 	}
 	if !strings.Contains(script, EvictMarkerOk) {
@@ -160,7 +159,7 @@ func TestBuildEvictShellScriptNoPIDMarksUnmeasured(t *testing.T) {
 		SupervisorUnit: "llama-27b.service",
 	}}, EvictModeStop)
 	stubs := `
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 kill() { echo "kill $*" >> "$log"; return 0; }
 `
 	stdout, log, code := runEvictScript(t, script, stubs)
@@ -173,7 +172,7 @@ kill() { echo "kill $*" >> "$log"; return 0; }
 	if strings.Contains(log, "kill") {
 		t.Fatalf("pid-less evict must not kill, log=%q", log)
 	}
-	if !strings.Contains(log, "systemctl --user stop llama-27b.service") {
+	if !strings.Contains(log, "systemctl --user stop -- llama-27b.service") {
 		t.Fatalf("pid-less evict must still stop the unit, log=%q", log)
 	}
 }
@@ -259,7 +258,19 @@ func runEvictScript(t *testing.T, script, stubs string) (stdout string, log stri
 	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "actions.log")
-	prelude := fmt.Sprintf("log=%s\n%s\n", shellQuote(logPath), stubs)
+	prelude := "log=" + shellQuote(logPath) + `
+uname() { printf '%s\n' Darwin; }
+fixture_systemctl() {
+    if [ "$2" = show ]; then
+        case "$3" in
+            --property=Id) printf '%s\n' "$6" ;;
+            --property=LoadState) printf '%s\n' loaded ;;
+        esac
+        return
+    fi
+    echo "systemctl $*" >> "$log"
+}
+` + stubs + "\n"
 	cmd := exec.Command("bash", "-c", prelude+script)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -294,7 +305,7 @@ ps() {
   esac
 }
 kill() { echo "kill $*" >> "$log"; return 0; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 `
 	stdout, log, code := runEvictScript(t, script, stubs)
 	if code == 0 {
@@ -322,7 +333,7 @@ ps() {
   esac
 }
 kill() { echo "kill $*" >> "$log"; return 0; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 `
 	stdout, log, code := runEvictScript(t, script, stubs)
 	if code == 0 {
@@ -351,7 +362,7 @@ ps() {
   echo "ps $*" >> "$log"
   return 0
 }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 kill() {
   echo "kill $*" >> "$log"
   case "$1" in
@@ -390,7 +401,7 @@ ps() {
   esac
 }
 kill() { echo "kill $*" >> "$log"; return 0; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 nvidia-smi() { printf '%s\n' '4242'; }
 `
 	stdout, _, code := runEvictScript(t, script, stubs)
@@ -414,7 +425,7 @@ ps() {
   esac
 }
 kill() { echo "kill $*" >> "$log"; return 0; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 nvidia-smi() {
   echo "nvidia-smi $*" >> "$log"
   case "$*" in
@@ -461,7 +472,7 @@ ps() {
   esac
 }
 kill() { echo "kill $*" >> "$log"; return 0; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 nvidia-smi() { echo "nvidia-smi $*" >> "$log"; printf '9999\n'; }
 `
 	stdout, log, code := runEvictScript(t, script, stubs)
@@ -474,7 +485,7 @@ nvidia-smi() { echo "nvidia-smi $*" >> "$log"; printf '9999\n'; }
 	if strings.Contains(log, "kill") || strings.Contains(log, "nvidia-smi") {
 		t.Fatalf("freeze must not kill or sample VRAM, log=%q", log)
 	}
-	if !strings.Contains(log, "systemctl --user freeze llama-27b.service") {
+	if !strings.Contains(log, "systemctl --user freeze -- llama-27b.service") {
 		t.Fatalf("freeze must freeze the unit, log=%q", log)
 	}
 }
@@ -490,7 +501,7 @@ mkdir -p "${log}.bin"
 ln -s "$(command -v awk)" "${log}.bin/awk"
 export PATH="${log}.bin"
 ps() { printf '%s\n' 'llama-server'; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 kill() {
   echo "kill $*" >> "$log"
   case "$1" in
@@ -525,7 +536,7 @@ mkdir -p "${log}.bin"
 ln -s "$(command -v awk)" "${log}.bin/awk"
 export PATH="${log}.bin"
 ps() { printf '%s\n' 'llama-server'; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 kill() {
   echo "kill $*" >> "$log"
   return 0
@@ -548,7 +559,7 @@ mkdir -p "${log}.bin"
 ln -s "$(command -v awk)" "${log}.bin/awk"
 export PATH="${log}.bin"
 ps() { printf '%s\n' 'llama-server'; }
-systemctl() { echo "systemctl $*" >> "$log"; return 0; }
+systemctl() { fixture_systemctl "$@"; }
 kill() {
   echo "kill $*" >> "$log"
   case "$1" in

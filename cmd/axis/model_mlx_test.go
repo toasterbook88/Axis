@@ -235,7 +235,7 @@ func TestMLXGenerationStopSetsEngineGuard(t *testing.T) {
 	if strings.Contains(script, "not llama-server") || !strings.Contains(script, "mlx_lm.server") {
 		t.Fatalf("script=%s", script)
 	}
-	if !strings.Contains(script, want.ProcessStartToken) || !strings.Contains(script, `kill -KILL "4242"`) {
+	if !strings.Contains(script, want.ProcessStartToken) || !strings.Contains(script, `for _axis_pid in 4242`) {
 		t.Fatalf("generation evidence missing: %s", script)
 	}
 }

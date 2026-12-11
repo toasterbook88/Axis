@@ -182,7 +182,7 @@ func TestShellStopTargetIncludesGenerationRevalidation(t *testing.T) {
 	if !strings.Contains(script, "axis-stop-result:generation_mismatch") {
 		t.Fatal("generation-bound stop omitted generation mismatch marker")
 	}
-	if !strings.Contains(script, "kill -KILL \"4242\"") {
+	if !strings.Contains(script, "for _axis_pid in 4242") {
 		t.Fatal("generation-bound stop did not target specific PID 4242")
 	}
 	if !strings.Contains(script, "Thu Sep 3 09:00:00 2026") {
@@ -198,7 +198,7 @@ func TestShellStopTargetIncludesSupervisorNeutralization(t *testing.T) {
 		SupervisorUnit: "llama-27b.service",
 	}
 	scriptUser := shellStopTarget(targetUser)
-	if !strings.Contains(scriptUser, "systemctl --user stop 'llama-27b.service'") {
+	if !strings.Contains(scriptUser, `systemctl --user stop -- "$_axis_stop_unit"`) {
 		t.Fatalf("expected systemctl --user stop in script, got: %s", scriptUser)
 	}
 
@@ -209,7 +209,7 @@ func TestShellStopTargetIncludesSupervisorNeutralization(t *testing.T) {
 		SupervisorUnit: "ollama.service",
 	}
 	scriptSystem := shellStopTarget(targetSystem)
-	if !strings.Contains(scriptSystem, "systemctl stop 'ollama.service'") {
+	if !strings.Contains(scriptSystem, `systemctl --system stop -- "$_axis_stop_unit"`) {
 		t.Fatalf("expected systemctl stop in script, got: %s", scriptSystem)
 	}
 }
