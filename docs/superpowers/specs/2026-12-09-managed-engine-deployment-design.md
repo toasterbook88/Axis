@@ -81,6 +81,8 @@ AXIS already derives legacy argv through `modellife.PlanStartProfile` and can re
 
 Use a declared systemd user service for the Linux target and a per-user launchd job for the Metal target. Verify the supervisor identity and exact effective process state independently of the service-start result. The design makes no performance claim. Both adapters need measured restart and rollback receipts. [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [Apple launch agents and daemons](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
 
+The Linux adapter uses systemd's private D-Bus sockets. It pins the user manager process and corroborates the socket credentials and process identity against the active user service reported by authenticated PID 1. It verifies the user manager's kernel-observed cgroup and root-owned executable before sending D-Bus messages and rechecks that ownership before committing to the user manager's results. The protected controller submits a transient notify unit with literal guard arguments. The native job returned by systemd must match the unit's pending job and invocation before the protected owner can authorize the child. The Go adapter uses a pinned D-Bus implementation and connects directly to both managers. [systemd D-Bus interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) · [systemd v255 transient command construction](https://github.com/systemd/systemd/blob/v255/src/run/run.c) · [godbus v5.2.4](https://github.com/godbus/dbus/releases/tag/v5.2.4)
+
 ## Review
 
 Kind: spec

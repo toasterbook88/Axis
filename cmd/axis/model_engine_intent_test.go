@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toasterbook88/axis/internal/manageddeploy"
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
@@ -74,6 +76,28 @@ func TestEngineIntentRootUsesOneStateFreePublication(t *testing.T) {
 		if _, err := models.LoadModelRunProfile(encoded); err == nil {
 			t.Fatal("legacy --from-plan accepted intent output")
 		}
+	}
+	planPath, targetPath := filepath.Join(root, "plan.json"), filepath.Join(root, "target.json")
+	writeIntentFixture(t, planPath, out)
+	target := manageddeploy.Target{NodeID: plan.Selected.NodeID, UID: 1234, Supervisor: "launchd", Namespace: "fixture-managed",
+		Bind: netip.MustParseAddr("192.0.2.8")}
+	targetBytes, err := json.Marshal(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIntentFixture(t, targetPath, targetBytes)
+	before = intentStateFiles(t, root)
+	manifestOutput, stderr, err := executePlannerRoot("model", "launch-manifest", "--plan", planPath, "--target", targetPath)
+	var preview manageddeploy.ManifestPreview
+	if err != nil || stderr != "" || json.Unmarshal(manifestOutput, &preview) != nil || preview.PlanID != plan.ID ||
+		preview.Manifest.TotalContext != 1024 || preview.Manifest.Target != target || !strings.Contains(string(manifestOutput), "--parallel") {
+		t.Fatalf("launch manifest = %s, %q, %v", manifestOutput, stderr, err)
+	}
+	mu.Lock()
+	gotRequests = append([]string(nil), requests...)
+	mu.Unlock()
+	if after := intentStateFiles(t, root); !reflect.DeepEqual(before, after) || len(gotRequests) != 2 {
+		t.Fatalf("offline launch preview changed state or contacted the daemon: %v, %v", after, gotRequests)
 	}
 }
 

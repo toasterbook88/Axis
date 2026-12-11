@@ -1,6 +1,7 @@
 package manageddeploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -308,7 +309,7 @@ func TestProjectManifestRejectsUnsupportedOrAmbiguousProfile(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.change(&plan)
-			if _, err := ProjectManifest(marshal(t, plan), fixture.target); !errors.Is(err, ErrApproval) {
+			if _, err := PreviewManifest(marshal(t, plan), fixture.target); !errors.Is(err, ErrApproval) {
 				t.Fatalf("unsafe profile accepted: %v", err)
 			}
 		})
@@ -353,17 +354,34 @@ func newFixture(t *testing.T, accelerator models.AcceleratorType) *approvalFixtu
 
 func newFixtureAt(t *testing.T, accelerator models.AcceleratorType, now time.Time) *approvalFixture {
 	t.Helper()
+	target := Target{NodeID: "example-node", UID: 1234, Supervisor: "launchd", Namespace: "example-managed", Bind: netip.MustParseAddr("192.0.2.9")}
+	// The hermetic toolchain can place its temporary files beneath a shared
+	// group-writable checkout. Use an independently protected fixture path.
+	assetDir := protectedTemp(t)
+	artifactPath, enginePath := filepath.Join(assetDir, "reference.gguf"), filepath.Join(assetDir, "llama-server")
+	weightBytes, engineBytes := bytes.Repeat([]byte("w"), 1024), []byte("fixture executable bytes")
+	if err := os.WriteFile(artifactPath, weightBytes, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(enginePath, engineBytes, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	artifact := modelplan.IntentArtifact{SHA256: digest(weightBytes), Path: artifactPath, Volume: assetDir, Bytes: int64(len(weightBytes))}
+	engine := modelplan.IntentEngine{SHA256: digest(engineBytes), Path: enginePath, Name: models.EngineLlamaCpp, Version: "version: 1.1.1 (test build)"}
+	return newTargetFixture(t, accelerator, now, target, artifact, engine)
+}
+
+func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time.Time, target Target,
+	artifact modelplan.IntentArtifact, engine modelplan.IntentEngine) *approvalFixture {
+	t.Helper()
 	_, operator, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := Target{NodeID: "example-node", UID: 1234, Supervisor: "launchd", Namespace: "example-managed", Bind: netip.MustParseAddr("192.0.2.9")}
 	profile := modelplan.IntentLaunchProfile{ID: "profile", Accelerator: accelerator, ContextPerSlot: 2048, Slots: 2,
 		GPULayers: 12, BatchSize: 128, MicroBatchSize: 64, Port: 49230, Supervisor: target.Supervisor}
 	plannedAt := now.Add(-time.Minute)
 	observed := plannedAt.Add(-time.Second)
-	artifact := modelplan.IntentArtifact{SHA256: digest([]byte("artifact")), Path: "/candidate/weights/reference.gguf", Volume: "/candidate/weights", Bytes: 1024}
-	engine := modelplan.IntentEngine{SHA256: digest([]byte("engine")), Path: "/candidate/bin/llama-server", Name: models.EngineLlamaCpp, Version: "version: 1.1.1 (test build)"}
 	node := models.NodeFacts{Name: "example-node", OS: "darwin", Status: models.StatusComplete, CollectedAt: observed,
 		Identity: &models.NodeIdentity{StableID: target.NodeID}, ReservationTargetID: target.NodeID,
 		Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192, MemoryTopology: models.MemoryTopologyUnified,
@@ -378,7 +396,7 @@ func newFixtureAt(t *testing.T, accelerator models.AcceleratorType, now time.Tim
 	if accelerator == models.AcceleratorCUDA {
 		target.Supervisor = "systemd-user"
 		profile.Supervisor, profile.DeviceSelector, profile.SplitMode = target.Supervisor, "CUDA0", "none"
-		fingerprint, vramMB = digest([]byte("physical device")), 1024
+		fingerprint, vramMB = models.NVIDIADeviceFingerprint(target.NodeID, fixtureGPUUUID), 1024
 		device = &modelplan.DeviceMeasurement{Fingerprint: fingerprint, Index: new(int), TotalMB: 4096, FreeMB: new(int64(4096)), ObservedAt: observed}
 		node.OS, node.Resources.MemoryTopology = "linux", models.MemoryTopologyStandard
 		node.Resources.GPUs = []models.GPUInfo{{Vendor: "nvidia", Index: new(int), IndexSource: "nvidia-smi", DeviceFingerprint: fingerprint,
@@ -408,25 +426,78 @@ func newFixtureAt(t *testing.T, accelerator models.AcceleratorType, now time.Tim
 		t.Fatalf("planner fixture did not qualify: %v, %+v", err, plan)
 	}
 	planData := marshal(t, plan)
-	manifest, err := ProjectManifest(planData, target)
+	preview, err := PreviewManifest(planData, target)
+	manifest := preview.Manifest
 	if err != nil || manifest.TotalContext != 4096 || manifest.Device != fingerprint || manifest.PeakVRAMMB != vramMB {
 		t.Fatalf("bad manifest: %+v, %v", manifest, err)
 	}
-	manifestHash, err := manifest.Digest()
-	if err != nil {
-		t.Fatal(err)
-	}
 	decision := Decision{Schema: ApprovalSchema, Action: "apply", DeploymentID: "example-deployment", OperationID: "example-operation",
-		PlanID: plan.ID, PlanSHA256: digest(planData), ManifestSHA256: manifestHash, Target: target, Port: profile.Port,
+		PlanID: preview.PlanID, PlanSHA256: preview.PlanSHA256, ManifestSHA256: preview.ManifestSHA256, Target: target, Port: profile.Port,
 		Routes:             RouteScope{GatewayID: fixtureGateway, Mode: "canary", Before: []RouteVersion{{Alias: "canary-alias", State: "never-created", Epoch: new(uint64)}}},
 		ExpectedGeneration: new(uint64), IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute), Recovery: "none"}
-	dir := t.TempDir()
+	dir := protectedTemp(t)
 	state := journal{Schema: journalSchema, Target: target, GatewayID: fixtureGateway, Operations: make(map[string]preparedRecord)}
 	if err := persist.WritePrivateFileAtomic(filepath.Join(dir, "operations.json"), marshal(t, state)); err != nil {
 		t.Fatal(err)
 	}
 	return &approvalFixture{dir: dir, now: now, target: target, plan: planData, decision: decision, operator: operator,
 		policy: AdmissionPolicy{ApprovedDigest: plan.ApprovedPolicyDigest, MaxPlanAge: 2 * time.Minute}}
+}
+
+func protectedTemp(t *testing.T) string {
+	t.Helper()
+	temp, err := os.MkdirTemp("/tmp", "axis-managed-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(temp) })
+	resolved, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func TestPrepareRefusesJournalUnderWritableAncestor(t *testing.T) {
+	f := newFixture(t, models.AcceleratorMetal)
+	parent := protectedTemp(t)
+	if err := os.Chmod(parent, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(parent, "state")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPreparer(directory, f.target, fixtureGateway, f.operator.Public().(ed25519.PublicKey),
+		routeCheck(func(context.Context, RouteScope) error { return nil }), f.policy); !errors.Is(err, ErrJournal) {
+		t.Fatalf("accepted a private journal under a replaceable ancestor: %v", err)
+	}
+}
+
+func TestPrepareCancelsWhileAnOperationHoldsTheJournal(t *testing.T) {
+	f := newFixture(t, models.AcceleratorMetal)
+	p := f.open(t, routeCheck(func(context.Context, RouteScope) error { return nil }))
+	unlock, err := persist.LockFile(p.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	req := f.sign(t)
+	go func() {
+		_, err := p.Prepare(ctx, req)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unexpected lock result: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("operation did not honor the lock wait deadline")
+	}
 }
 
 func (f *approvalFixture) sign(t *testing.T) Request {
