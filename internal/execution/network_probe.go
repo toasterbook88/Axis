@@ -145,7 +145,18 @@ func networkPeerArgs(p NetworkPlan, alias string) []string {
 func networkSameHost(a, b string) bool {
 	a = strings.ToLower(strings.TrimSuffix(a, "."))
 	b = strings.ToLower(strings.TrimSuffix(b, "."))
-	return a == b || strings.Split(a, ".")[0] == strings.Split(b, ".")[0]
+	if a == b {
+		return true
+	}
+	short, long := a, b
+	if strings.Count(a, ".") < strings.Count(b, ".") {
+		short, long = a, b
+	} else if strings.Count(b, ".") < strings.Count(a, ".") {
+		short, long = b, a
+	} else {
+		return false
+	}
+	return !strings.Contains(short, ".") && strings.HasPrefix(long, short+".")
 }
 func parseNetworkPeer(p NetworkPlan, alias string, b []byte) ([]NetworkPeerObservation, error) {
 	var response struct {

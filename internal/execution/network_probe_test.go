@@ -46,6 +46,28 @@ func TestNetworkListenerInterfaceScope(t *testing.T) {
 		})
 	}
 }
+func TestNetworkSameHostTreatsOnlyShortNameAsAlias(t *testing.T) {
+	if !networkSameHost("db", "db.lab.example") || !networkSameHost("DB.lab.example.", "db.lab.example") {
+		t.Fatal("short name and its own name must match")
+	}
+	if networkSameHost("db.lab.example", "db.other.example") {
+		t.Fatal("distinct names that share a first label matched")
+	}
+	p := fixtureNetworkPlan()
+	p.Hostname = "db.lab.example"
+	obs := p.Baseline
+	obs.Peers[0].Hostname = "db.other.example"
+	obs.Peers[1].Hostname = "db.other.example"
+	if err := CheckNetworkObservations(p, obs, false); err != nil {
+		t.Fatalf("distinct peer names: %v", err)
+	}
+	obs.Peers[0].Hostname = "db"
+	obs.Peers[1].Hostname = "db"
+	if err := CheckNetworkObservations(p, obs, false); err == nil {
+		t.Fatal("local short name was accepted as an independent peer")
+	}
+}
+
 func TestNetworkAcceptanceCoverage(t *testing.T) {
 	p := fixtureNetworkPlan()
 	obs := p.Baseline

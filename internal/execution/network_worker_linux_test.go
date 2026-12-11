@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func newNetworkWorkerFixture(t *testing.T) *networkWorkerFixture {
 		t.Fatal(err)
 	}
 	f := &networkWorkerFixture{plan: p, units: map[string]networkFakeUnit{}}
-	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), snapshotDirectory: filepath.Join(dir, "workers"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, netns: func() (string, string, error) { return "net:[1]", "net:[1]", nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, uid: 0, caller: p.UID}
+	f.worker = networkWorker{directory: filepath.Join(dir, "runtime"), snapshotDirectory: filepath.Join(dir, "workers"), now: func() time.Time { return p.CreatedAt }, identity: func() (string, string, error) { return p.Hostname, p.BootID, nil }, netns: func() (string, string, error) { return "net:[1]", "net:[1]", nil }, executable: func() (string, error) { return executable, nil }, trusted: func(string) error { return nil }, tool: func(name string) (string, error) { return name, nil }, write: networkWriteRecord, create: networkCreateRecord, uid: 0, caller: p.UID}
 	f.worker.addresses = func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP(p.Targets[0]), Mask: net.CIDRMask(24, 32)}, &net.IPNet{IP: net.ParseIP(p.Targets[1]), Mask: net.CIDRMask(64, 128)}}, nil
 	}
@@ -700,11 +701,11 @@ func networkMutationCommands(commands []string) []string {
 
 func TestNetworkWorkerPreparedRecordBeforeSnapshot(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
-	f.worker.write = func(path string, r networkRootRecord) error {
+	f.worker.create = func(path string, r networkRootRecord) error {
 		if r.Phase == "prepared" {
 			return errors.New("injected record failure")
 		}
-		return networkWriteRecord(path, r)
+		return networkCreateRecord(path, r)
 	}
 	if _, err := f.run("apply"); err == nil {
 		t.Fatal("injected record failure was ignored")
@@ -717,15 +718,15 @@ func TestNetworkWorkerPreparedRecordBeforeSnapshot(t *testing.T) {
 func TestNetworkWorkerResumesPreparedRecord(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
 	injected := false
-	f.worker.write = func(path string, r networkRootRecord) error {
+	f.worker.create = func(path string, r networkRootRecord) error {
 		if r.Phase == "prepared" && !injected {
 			injected = true
-			if err := networkWriteRecord(path, r); err != nil {
+			if err := networkCreateRecord(path, r); err != nil {
 				return err
 			}
 			return errors.New("injected crash after prepared record")
 		}
-		return networkWriteRecord(path, r)
+		return networkCreateRecord(path, r)
 	}
 	if _, err := f.run("apply"); err == nil {
 		t.Fatal("first apply should stop after the prepared record")
@@ -844,5 +845,161 @@ func TestNetworkWorkerRollbackServiceRestartsAreBounded(t *testing.T) {
 		if !strings.Contains(armed, want) {
 			t.Fatalf("rollback unit lacks %s: %s", want, armed)
 		}
+	}
+}
+
+func TestNetworkWorkerSnapshotCopyFailureReleasesPort(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	if err := os.Mkdir(f.worker.snapshotDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	idDir := filepath.Dir(f.worker.snapshot(f.plan.ID))
+	if err := os.WriteFile(idDir, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run("apply"); err == nil {
+		t.Fatal("apply succeeded without a plan snapshot directory")
+	}
+	if f.table || len(f.units) != 0 || len(networkMutationCommands(f.commands)) != 0 {
+		t.Fatalf("snapshot failure mutated: table=%v units=%v cmds=%v", f.table, f.units, f.commands)
+	}
+	record, err := f.worker.read(f.plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Phase != "rolled-back" {
+		t.Fatalf("phase = %s, want rolled-back", record.Phase)
+	}
+	plan2 := f.plan
+	plan2.ID = strings.Repeat("b", 32)
+	plan2.Digest = ""
+	digest, err := NetworkPlanDigest(plan2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan2.Digest = digest
+	f.plan = plan2
+	result, err := f.run("apply")
+	if err != nil || result.State != "applied-pending-verification" {
+		t.Fatalf("second plan: %+v %v", result, err)
+	}
+}
+
+func TestNetworkWorkerNoexecDoesNotConsumePlan(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	noexec := t.TempDir()
+	if err := os.Chmod(noexec, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount(noexec, noexec, "", unix.MS_BIND, ""); err != nil {
+		t.Skipf("noexec mount unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(noexec, unix.MNT_DETACH) })
+	if err := unix.Mount("", noexec, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_NOEXEC, ""); err != nil {
+		t.Skipf("noexec remount unavailable: %v", err)
+	}
+	f.worker.snapshotDirectory = noexec
+	if _, err := f.run("apply"); err == nil || !strings.Contains(err.Error(), "executable snapshot filesystem is noexec") {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(networkMutationCommands(f.commands)) != 0 {
+		t.Fatalf("noexec apply mutated: %v", f.commands)
+	}
+	if _, err := f.worker.read(f.plan.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("noexec apply left a record: %v", err)
+	}
+}
+
+func TestNetworkWorkerRollbackClearsSnapshotlessPreparedRecord(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	if err := os.Mkdir(f.worker.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := networkRootRecord{
+		Plan:           f.plan,
+		Marker:         "axis-network-guard:" + f.plan.ID + ":" + f.plan.Digest,
+		Deadline:       f.plan.CreatedAt.Add(time.Duration(f.plan.RollbackSeconds) * time.Second),
+		Phase:          "prepared",
+		SnapshotDigest: strings.Repeat("ab", 32),
+	}
+	if err := networkWriteRecord(f.worker.path(f.plan.ID), record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run("rollback"); err != nil {
+		t.Fatalf("rollback of table-less prepared record: %v", err)
+	}
+	got, err := f.worker.read(f.plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Phase != "rolled-back" {
+		t.Fatalf("phase = %s, want rolled-back", got.Phase)
+	}
+}
+
+func TestNetworkWorkerPlanIDCreateIsExclusive(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	if err := os.Mkdir(f.worker.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := f.worker.executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.plan
+	other.Port = 8081
+	other.Digest, err = NetworkPlanDigest(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordFor := func(p NetworkPlan) networkRootRecord {
+		return networkRootRecord{
+			Plan:     p,
+			Marker:   "axis-network-guard:" + p.ID + ":" + p.Digest,
+			Deadline: p.CreatedAt.Add(time.Duration(p.RollbackSeconds) * time.Second),
+			Phase:    "prepared",
+		}
+	}
+	r1 := recordFor(f.plan)
+	r2 := recordFor(other)
+	start := make(chan struct{})
+	var entered sync.WaitGroup
+	entered.Add(2)
+	publish := func(next func(string, networkRootRecord) error) func(string, networkRootRecord) error {
+		return func(path string, record networkRootRecord) error {
+			entered.Done()
+			<-start
+			return next(path, record)
+		}
+	}
+	f.worker.write = publish(networkWriteRecord)
+	f.worker.create = publish(networkCreateRecord)
+	errs := make(chan error, 2)
+	go func() { errs <- f.worker.persistPrepared(&r1, executable) }()
+	go func() { errs <- f.worker.persistPrepared(&r2, executable) }()
+	entered.Wait()
+	close(start)
+	err1, err2 := <-errs, <-errs
+	var winner, loser error
+	switch {
+	case err1 == nil && err2 != nil:
+		winner, loser = err1, err2
+	case err2 == nil && err1 != nil:
+		winner, loser = err2, err1
+	default:
+		t.Fatalf("exclusive create returned %v and %v", err1, err2)
+	}
+	if winner != nil || !strings.Contains(loser.Error(), "plan ID already consumed") {
+		t.Fatalf("winner %v loser %v", winner, loser)
+	}
+	stored, readErr := f.worker.read(f.plan.ID)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if stored.Plan.Port != f.plan.Port && stored.Plan.Port != other.Port {
+		t.Fatalf("stored port %d", stored.Plan.Port)
+	}
+	if stored.Plan.Digest != f.plan.Digest && stored.Plan.Digest != other.Digest {
+		t.Fatal("stored digest matches neither plan")
 	}
 }

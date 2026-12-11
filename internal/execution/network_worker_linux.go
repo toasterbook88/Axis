@@ -47,6 +47,7 @@ type networkWorker struct {
 	executable        func() (string, error)
 	trusted           func(string) error
 	write             func(string, networkRootRecord) error
+	create            func(string, networkRootRecord) error
 	uid               int
 	caller            int
 	private           func(string, bool) error
@@ -115,7 +116,7 @@ func networkNamespaceIDs() (string, string, error) {
 // RunNetworkWorker is the root-only fixed-operation backend. Caller observations
 // are never accepted here and this function never reports verified-runtime.
 func RunNetworkWorker(ctx context.Context, req NetworkWorkerRequest) (NetworkWorkerResult, error) {
-	w := networkWorker{directory: networkRuntimeDirectory, snapshotDirectory: networkSnapshotDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, netns: networkNamespaceIDs, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
+	w := networkWorker{directory: networkRuntimeDirectory, snapshotDirectory: networkSnapshotDirectory, now: time.Now, execute: networkExecute, identity: NetworkHostIdentity, netns: networkNamespaceIDs, executable: os.Executable, trusted: networkTrustedExecutable, write: networkWriteRecord, create: networkCreateRecord, uid: os.Geteuid(), caller: 0, private: networkPrivate, tool: networkTrustedTool, addresses: net.InterfaceAddrs}
 	if value, ok := os.LookupEnv("SUDO_UID"); ok {
 		uid, err := strconv.Atoi(value)
 		if err != nil || uid < 0 {
@@ -173,6 +174,42 @@ func networkWriteRecord(path string, record networkRootRecord) error {
 	if err = os.Rename(name, path); err != nil {
 		return err
 	}
+	return networkSyncDir(path)
+}
+
+// networkCreateRecord publishes a new record without replacing one that already
+// exists. Rename would let two ports consume the same plan ID.
+func networkCreateRecord(path string, record networkRootRecord) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".record-")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Link(name, path); err != nil {
+		return err
+	}
+	return networkSyncDir(path)
+}
+
+func networkSyncDir(path string) error {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -397,6 +434,9 @@ func (w *networkWorker) run(ctx context.Context, req NetworkWorkerRequest) (resu
 }
 func (w *networkWorker) validateSnapshot(r networkRootRecord) error {
 	path := w.snapshot(r.Plan.ID)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && (r.Phase == "prepared" || r.Phase == "rolled-back") {
+		return nil
+	}
 	if err := w.private(filepath.Dir(path), true); err != nil {
 		return err
 	}
@@ -432,9 +472,27 @@ func (w *networkWorker) persistPrepared(r *networkRootRecord, executable string)
 		return err
 	}
 	r.SnapshotDigest = digest
+	create := w.create
+	if create == nil {
+		create = networkCreateRecord
+	}
+	err = create(w.path(r.Plan.ID), *r)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	existing, err = w.read(r.Plan.ID)
+	if err != nil {
+		return err
+	}
+	if existing.Phase != "prepared" || existing.Plan.Digest != r.Plan.Digest || existing.SnapshotDigest != digest {
+		return errors.New("plan ID already consumed")
+	}
 	return w.write(w.path(r.Plan.ID), *r)
 }
-func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) error {
+func (w *networkWorker) prepareSnapshotRoot() error {
 	if !filepath.IsAbs(w.snapshotDirectory) || filepath.Clean(w.snapshotDirectory) == filepath.Clean(w.directory) {
 		return errors.New("separate absolute executable snapshot directory required")
 	}
@@ -450,6 +508,12 @@ func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) er
 	}
 	if fs.Flags&unix.ST_NOEXEC != 0 {
 		return errors.New("executable snapshot filesystem is noexec")
+	}
+	return nil
+}
+func (w *networkWorker) copySnapshot(r *networkRootRecord, executable string) error {
+	if err := w.prepareSnapshotRoot(); err != nil {
+		return err
 	}
 	dir := filepath.Dir(w.snapshot(r.Plan.ID))
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -795,16 +859,14 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 	if present {
 		return result, errors.New("pre-existing table refused")
 	}
-	// The prepared record is on disk before any executable snapshot exists.
-	// A crash while copying the snapshot leaves a record the same plan can
-	// resume. A different record for this ID stays consumed.
+	// Refuse an unusable snapshot filesystem before any plan ID is consumed.
+	// A crash while copying still leaves a prepared record the same plan can
+	// resume. A returned copy or arm error rolls that record back, because no
+	// table exists yet and the port must not stay reserved.
+	if err = w.prepareSnapshotRoot(); err != nil {
+		return result, err
+	}
 	if err = w.persistPrepared(&r, executable); err != nil {
-		return result, err
-	}
-	if err = w.copySnapshot(&r, executable); err != nil {
-		return result, err
-	}
-	if err = w.arm(ctx, r, "rollback", r.Plan.RollbackSeconds); err != nil {
 		return result, err
 	}
 	fail := func(cause error) (NetworkWorkerResult, error) {
@@ -812,6 +874,12 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 		defer cancel()
 		out, e := w.rollback(recovery, r, true)
 		return out, errors.Join(cause, e)
+	}
+	if err = w.copySnapshot(&r, executable); err != nil {
+		return fail(err)
+	}
+	if err = w.arm(ctx, r, "rollback", r.Plan.RollbackSeconds); err != nil {
+		return fail(err)
 	}
 	if !r.Deadline.After(w.now().Add(30 * time.Second)) {
 		return fail(errors.New("insufficient rollback margin"))
