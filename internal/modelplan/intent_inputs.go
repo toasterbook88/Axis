@@ -161,7 +161,6 @@ func validateIntent(i Intent, e Evidence, now time.Time) error {
 		return fmt.Errorf("%w: serving thresholds must be positive", ErrInvalidIntent)
 	}
 	seen := make(map[string]struct{}, len(e.Receipts))
-	configurations := make(map[string]string, len(e.Receipts))
 	type observedPath struct{ nodeID, path string }
 	digests := make(map[observedPath]string, len(e.Receipts))
 	maxAge := time.Duration(p.ReceiptMaxAgeSeconds) * time.Second
@@ -186,14 +185,11 @@ func validateIntent(i Intent, e Evidence, now time.Time) error {
 				digests[key] = input.digest
 			}
 		}
-		key, observed, err := fingerprintProfile(r)
-		if err != nil {
+		// Conflicting evidence for one launch configuration refuses that
+		// candidate during planning; it does not invalidate the bundle.
+		if _, _, err := fingerprintProfile(r); err != nil {
 			return fmt.Errorf("%w: fingerprint receipt: %v", ErrInvalidIntent, err)
 		}
-		if previous, exists := configurations[key]; exists && previous != observed {
-			return fmt.Errorf("%w: conflicting receipts for one launch configuration", ErrInvalidIntent)
-		}
-		configurations[key] = observed
 	}
 	return nil
 }

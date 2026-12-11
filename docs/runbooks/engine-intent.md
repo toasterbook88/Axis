@@ -112,10 +112,10 @@ For a CUDA receipt, use accelerator `cuda`, supervisor `systemd-user`, `device_s
 | --- | --- |
 | 0 | A qualified profile or a canary-only profile was selected. Inspect the status before use. |
 | 1 | An incompatible command option was supplied. |
-| 2 | The intent or private evidence is invalid. |
+| 2 | The intent or private evidence is invalid. Conflicting receipts for one launch configuration do not invalidate the bundle: that candidate is refused and the others still plan. |
 | 4 | The decision has no eligible selection. Read the candidate reasons. |
 | 6 | Current daemon publication or reservation evidence is unavailable, or the output could not be written. |
 
-A ledger must establish its committed contents. A present, valid empty entries array establishes zero commitments. A missing ledger or a nonzero lease without a historically verified physical target leaves admission unavailable. A clean installation establishes this file through the normal authorized reservation lifecycle. A refresh cannot establish an absent ledger. Once the authorized writer has persisted an explicit ledger, use a fresh daemon publication. Legacy leases with an unknown target remain charged until they are safely released or reclaimed through their existing owner.
+A ledger must establish its committed contents. A present, valid empty entries array establishes zero commitments. A missing ledger or a nonzero lease without a historically verified physical target leaves admission unavailable for every node, and planning exits 6. A clean installation establishes this file through the normal authorized reservation lifecycle. A refresh cannot establish an absent ledger. Once the authorized writer has persisted an explicit ledger, use a fresh daemon publication. Legacy leases with an unknown target remain charged until they are safely released or reclaimed through their existing owner.
 
 A plan records an evidence-based decision. Managed apply must separately verify current capacity, artifact and binary identity, device visibility, port, supervisor ownership, and ready routing. The legacy `--from-plan` loader accepts `axis.model-run/v1`, while intent planning emits `axis.engine-plan/v1`.

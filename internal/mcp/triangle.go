@@ -44,7 +44,7 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 			),
 			mcpproto.WithInteger(
 				"vram_mb",
-				mcpproto.Description("Optional amount of VRAM in MB to reserve"),
+				mcpproto.Description("Optional amount of VRAM in MB to reserve. On unified-memory nodes it is charged as additional unified memory."),
 			),
 			mcpproto.WithInteger(
 				"duration_seconds",

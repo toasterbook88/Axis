@@ -227,17 +227,37 @@ func TestPlanEngineRejectsMissingOrMalformedEvidence(t *testing.T) {
 	}
 }
 
-func TestPlanEngineRefusesConflictingBundleBeforePublication(t *testing.T) {
-	i, e, _, now := enginePlanFixture(t)
-	other := e.Receipts[0]
-	other.ID = "receipt-unrequested"
-	other.Artifact.SHA256 = fixtureDigest("1")
-	conflict := other
-	conflict.ID = "receipt-conflict"
-	conflict.PeakVRAMMB++
-	e.Receipts = append(e.Receipts, other, conflict)
-	if _, err := PlanEngine(i, e, nil, now); !errors.Is(err, ErrInvalidIntent) {
-		t.Fatalf("conflicting private receipts must fail before publication: %v", err)
+// Conflicting evidence for one launch configuration (here a recorded failure
+// beside an earlier success) refuses that configuration only. Other
+// candidates still plan, and receipt order does not change the result.
+func TestPlanEngineRefusesOnlyTheConflictingConfiguration(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	metal := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-metal" })
+	failed := e.Receipts[metal]
+	failed.ID = "receipt-metal-failed"
+	failed.Failed = true
+	e.Receipts = append(e.Receipts, failed)
+	plan, err := PlanEngine(i, e, s, now)
+	if err != nil || plan.Selected == nil || plan.Selected.Profile.Accelerator != models.AcceleratorCUDA {
+		t.Fatalf("unrelated candidate must still be selected: %+v, %v", plan, err)
+	}
+	var refused []EngineCandidate
+	for _, c := range plan.Candidates {
+		if c.Status == engineRefused && strings.Contains(c.Reason, "conflicting") {
+			refused = append(refused, c)
+		}
+	}
+	if len(refused) != 1 || refused[0].NodeID != "physical-metal" {
+		t.Fatalf("want exactly the metal configuration refused for conflicting evidence: %+v", plan.Candidates)
+	}
+	slices.Reverse(e.Receipts)
+	again, err := PlanEngine(i, e, s, now)
+	if err != nil || again.ID != plan.ID {
+		t.Fatalf("receipt order changed the plan: %s want %s, %v", again.ID, plan.ID, err)
+	}
+	e.Receipts = append(e.Receipts, e.Receipts[0])
+	if _, err := PlanEngine(i, e, s, now); !errors.Is(err, ErrInvalidIntent) {
+		t.Fatalf("a duplicate receipt ID must still invalidate the bundle: %v", err)
 	}
 }
 

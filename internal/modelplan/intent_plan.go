@@ -3,6 +3,7 @@ package modelplan
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"math/bits"
 	"path/filepath"
 	"slices"
@@ -126,6 +127,11 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	}
 	deviceLimits := currentDeviceLimits(evidence.Receipts, nodes, effective, approved, now)
 	byKey := make(map[string]evaluatedProfile)
+	// Conflicts are found per launch configuration with the profile label
+	// cleared, so relabelling a receipt cannot separate it from its outcome.
+	settingsOf := make(map[string]string)
+	outcomes := make(map[string]string)
+	conflicted := make(map[string]bool)
 	for _, receipt := range evidence.Receipts {
 		observed := nodes[receipt.NodeID]
 		if len(observed) == 1 && (observed[0].Name == "" || names[observed[0].Name] != 1) {
@@ -142,10 +148,27 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 			return EnginePlan{}, err
 		}
 		key := evaluated.candidate.Key
-		if previous, exists := byKey[key]; exists && evaluated.candidate.ReceiptID >= previous.candidate.ReceiptID {
+		settings, outcome, err := launchSettingsFingerprint(receipt)
+		if err != nil {
+			return EnginePlan{}, fmt.Errorf("%w: fingerprint receipt: %v", ErrInvalidIntent, err)
+		}
+		settingsOf[key] = settings
+		if seen, ok := outcomes[settings]; ok && seen != outcome {
+			conflicted[settings] = true
+		}
+		outcomes[settings] = outcome
+		previous, exists := byKey[key]
+		if exists && evaluated.candidate.ReceiptID >= previous.candidate.ReceiptID {
 			continue
 		}
 		byKey[key] = evaluated
+	}
+	for key, evaluated := range byKey {
+		if conflicted[settingsOf[key]] {
+			evaluated.candidate.Status = engineRefused
+			evaluated.candidate.Reason = "conflicting evidence for one launch configuration"
+			byKey[key] = evaluated
+		}
 	}
 	ordered := make([]evaluatedProfile, 0, len(byKey))
 	for _, evaluated := range byKey {
@@ -243,6 +266,13 @@ func fingerprintProfile(receipt ProfileReceipt) (string, string, error) {
 	return key, observed, err
 }
 
+// launchSettingsFingerprint identifies a receipt's launch configuration and
+// its recorded outcome with the operator-chosen profile label removed.
+func launchSettingsFingerprint(receipt ProfileReceipt) (string, string, error) {
+	receipt.Profile.ID = ""
+	return fingerprintProfile(receipt)
+}
+
 func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time, deviceLimit *int64) (evaluatedProfile, error) {
 	selection := selectionForReceipt(receipt)
 	key, observed, err := fingerprintProfile(receipt)
@@ -316,7 +346,12 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 		return engineRefused, "receipt underbudgets weights, KV cache, or runtime scratch memory"
 	}
 	commitment := admission.Nodes[r.NodeID]
-	host := max(0, node.ReservableRAM()-commitment.RAMMB)
+	charged := commitment.RAMMB
+	if node.Resources != nil && node.Resources.MemoryTopology == models.MemoryTopologyUnified {
+		// Unified memory is one pool: device commitments consume host memory.
+		charged = min(charged, math.MaxInt64-commitment.VRAMMB) + commitment.VRAMMB
+	}
+	host := max(0, node.ReservableRAM()-charged)
 	out.RAMAvailableMB = host
 	if r.Profile.Accelerator == models.AcceleratorCUDA {
 		if free, known := intentVRAM(node, r.Device, policy, now); known {
