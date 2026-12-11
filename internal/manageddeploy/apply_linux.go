@@ -116,6 +116,10 @@ type LinuxApplyServer struct {
 	listener         *net.UnixListener
 	applier          *Applier
 	operationTimeout time.Duration
+	// peerUID is the only client uid served: 0 (root) in the service.
+	peerUID uint32
+	// frameDeadline bounds reading a request and writing its result.
+	frameDeadline time.Duration
 }
 
 func NewLinuxApplyServer(applier *Applier) (*LinuxApplyServer, error) {
@@ -137,7 +141,7 @@ func listenLinuxApply(path string, applier *Applier) (*LinuxApplyServer, error) 
 		_ = listener.Close()
 		return nil, fmt.Errorf("%w: protect socket: %w", errApplyTransport, err)
 	}
-	return &LinuxApplyServer{listener: listener, applier: applier, operationTimeout: applyTimeLimit}, nil
+	return &LinuxApplyServer{listener: listener, applier: applier, operationTimeout: applyTimeLimit, frameDeadline: applyFrameDeadline}, nil
 }
 
 func (s *LinuxApplyServer) Close() error { return s.listener.Close() }
@@ -167,10 +171,10 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if err := verifyApplyPeer(conn, 0); err != nil {
+	if err := verifyApplyPeer(conn, s.peerUID); err != nil {
 		return err
 	}
-	if err := conn.SetReadDeadline(applyDeadline(ctx, applyFrameDeadline)); err != nil {
+	if err := conn.SetReadDeadline(applyDeadline(ctx, s.frameDeadline)); err != nil {
 		return err
 	}
 	var request Request
@@ -194,7 +198,7 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 			result.Error = result.Error[:applyErrorMax] + " (truncated)"
 		}
 	}
-	if err := conn.SetWriteDeadline(applyDeadline(ctx, applyFrameDeadline)); err != nil {
+	if err := conn.SetWriteDeadline(applyDeadline(ctx, s.frameDeadline)); err != nil {
 		return err
 	}
 	return writeApplyFrame(conn, result, applyResponseMax)

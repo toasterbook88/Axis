@@ -302,6 +302,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 		defer l.unlockFileLocked()
 	}
 	var observation ManagedObservation
+	var reclaimReceipts []repairs.RepairEvent
 	if store == nil {
 		if err := l.reloadAtLocked(path); err != nil {
 			return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
@@ -320,7 +321,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
 		}
-		l.replaceEntriesLocked(entries)
+		// Reclaim in memory only. The grant below persists the result through
+		// the bound directory; nothing is written by pathname here.
+		_, reclaimReceipts, _ = l.loadEntriesLocked(entries)
 		observation, err = managedAdmission(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
@@ -498,6 +501,8 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
 		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
 	}
+	// Leases reclaimed by the bound read are now persisted with the grant.
+	repairs.EmitAll(l.logger, reclaimReceipts)
 	l.mu.Lock()
 	l.granted[req.ID] = l.now()
 	l.mu.Unlock()

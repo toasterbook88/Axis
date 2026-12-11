@@ -172,10 +172,14 @@ func projectManifest(plan modelplan.EnginePlan, target Target) (LaunchManifest, 
 		p.BatchSize < p.MicroBatchSize || p.BatchSize > math.MaxInt32 {
 		return LaunchManifest{}, fmt.Errorf("%w: plan does not bind an eligible local launch profile", ErrApproval)
 	}
+	selectionKey, err := modelplan.SelectionKey(*s)
+	if err != nil {
+		return LaunchManifest{}, fmt.Errorf("%w: plan selection cannot be fingerprinted", ErrApproval)
+	}
 	var qualification modelplan.EngineQualification
 	var matches int
 	for _, candidate := range plan.Candidates {
-		if candidate.ReceiptID == s.ReceiptID && candidate.ReceiptDigest == s.ReceiptDigest && candidate.NodeID == target.NodeID &&
+		if candidate.Key == selectionKey && candidate.ReceiptID == s.ReceiptID && candidate.ReceiptDigest == s.ReceiptDigest && candidate.NodeID == target.NodeID &&
 			candidate.ArtifactSHA256 == s.Artifact.SHA256 && candidate.EngineSHA256 == s.Engine.SHA256 &&
 			candidate.ProfileID == p.ID && candidate.DeviceID == s.DeviceFingerprint && candidate.Status == plan.Status {
 			qualification = candidate.Qualification
