@@ -425,8 +425,64 @@ Note: No remaining findings. Full diff, affected package tests, driver safety ch
   and followup timeout/record/cleanup regressions reviewed independently.
   This approval covers Head dfcf25214e43048f5597c3cde2eb6cb108ed83ee only.
   Every earlier Kind: diff block covers only the Head that block names.
-  Commits after those heads, including the origin/main merge and the
-  prepared-record ordering fix, have no Kind: diff approval in this section.
+  Later blocks record the reviews of the commits after this Head. An approval
+  covers only the Head named in that block.
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 129173a0495699b881fe2bd53a619d5f5d82ab3b
+Date: 2026-12-11
+Verdict: revise
+
+1. Major: a snapshot or arm failure after the prepared record left that phase in place, so the port stayed reserved with no table. Fixed in f744e9d134444a2f477d947ecf2663e9a958bb53.
+2. Minor: two different peer names that share a first DNS label were treated as the same host. Fixed in f744e9d134444a2f477d947ecf2663e9a958bb53.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 129173a0495699b881fe2bd53a619d5f5d82ab3b
+Date: 2026-12-11
+Verdict: revise
+
+1. Major: the same prepared-record failure stranded the port, and a noexec snapshot was consumed before refusal. Fixed in f744e9d134444a2f477d947ecf2663e9a958bb53.
+2. Major: the first publish of a plan ID was check-then-rename, so two ports could store one ID. Fixed in f744e9d134444a2f477d947ecf2663e9a958bb53.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: f744e9d134444a2f477d947ecf2663e9a958bb53
+Date: 2026-12-11
+Verdict: revise
+
+1. Major: mutating nft was reported to drop the transaction flock inherited on fd 3. declined: nftables v1.0.9 as root kept that flock while nft --file - waited on an empty stdin, and the child was killed with no ruleset written.
+2. Minor: a failed write of the rolled-back record reported the timer inactive. Fixed in 8eeae3ec8ad2d115e9f3459c4c44d8f7ba870999.
+
+Questions:
+- Timer rollback skips the hostname compare. verified: the timer path is boot-ID only, covered by TestNetworkWorkerTimerRollbackSurvivesHostnameChange.
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: f744e9d134444a2f477d947ecf2663e9a958bb53
+Date: 2026-12-11
+Verdict: approve-with-changes
+
+1. Minor: inspect reported rolled-back for a prepared or rollback-failed record that still reserved the port. Fixed in 8eeae3ec8ad2d115e9f3459c4c44d8f7ba870999.
+2. Minor: the spec forbade re-applying a consumed plan ID while a matching prepared record resumes. Fixed in 8eeae3ec8ad2d115e9f3459c4c44d8f7ba870999.
+
+Questions:
+- Whether a successful root nft transaction closes an inherited lock fd. open: a root nft --file - with stdin held open kept fd 3 and the flock; a real ruleset was not submitted.
+- Whether StartLimitBurst exhausts while the port lock is held across the worker and rollback deadlines. open: not run against systemd in this pass.
+
+Note: Review A of f744e9d1 is approve-with-changes. Review B of that head is revise.
+  Neither block approves 8eeae3ec8ad2d115e9f3459c4c44d8f7ba870999 or the commit
+  that only records these reviews. Two later diff reviews of the head that
+  contains this note are still required.
 
 ## Disposable VM validation
 
