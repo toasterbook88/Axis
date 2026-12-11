@@ -63,13 +63,19 @@ Once the owners confirm exclusion and no remaining effects, durably close the pr
 
 This feature owns the restart decision, journal compatibility, native sequence acceptance, replay and restore-only continuation. Linux packaged apply is present. Darwin protected transport and service composition, qualified conditional gateway writes and draining, independent readiness and terminal inference attribution are delivery prerequisites for platform acceptance. The existing read-only GatewayAdmission interface cannot satisfy those effects. Each platform needs receipts against the exact integrated revision before its acceptance box can close.
 
+## Delivered in this change and deferred
+
+This change delivers the first layer only, and no production caller invokes it yet. Delivered: the replacement decision, its signature domain and validation; the v1 to v2 store migration with its bootstrap projection; the first replacement claim with exact replay and restart serialization; bounded receipt slot reservation with exact-prepared recovery; the historical read of an original apply; and hardened Linux apply reply checks for v1 requests, which this change also needs.
+
+Deferred to a later change with its own review: the protected operation that executes a claim (stop fence, conditional route withdrawal and drain, successor verification, restoration), v2 native acceptance and lookup for sequence 2 and later, the signed continuation and closure transitions for expired or consumed attempts, owner-side receipt size schemas, a lossless migration path for controller journals above the 64 MiB bootstrap ceiling, retirement of v1 prepared-only records that never started, exact v1 replay through the packaged apply entry point after enrollment, and Darwin receipt storage. Until that change lands, the acceptance cases for those steps stay open and nothing composes `MigrateReplacementStores`, `ClaimFirstReplacement` or `ReserveReplacementReceipts` in a running service.
+
 ## Acceptance
 
 Use the protected apply service and packaged CLI to exercise lost replies before and after each effect, concurrent replace requests, duplicate retries, expiry during activation or restoration, stale gateway epochs, old job still pending, process identity reuse and a fallback returning success. Verify one hold, at most one accepted successor, and immutable predecessor history. A controller process restart must reconcile the same durable outcome. On actual Linux discrete GPU and Apple Metal, prove a request reaches the replacement invocation, with accelerator and effective settings measured again. Keep the old route fenced throughout any uncertain interval. Production rollout needs an approved canary and a verified rollback.
 
 ## Alternatives
 
-Unconditional supervisor restart cannot bind a replacement to current route and capacity authority. A fresh independent deployment would need separate placement and capacity and would obscure the existing hold during recovery. 
+Unconditional supervisor restart cannot bind a replacement to current route and capacity authority. A fresh independent deployment would need separate placement and capacity and would obscure the existing hold during recovery.
 
 ## Research
 
