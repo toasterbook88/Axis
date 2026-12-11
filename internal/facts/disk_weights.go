@@ -298,27 +298,30 @@ func scanSystemdUnits(home string, vols []models.Volume, minSize int64, add func
 				if p == "" || strings.HasPrefix(p, "-") {
 					continue
 				}
-				st, err := os.Stat(p)
+				path, err := filepath.EvalSymlinks(p)
+				if err != nil {
+					continue
+				}
+				st, err := os.Stat(path)
 				if err != nil {
 					continue
 				}
 				bytes := st.Size()
 				format := "gguf"
-				path := p
 				if st.IsDir() {
-					bytes = sumWeightFiles(p, 3, minSize)
+					bytes = sumWeightFiles(path, 3, minSize)
 					format = "safetensors"
-					if hasExtUnder(p, ".gguf", 3) {
+					if hasExtUnder(path, ".gguf", 3) {
 						format = "gguf"
 					}
-				} else if !strings.EqualFold(filepath.Ext(p), ".gguf") && bytes < minSize {
+				} else if !strings.EqualFold(filepath.Ext(path), ".gguf") && bytes < minSize {
 					continue
 				}
 				if bytes <= 0 {
 					continue
 				}
 				add(models.DiskWeight{
-					Name: filepath.Base(strings.TrimSuffix(path, filepath.Ext(path))),
+					Name: filepath.Base(strings.TrimSuffix(p, filepath.Ext(p))),
 					Path: path, Bytes: bytes, Format: format,
 					Volume: volumeMountFor(path, vols), Source: "systemd", Kind: "model",
 				})

@@ -151,6 +151,7 @@ func validateIntent(i Intent, e Evidence, now time.Time) error {
 		return fmt.Errorf("%w: policy is incomplete or does not match intent revision", ErrInvalidIntent)
 	}
 	if i.ContextTokensPerRequest <= 0 || i.ConcurrentRequests <= 0 || len(i.ArtifactDigests) == 0 ||
+		i.RequiredCapabilities == nil ||
 		!uniqueStrings(i.ArtifactDigests, validDigest) || !uniqueStrings(i.RequiredCapabilities, cleanIdentifier) ||
 		!uniqueStrings(i.AllowedNodeIDs, cleanStableID) || e.Receipts == nil {
 		return fmt.Errorf("%w: requested artifacts, capabilities, nodes, or serving bounds", ErrInvalidIntent)
@@ -161,6 +162,9 @@ func validateIntent(i Intent, e Evidence, now time.Time) error {
 	}
 	seen := make(map[string]struct{}, len(e.Receipts))
 	configurations := make(map[string]string, len(e.Receipts))
+	type observedPath struct{ nodeID, path string }
+	digests := make(map[observedPath]string, len(e.Receipts))
+	maxAge := time.Duration(p.ReceiptMaxAgeSeconds) * time.Second
 	for _, r := range e.Receipts {
 		if _, exists := seen[r.ID]; exists {
 			return fmt.Errorf("%w: duplicate receipt ID", ErrInvalidIntent)
@@ -168,6 +172,19 @@ func validateIntent(i Intent, e Evidence, now time.Time) error {
 		seen[r.ID] = struct{}{}
 		if err := validateReceipt(r, now); err != nil {
 			return err
+		}
+		if !now.After(r.ExpiresAt) && now.Sub(r.CapturedAt) <= maxAge {
+			// One current filesystem path on one node can attest only one
+			// content digest, regardless of the profiles that reference it.
+			for _, input := range [...]struct{ path, digest string }{
+				{r.Artifact.Path, r.Artifact.SHA256}, {r.Engine.Path, r.Engine.SHA256},
+			} {
+				key := observedPath{r.NodeID, input.path}
+				if previous := digests[key]; previous != "" && previous != input.digest {
+					return fmt.Errorf("%w: conflicting current content receipts for a node path", ErrInvalidIntent)
+				}
+				digests[key] = input.digest
+			}
 		}
 		key, observed, err := fingerprintProfile(r)
 		if err != nil {

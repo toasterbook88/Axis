@@ -124,13 +124,20 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 		Status: "no-selection", Reason: "no verified candidate satisfies the requested workload",
 		Candidates: make([]EngineCandidate, 0, len(evidence.Receipts)),
 	}
+	deviceLimits := currentDeviceLimits(evidence.Receipts, nodes, effective, approved, now)
 	byKey := make(map[string]evaluatedProfile)
 	for _, receipt := range evidence.Receipts {
 		observed := nodes[receipt.NodeID]
 		if len(observed) == 1 && (observed[0].Name == "" || names[observed[0].Name] != 1) {
 			observed = nil
 		}
-		evaluated, err := evaluateProfile(receipt, intent, observed, pub.Ledger.Admission, effective, approved, now)
+		var deviceLimit *int64
+		if receipt.Device != nil {
+			if free, exists := deviceLimits[intentDeviceKey{receipt.NodeID, receipt.Device.Fingerprint}]; exists {
+				deviceLimit = &free
+			}
+		}
+		evaluated, err := evaluateProfile(receipt, intent, observed, pub.Ledger.Admission, effective, approved, now, deviceLimit)
 		if err != nil {
 			return EnginePlan{}, err
 		}
@@ -236,7 +243,7 @@ func fingerprintProfile(receipt ProfileReceipt) (string, string, error) {
 	return key, observed, err
 }
 
-func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time) (evaluatedProfile, error) {
+func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time, deviceLimit *int64) (evaluatedProfile, error) {
 	selection := selectionForReceipt(receipt)
 	key, observed, err := fingerprintProfile(receipt)
 	if err != nil {
@@ -251,7 +258,7 @@ func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeF
 			KVCacheMB: receipt.KVCacheMB, RuntimeScratchMB: receipt.RuntimeScratchMB,
 		},
 	}
-	candidate.Status, candidate.Reason = qualifyProfile(&candidate, receipt, intent, nodes, admission, policy, approved, now)
+	candidate.Status, candidate.Reason = qualifyProfile(&candidate, receipt, intent, nodes, admission, policy, approved, now, deviceLimit)
 	if len(nodes) == 1 {
 		selection.Node = nodes[0].Name
 	}
@@ -260,7 +267,7 @@ func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeF
 	return evaluatedProfile{candidate: candidate, selection: selection}, nil
 }
 
-func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time) (string, string) {
+func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time, deviceLimit *int64) (string, string) {
 	switch {
 	case r.Engine.Name != "llama.cpp":
 		return engineRefused, "engine is unsupported"
@@ -311,6 +318,15 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 	commitment := admission.Nodes[r.NodeID]
 	host := max(0, node.ReservableRAM()-commitment.RAMMB)
 	out.RAMAvailableMB = host
+	if r.Profile.Accelerator == models.AcceleratorCUDA {
+		if free, known := intentVRAM(node, r.Device, policy, now); known {
+			if deviceLimit != nil {
+				free = min(free, *deviceLimit)
+			}
+			device := max(0, free-commitment.VRAMMB)
+			out.VRAMAvailableMB = &device
+		}
+	}
 	keep := uint64(10000 - *policy.HeadroomBasisPoints)
 	if host <= 0 || r.PeakRAMMB > fraction(host, keep, 10000) {
 		return engineRefused, "committed host capacity cannot meet peak memory and policy headroom"
@@ -329,12 +345,10 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 			r.Profile.DeviceSelector != "CUDA0" || r.Profile.SplitMode != "none" || r.Profile.Supervisor != "systemd-user" || r.PeakVRAMMB <= 0 {
 			return engineRefused, "profile does not bind a single isolated Linux CUDA device and supervisor"
 		}
-		free, known := intentVRAM(node, r.Device, policy, now)
-		if !known {
+		if out.VRAMAvailableMB == nil {
 			return engineUnknown, "current measured free VRAM is not bound to the same physical device"
 		}
-		device := max(0, free-commitment.VRAMMB)
-		out.VRAMAvailableMB = &device
+		device := *out.VRAMAvailableMB
 		if device <= 0 || r.PeakVRAMMB > fraction(device, keep, 10000) {
 			return engineRefused, "committed device capacity cannot meet peak memory and policy headroom"
 		}
@@ -401,6 +415,9 @@ func profileObserved(node models.NodeFacts, receipt ProfileReceipt) bool {
 }
 
 func occupiedIntentPort(node models.NodeFacts, port int) bool {
+	if ollama := node.Ollama; ollama != nil && ollama.Listening && ollama.Port == port {
+		return true
+	}
 	if slices.ContainsFunc(node.ResidentModels, func(model models.ResidentModel) bool { return model.Port == port }) {
 		return true
 	}
@@ -409,6 +426,34 @@ func occupiedIntentPort(node models.NodeFacts, port int) bool {
 		(slices.ContainsFunc(endpoints.Confirmed, func(ep models.LocalEndpoint) bool { return ep.Port == port }) ||
 			slices.ContainsFunc(endpoints.Candidates, func(ep models.LocalEndpointCandidate) bool { return ep.Port == port }) ||
 			slices.Contains(endpoints.SkippedReserved, port))
+}
+
+type intentDeviceKey struct{ nodeID, fingerprint string }
+
+// A fresh, policy-bound observation limits every profile for its physical
+// device. Otherwise a different profile could qualify using a conflicting
+// higher observation from the same evidence bundle.
+func currentDeviceLimits(receipts []ProfileReceipt, nodes map[string][]models.NodeFacts, policy EnginePolicy, approved string, now time.Time) map[intentDeviceKey]int64 {
+	limits := make(map[intentDeviceKey]int64)
+	maxReceiptAge := time.Duration(policy.ReceiptMaxAgeSeconds) * time.Second
+	for _, r := range receipts {
+		observed := nodes[r.NodeID]
+		if r.Device == nil || r.Profile.Accelerator != models.AcceleratorCUDA ||
+			r.PolicyDigest != approved || now.After(r.ExpiresAt) || now.Sub(r.CapturedAt) > maxReceiptAge ||
+			len(observed) != 1 || observed[0].Resources == nil || observed[0].ReservationTargetID != r.NodeID {
+			continue
+		}
+		free, known := intentVRAM(observed[0], r.Device, policy, now)
+		if !known {
+			continue
+		}
+		key := intentDeviceKey{r.NodeID, r.Device.Fingerprint}
+		if prior, exists := limits[key]; exists {
+			free = min(free, prior)
+		}
+		limits[key] = free
+	}
+	return limits
 }
 
 func intentVRAM(node models.NodeFacts, receipt *DeviceMeasurement, policy EnginePolicy, now time.Time) (int64, bool) {
