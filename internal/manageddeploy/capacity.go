@@ -32,6 +32,9 @@ func (p *Preparer) ReserveCapacity(ctx context.Context, req Request, ledger *res
 		return nil, err
 	}
 	d := verified.decision
+	if err := p.requirePrepareClosure(state, d.OperationID); err != nil {
+		return nil, err
+	}
 	record, ok := state.Operations[d.OperationID]
 	if !ok || record.Receipt.DecisionHash != digest(req.Decision) {
 		return nil, fmt.Errorf("%w: no matching prepared generation", ErrConflict)
