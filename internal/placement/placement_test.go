@@ -1390,7 +1390,11 @@ func TestInferRequirements(t *testing.T) {
 		{"llama-server -m /models/qwen.gguf", "llama-server", 6144, 0, false},
 		{"run 128k book-length ollama inference", "ollama", 6144, 128000, true},
 		{"needle in a haystack 1m tokens", "", 12288, 1000000, true},
-		{"Dad computer specs: GPU NVIDIA RTX 5090 32GB, 192GB RAM, organize files from multiple machines and prep for cluster connection", "", 0, 0, false},
+		// Mentions hardware specs including "192GB RAM" — since the explicit-RAM
+		// regex now honors the documented bare "<num> <unit>" forms ("16 GB
+		// memory", "4096MB"), this description sets a 192GB floor. Structurally
+		// identical to the documented forms, so it cannot be excluded.
+		{"Dad computer specs: GPU NVIDIA RTX 5090 32GB, 192GB RAM, organize files from multiple machines and prep for cluster connection", "", 192 * 1024, 0, false},
 	}
 	for _, tt := range tests {
 		got := InferRequirements(tt.desc)
@@ -1826,6 +1830,54 @@ func TestExplainPlacementWinnerMatchesSelectBestNode(t *testing.T) {
 
 	if explanation.Decision.Node != decision.Node || explanation.Decision.FitScore != decision.FitScore {
 		t.Fatalf("expected explanation winner to match SelectBestNode, got %#v vs %#v", explanation.Decision, decision)
+	}
+}
+
+// TestExplainPlacementHeadroomMatchesRankingPopulation guards against
+// population drift between ranking and explanation: buildRankKeys computes the
+// cluster pressure over the ELIGIBLE candidates it is given, so the
+// explanation must use the same population. When an ineligible node holds a
+// reservation, a full-list cluster total would inflate the explanation's
+// headroom relative to the ranking's headroom for the same node.
+func TestExplainPlacementHeadroomMatchesRankingPopulation(t *testing.T) {
+	// gamma is unreachable (ineligible) but holds a reservation; beta is
+	// eligible and also holds one.
+	gamma := nodeUnreachable("gamma")
+	gamma.Resources = &models.Resources{
+		CPUCores:   8,
+		RAMTotalMB: 16384,
+		RAMFreeMB:  8192,
+	}
+	gamma.RAMReservedMB = 3000
+
+	beta := nodeComplete("beta", 8192, "none", "git")
+	beta.RAMReservedMB = 1000
+
+	nodes := []models.NodeFacts{beta, gamma}
+	reqs := models.TaskRequirements{RequiredTools: []string{"git"}, MinFreeRAMMB: 2048}
+
+	candidates := FilterCandidates(reqs, nodes, nil)
+	if len(candidates) != 1 {
+		t.Fatalf("expected only beta eligible, got %d candidates", len(candidates))
+	}
+	_, rankedKeys := rankCandidatesWithKeys(candidates, reqs, nil)
+	explanation := ExplainPlacement(reqs, nodes, nil)
+	if len(explanation.Eligible) != 1 || explanation.Eligible[0].Node != "beta" {
+		t.Fatalf("expected beta in explanation, got %+v", explanation.Eligible)
+	}
+
+	// Ranking headroom for beta: freeRAMWithState falls through to
+	// allocatableRAM = reservable(7168) - reserved(1000) = 6168; minNeeded
+	// 2048; share 1000/1000 (eligible population holds only beta's
+	// reservation); penalty round(1.0*2048*1.5) = 3072; headroom
+	// 6168-3072-2048 = 1048. The buggy full-list explanation computes
+	// share 1000/4000 → penalty 768 → headroom 3352 instead.
+	wantHeadroom := rankedKeys[0].headroom
+	if wantHeadroom != 1048 {
+		t.Fatalf("ranking headroom = %d, want 1048", wantHeadroom)
+	}
+	if explanation.Eligible[0].HeadroomMB != wantHeadroom {
+		t.Fatalf("explanation HeadroomMB = %d, want %d (ranking population)", explanation.Eligible[0].HeadroomMB, wantHeadroom)
 	}
 }
 
