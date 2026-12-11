@@ -384,7 +384,7 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 		}
 	case models.AcceleratorCUDA:
 		if node.OS != "linux" || node.Resources.MemoryTopology != models.MemoryTopologyStandard ||
-			r.Profile.DeviceSelector != "CUDA0" || r.Profile.SplitMode != "none" || r.Profile.Supervisor != "systemd-user" || r.PeakVRAMMB <= 0 {
+			r.Profile.DeviceSelector != "CUDA0" || r.Profile.SplitMode != "none" || r.Profile.Supervisor != models.SupervisorSystemdSystem || r.PeakVRAMMB <= 0 {
 			return engineRefused, "profile does not bind a single isolated Linux CUDA device and supervisor"
 		}
 		if out.VRAMAvailableMB == nil {

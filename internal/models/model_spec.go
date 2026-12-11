@@ -22,6 +22,9 @@ const (
 // AcceleratorType identifies hardware accelerator classes.
 type AcceleratorType string
 
+// SupervisorSystemdSystem identifies the root-managed Linux deployment scope.
+const SupervisorSystemdSystem = "systemd-system"
+
 const (
 	AcceleratorCUDA  AcceleratorType = "cuda"
 	AcceleratorMetal AcceleratorType = "metal"

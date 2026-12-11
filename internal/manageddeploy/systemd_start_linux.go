@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 // LinuxSystemdSupervisor submits only the protected guard to the authenticated
-// user manager. The broker authorizes the accepted child before payload exec.
+// manager. The broker authorizes the accepted child before payload exec.
 type LinuxSystemdSupervisor struct {
 	*LinuxSystemdObserver
 	guard LinuxGuardProgram
@@ -21,7 +23,7 @@ type LinuxSystemdSupervisor struct {
 
 func NewLinuxSystemdSupervisor(observer *LinuxSystemdObserver, guard LinuxGuardProgram) (*LinuxSystemdSupervisor, error) {
 	if observer == nil || observer.payloadGID == 0 || !cleanAbsolute(guard.Path) ||
-		!validDigest(guard.SHA256) || guard.Arguments == nil {
+		!validDigest(guard.SHA256) || guard.arguments == nil {
 		return nil, ErrLaunchState
 	}
 	return &LinuxSystemdSupervisor{LinuxSystemdObserver: observer, guard: guard}, nil
@@ -29,6 +31,10 @@ func NewLinuxSystemdSupervisor(observer *LinuxSystemdObserver, guard LinuxGuardP
 
 func (s *LinuxSystemdSupervisor) Start(ctx context.Context, dispatch LaunchDispatch) error {
 	return s.schedule(ctx, dispatch, s.queue)
+}
+
+func (s *LinuxSystemdSupervisor) Observe(ctx context.Context, key LaunchKey) (SupervisorState, error) {
+	return s.observe(ctx, key, &s.guard)
 }
 
 type systemdProperty struct {
@@ -43,8 +49,15 @@ func (s *LinuxSystemdSupervisor) schedule(ctx context.Context, dispatch LaunchDi
 	}
 	ctx, cancel := context.WithDeadline(ctx, dispatch.DispatchBefore)
 	defer cancel()
-	if err := verifyAsset(ctx, s.guard.Path, s.guard.SHA256, 0, 0, true); err != nil {
+	if err := verifyPublishedGuard(ctx, s.guard); err != nil {
 		return fmt.Errorf("%w: verify installed activation guard: %w", ErrLaunchState, err)
+	}
+	for _, path := range []string{dispatch.Manifest.Engine.Path, dispatch.Manifest.Artifact.Path} {
+		file, err := openPublishedLinuxAsset(path, dispatch.PublisherUID)
+		if err != nil {
+			return fmt.Errorf("%w: verify protected Linux publication: %w", ErrLaunchState, err)
+		}
+		_ = file.Close()
 	}
 	manager, err := s.openManager(ctx)
 	if err != nil {
@@ -64,7 +77,15 @@ func (s *LinuxSystemdSupervisor) schedule(ctx context.Context, dispatch LaunchDi
 }
 
 func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystemdManager, dispatch LaunchDispatch) (NativeJob, error) {
-	argv := append([]string{s.guard.Path}, s.guard.Arguments(dispatch.Key)...)
+	properties, err := s.startProperties(dispatch)
+	if err != nil {
+		return NativeJob{}, err
+	}
+	return queueSystemdStart(ctx, manager, dispatch.Key, properties)
+}
+
+func (s *LinuxSystemdSupervisor) startProperties(dispatch LaunchDispatch) ([]systemdProperty, error) {
+	argv := append([]string{s.guard.Path}, s.guard.arguments(dispatch.Key)...)
 	// ExecStartEx disables expansion, so systemd hands the guard literal argv.
 	execStart := []struct {
 		Path  string
@@ -73,22 +94,39 @@ func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystem
 	}{{s.guard.Path, argv, []string{"no-env-expand"}}}
 	remaining := time.Until(dispatch.DispatchBefore).Microseconds()
 	if remaining <= 0 {
-		return NativeJob{}, ErrExpired
+		return nil, ErrExpired
 	}
 	properties := []systemdProperty{
 		{"Type", dbus.MakeVariant("notify")},
 		{"NotifyAccess", dbus.MakeVariant("main")},
 		{"Restart", dbus.MakeVariant("no")},
+		{"NoNewPrivileges", dbus.MakeVariant(true)},
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		{"TimeoutStartUSec", dbus.MakeVariant(uint64(remaining))},
 		{"ExecStartEx", dbus.MakeVariant(execStart)},
 	}
+	target := dispatch.Manifest.Target
+	if target.Supervisor == models.SupervisorSystemdSystem {
+		properties = append(properties,
+			systemdProperty{"User", dbus.MakeVariant(strconv.FormatUint(uint64(target.UID), 10))},
+			systemdProperty{"Group", dbus.MakeVariant(strconv.FormatUint(uint64(target.GID), 10))},
+			systemdProperty{"Slice", dbus.MakeVariant("system.slice")},
+			systemdProperty{"PrivateMounts", dbus.MakeVariant(true)},
+			systemdProperty{"ProtectControlGroups", dbus.MakeVariant(true)},
+			systemdProperty{"CapabilityBoundingSet", dbus.MakeVariant(uint64(0))},
+			systemdProperty{"AmbientCapabilities", dbus.MakeVariant(uint64(0))},
+			systemdProperty{"InaccessiblePaths", dbus.MakeVariant(systemUnitControlPaths)},
+		)
+	}
+	return properties, nil
+}
+
+func queueSystemdStart(ctx context.Context, manager *linuxSystemdManager, key LaunchKey, properties []systemdProperty) (NativeJob, error) {
 	var auxiliary []struct {
 		Name       string
 		Properties []systemdProperty
 	}
 	var path dbus.ObjectPath
-	key := dispatch.Key
 	if err := manager.check(ctx); err != nil {
 		return NativeJob{}, err
 	}

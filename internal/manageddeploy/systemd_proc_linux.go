@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 const procReadLimit = 1 << 20
@@ -22,6 +25,8 @@ type linuxProcessStat struct {
 	parent int
 	start  string
 }
+
+var errLinuxArtifactNotMapped = errors.New("the approved artifact inode is not mapped by the supervised process")
 
 func linuxInvocation(ctx context.Context, key LaunchKey, unit systemdUnitState, manifest LaunchManifest, publisher uint32, manager int) (*Invocation, error) {
 	pid, err := openLinuxPID(unit.mainPID)
@@ -34,9 +39,9 @@ func linuxInvocation(ctx context.Context, key LaunchKey, unit systemdUnitState, 
 		return nil, err
 	}
 	if before.parent != manager {
-		return nil, fmt.Errorf("process parent differs from the kernel-verified user manager")
+		return nil, fmt.Errorf("process parent differs from the kernel-verified manager")
 	}
-	if err := verifyLinuxOwnership(pid, key.UID, unit.cgroup); err != nil {
+	if err := verifyManagedLinuxProcess(pid, manifest.Target, unit.cgroup); err != nil {
 		return nil, err
 	}
 	args, err := readLinuxProcessList(pid, "cmdline")
@@ -69,7 +74,7 @@ func linuxInvocation(ctx context.Context, key LaunchKey, unit systemdUnitState, 
 	if err != nil || before != after {
 		return nil, fmt.Errorf("process identity changed during supervision read-back")
 	}
-	if err := verifyLinuxOwnership(pid, key.UID, unit.cgroup); err != nil {
+	if err := verifyManagedLinuxProcess(pid, manifest.Target, unit.cgroup); err != nil {
 		return nil, err
 	}
 	if err := verifyExecutionContinuity(pid, manifest, engine, artifact, args, env); err != nil {
@@ -138,14 +143,28 @@ func verifyLinuxOwnership(pid int, uid uint32, cgroup string) error {
 	return nil
 }
 
+func verifyManagedLinuxProcess(pid int, target Target, cgroup string) error {
+	if err := verifyLinuxOwnership(pid, target.UID, cgroup); err != nil {
+		return err
+	}
+	if target.Supervisor == models.SupervisorSystemdSystem {
+		return verifySystemUnitIsolation(pid, target)
+	}
+	return nil
+}
+
 func linuxUIDMatches(status []byte, uid uint32) bool {
+	return linuxIDMatches(status, "Uid:", uid)
+}
+
+func linuxIDMatches(status []byte, field string, id uint32) bool {
 	for _, line := range strings.Split(string(status), "\n") {
-		if value, ok := strings.CutPrefix(line, "Uid:"); ok {
+		if value, ok := strings.CutPrefix(line, field); ok {
 			fields := strings.Fields(value)
 			if len(fields) != 4 {
 				return false
 			}
-			expected := strconv.FormatUint(uint64(uid), 10)
+			expected := strconv.FormatUint(uint64(id), 10)
 			return fields[0] == expected && fields[1] == expected && fields[2] == expected && fields[3] == expected
 		}
 	}
@@ -153,10 +172,33 @@ func linuxUIDMatches(status []byte, uid uint32) bool {
 }
 
 func linuxManagerIdentity(managerPID int, uid uint32, serviceGroup string) (string, error) {
+	if managerPID == 1 && strings.HasPrefix(serviceGroup, "/system.slice/") {
+		return linuxSystemManagerIdentity()
+	}
 	if !strings.HasPrefix(serviceGroup, systemdUserService(uid)+"/") {
 		return "", fmt.Errorf("service cgroup is outside the user manager")
 	}
 	return linuxUserManagerIdentity(managerPID, uid)
+}
+
+func openLinuxManagerPID(pid int) (int, error) {
+	if pid == 1 {
+		return unix.Open("/proc/1", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	}
+	return openLinuxPID(pid)
+}
+
+func linuxSystemManagerIdentity() (string, error) {
+	manager, err := openLinuxManagerPID(1)
+	if err != nil {
+		return "", err
+	}
+	defer unix.Close(manager)
+	if err := verifyLinuxOwnership(manager, 0, "/init.scope"); err != nil {
+		return "", err
+	}
+	stat, err := readLinuxProcessStat(manager)
+	return stat.start, err
 }
 
 func systemdUserService(uid uint32) string {
@@ -233,7 +275,7 @@ func verifyAssetMapping(pid int, artifact *os.File, expectedPath string) error {
 	}
 	device := uint64(stat.Dev)
 	if !hasArtifactMapping(mappings, expectedPath, unix.Major(device), unix.Minor(device), stat.Ino) {
-		return fmt.Errorf("the approved artifact inode is not mapped by the supervised process")
+		return errLinuxArtifactNotMapped
 	}
 	return nil
 }
