@@ -2,6 +2,7 @@ package reservation
 
 import (
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -88,8 +89,8 @@ func TestAdmissionChargesOriginalPhysicalTargetAfterNameReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Digest == before.Digest || got.Nodes["target-a"] != (models.NodeAdmissionCommitment{RAMMB: 1024, VRAMMB: 64}) ||
-		got.Nodes["target-b"] != (models.NodeAdmissionCommitment{RAMMB: 512}) {
+	if got.Digest == before.Digest || !reflect.DeepEqual(got.Nodes["target-a"], models.NodeAdmissionCommitment{RAMMB: 1024, VRAMMB: 64}) ||
+		!reflect.DeepEqual(got.Nodes["target-b"], models.NodeAdmissionCommitment{RAMMB: 512}) {
 		t.Fatalf("expected both physical commitments outside legacy parent credit: %+v", got)
 	}
 }

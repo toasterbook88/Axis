@@ -536,15 +536,10 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
 
 	// 1. Read ledger file directly to inspect raw entries before Load cleans them
+	disk, _ := reservation.ReadDiskEntries()
 	var diskEntries []reservation.Entry
-	ledgerPath := reservation.Path()
-	if data, err := os.ReadFile(ledgerPath); err == nil {
-		var df struct {
-			Entries []reservation.Entry `json:"entries"`
-		}
-		if err := json.Unmarshal(data, &df); err == nil {
-			diskEntries = df.Entries
-		}
+	for _, entry := range disk {
+		diskEntries = append(diskEntries, *entry)
 	}
 
 	st, err := state.Load()

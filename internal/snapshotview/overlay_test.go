@@ -21,6 +21,26 @@ func baseNode(name string, freeRAM int64) models.NodeFacts {
 	}
 }
 
+func TestReservationOverlayKeepsManagedChargeOnPhysicalTargetWithoutParentCredit(t *testing.T) {
+	t.Setenv("AXIS_EXECUTION_PARENT_ID", "parent-operation")
+	old := baseNode("renamed", 8192)
+	old.ReservationTargetID = "historical-target"
+	old.Identity = &models.NodeIdentity{StableID: old.ReservationTargetID}
+	replacement := baseNode("original-name", 8192)
+	replacement.ReservationTargetID = "replacement-target"
+	replacement.Identity = &models.NodeIdentity{StableID: replacement.ReservationTargetID}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{old, replacement}}
+	entries := []reservation.Entry{
+		{ID: "managed/parent-operation", OwnerExecID: "parent-operation", Node: replacement.Name, TargetStableID: old.ReservationTargetID,
+			RAMMB: 4096, Managed: reservation.ManagedHold{Owner: reservation.ManagedOwner{OperationID: "parent-operation", Generation: 1}}},
+		{ID: "ordinary", Node: replacement.Name, RAMMB: 512},
+	}
+	snapshotview.ApplyReservationEntries(snap, nil, entries, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[1].RAMReservedMB != 512 || snap.Summary.TotalReservedMB != 4608 {
+		t.Fatalf("unexpected reservation attribution after name reuse: %v, %v", snap.Nodes[0].RAMReservedMB, snap.Nodes[1].RAMReservedMB)
+	}
+}
+
 // ── Clone ──────────────────────────────────────────────────────────────────
 
 func TestCloneNil(t *testing.T) {
