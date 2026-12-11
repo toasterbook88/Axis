@@ -259,6 +259,12 @@ func absolutePath(s string) bool {
 	return filepath.IsAbs(s) && filepath.Clean(s) == s && !strings.ContainsAny(s, "\r\n\x00")
 }
 
+// PolicyDigest is the digest every engine plan carries as its approved policy
+// digest, so an effect owner can check the policy values it is given.
+func PolicyDigest(policy EnginePolicy) (string, error) {
+	return intentFingerprint(policy)
+}
+
 func intentFingerprint(value any) (string, error) {
 	data, err := json.Marshal(value)
 	if err != nil {

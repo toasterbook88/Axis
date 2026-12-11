@@ -24,7 +24,7 @@ func localResources(ctx context.Context, identity *models.NodeIdentity) (*models
 		r.CPUCores = cores
 		r.CPUModel = model
 	}
-	r.MemoryTopology, r.MemoryClass = detectMemoryTopology(runtime.GOOS, runtime.GOARCH, r.CPUModel)
+	r.MemoryTopology, r.MemoryClass = DetectMemoryTopology(runtime.GOOS, runtime.GOARCH, r.CPUModel)
 
 	// RAM
 	if total, free, err := localRAM(ctx); err != nil {
