@@ -93,6 +93,14 @@ AXIS authenticates the root-owned private D-Bus socket to a live UID-zero PID 1 
 
 Qualify the actual packaged AXIS binary through the system manager in a disposable guest. Compare control-socket access as the dedicated account outside and inside the unit. Require negative scope, wrong job, credential mismatch and missing kernel isolation checks, the real guard-to-engine handoff, and descriptor and mapped-artifact read-back. Verify the system manager owns the exact invocation and the payload has nonroot IDs. Demonstrate that the engine still serves a fixture endpoint in the restricted unit. Real GPU execution, listener attribution, managed stop, rollback and restart remain separate acceptance gates. [Systemd execution isolation](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) · [Systemd transient units](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html)
 
+### Ordinary lifecycle ownership checks
+
+The managed launcher reserves its systemd unit-name prefix and its launchd label prefix. Ordinary stop, eviction in all modes, and resume must refuse those names even when a process has exited. For native unit actions the target resolves one canonical concrete service ID, rejects patterns, aggregate units and ambiguity, and acts on the checked ID. It refuses a managed canonical ID reached through an ordinary-looking alias. Force eviction requires a canonical input name so the receipt can recover the exact runtime mask. Resume verifies every unit from the receipt before performing any action. A force-resume request may remove a runtime mask only after the supervisor search path identifies an underlying concrete unmanaged fragment. Alias, missing and ambiguous fragments under masks fail closed. After unmasking, resolve and verify the same canonical ID before unfreeze or start.
+
+Before any Linux listener stop or eviction action, the target checks the host-view cgroup witness and inspects the actual relevant PID's kernel cgroup records. A systemd target must expose PID 1 in its expected unified init scope. Missing, malformed or namespace-relative evidence is insufficient. Refuse membership beneath a managed unit even when inventory lacks its supervisor. Preflight the full requested batch before any mutation. Check the PID again before a fallback signal, and handle unavailable live ownership evidence as a refusal. A process that has exited does not need a signal. Keep the existing engine and generation checks and normal unmanaged-unit behavior. Stop reports managed ownership as a rejected disposition.
+
+Qualify the generated target commands against a live managed unit in a disposable Linux guest. Port and generation stops, stop/freeze/force eviction, and resume must leave the managed unit untouched. Include an omitted supervisor, a mixed target batch, and a look-alike unmanaged process. Exercise canonical aliases, masked alias refusal, verified force-resume of an unmanaged unit, pattern and ancestor-slice refusal, and missing or namespace-relative cgroup evidence. The shell guard reduces the legacy mutation surface. Production still needs the target's unprivileged legacy identity or an atomic process signal primitive where the same caller could affect a managed generation. Darwin port-only mutation also needs a qualified native ownership witness before enabling managed launchd deployment. [Linux cgroup process membership](https://man7.org/linux/man-pages/man7/cgroups.7.html) · [systemctl unit inspection](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html)
+
 ## Review
 
 Kind: spec
@@ -140,3 +148,15 @@ Verdict: approve
 1. Carry the system domain, manager, job, grant, notification and system-slice scope across the approved path. Fixed in 836c798380e983170a0efadfdea75a313b4a767f.
 2. Bind the expected primary and supplementary credentials and preserve earlier scope state during migration. Fixed in e71484e32585302c77b7a3e7987130406b6dccb6.
 3. Verify actual masked mounts and privilege state independently of outside-unit filesystem permissions. Fixed in 836c798380e983170a0efadfdea75a313b4a767f.
+
+Kind: spec
+Reviewer: Codex fresh-context legacy ownership reviewer
+Model: GPT-6.2
+Base: 5a0c86d054487a5ef9b3fbe662050081a775c155
+Head: 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e
+Date: 2026-12-09
+Verdict: approve
+
+1. Prevent aggregate and ancestor native units from reaching a managed leaf. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+2. Check service identity beneath a runtime mask and recheck it after unmasking. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+3. Require a host-view cgroup witness for the Linux managed hierarchy. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.

@@ -231,10 +231,10 @@ func (p *Preparer) checkNativeFence(ctx context.Context, key LaunchKey, inputs L
 func launchKey(d Decision, r Prepared) LaunchKey {
 	base := digest([]byte(d.Target.Namespace + "\x00" + d.DeploymentID))[len("sha256:"):]
 	uid := strconv.FormatUint(uint64(d.Target.UID), 10)
-	unit, domain := "axis-managed-"+base[:32]+".service", "user/"+uid
+	unit, domain := models.ManagedSystemdUnitPrefix+base[:32]+".service", "user/"+uid
 	switch d.Target.Supervisor {
 	case "launchd":
-		unit, domain = "org.axismcp.managed."+base[:32], "gui/"+uid
+		unit, domain = models.ManagedLaunchdLabelPrefix+base[:32], "gui/"+uid
 	case models.SupervisorSystemdSystem:
 		domain = "system"
 	}

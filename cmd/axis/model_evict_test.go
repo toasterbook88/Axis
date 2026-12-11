@@ -354,7 +354,7 @@ func TestModelEvictForcePersistsMode(t *testing.T) {
 		t.Fatalf("receipt mode = %q, want force", loaded.Mode)
 	}
 	script := modellife.BuildResumeShellScript(*loaded)
-	if !strings.Contains(script, "systemctl --user unmask --runtime 'llama-27b.service'") {
+	if !strings.Contains(script, `systemctl --user unmask --runtime -- "$_axis_unit_0"`) {
 		t.Fatalf("forced receipt resume script = %s", script)
 	}
 }
@@ -812,7 +812,7 @@ func TestModelResumeSystemUnitStartsOnSystemBus(t *testing.T) {
 	if strings.Contains(script, "--user") {
 		t.Fatalf("system unit resume used the user bus: %s", script)
 	}
-	if !strings.Contains(script, "systemctl start 'llama-7b.service'") {
+	if !strings.Contains(script, `systemctl --system start -- "$_axis_unit_0"`) {
 		t.Fatalf("system unit resume script = %s", script)
 	}
 }
@@ -872,7 +872,7 @@ func TestModelResumeUnitNameUsesSnapshotSupervisorAndPort(t *testing.T) {
 		t.Fatalf("awaited ports = %v, want [8082]", runner.awaitedPorts)
 	}
 	script := modellife.BuildResumeShellScript(runner.resumedReceipts[0])
-	if !strings.Contains(script, "systemctl --user start 'llama-27b.service'") {
+	if !strings.Contains(script, `systemctl --user start -- "$_axis_unit_0"`) {
 		t.Fatalf("unit resume script = %s", script)
 	}
 }

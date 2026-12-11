@@ -1347,10 +1347,12 @@ func modelStopExplanation(d modelStopDisposition) string {
 	switch d {
 	case modelStopNotRunning:
 		return "no listener was running on that port"
+	case modelStopManagedOwner:
+		return "the process belongs to a managed deployment and requires its approved operation"
 	case modelStopWrongOwner:
 		return "the listener is not an axis-managed llama-server; refusing to kill it"
 	case modelStopInspectionUnavailable:
-		return "port ownership could not be inspected (fuser, lsof, or ps unavailable)"
+		return "target ownership could not be verified"
 	case modelStopGenerationMismatch:
 		return "the process generation changed or was replaced; refusing to kill it"
 	default:
@@ -1627,32 +1629,35 @@ func shellStartLabeled(label string, argv []string, port int) string {
 }
 
 func shellStopTarget(target modellife.StopTarget) string {
-	port := target.Port
-	killCmd := "for _axis_pid in $_axis_pids; do kill -KILL \"$_axis_pid\" || exit $?; done; "
+	pids := "$_axis_pids"
+	processPreflight := "_axis_live_pids=''; for _axis_pid in $_axis_pids; do " +
+		"if _axis_pid_is_unmanaged \"$_axis_pid\"; then _axis_live_pids=\"$_axis_live_pids $_axis_pid\"; fi; done; " +
+		"_axis_pids=$_axis_live_pids; " +
+		"if test -z \"$_axis_pids\"; then echo '" + modelStopMarker + "not_running'; exit 0; fi; "
+	generationPreflight := ""
 	if target.IsGenerationBound() {
-		killCmd = fmt.Sprintf("kill -KILL \"%d\" || exit $?; ", target.PID)
+		pids = strconv.Itoa(target.PID)
+		processPreflight = ""
+		generationPreflight = "_axis_pid_is_unmanaged " + pids + " || _axis_unknown_owner; "
 	}
-	supervisorCmd := ""
-	if strings.TrimSpace(target.SupervisorUnit) != "" {
-		unit := strings.TrimSpace(target.SupervisorUnit)
-		switch target.SupervisorType {
-		case "systemd-user":
-			supervisorCmd = fmt.Sprintf("systemctl --user stop %s 2>/dev/null || true; ", shellQuote(unit))
-		case "systemd-system":
-			supervisorCmd = fmt.Sprintf("systemctl stop %s 2>/dev/null || true; ", shellQuote(unit))
-		}
+	unitCheck := modellife.LegacyUnitCheck(target.SupervisorType, target.SupervisorUnit)
+	supervisor := ""
+	scope := modellife.LegacySystemdScope(target.SupervisorType)
+	if scope != "" && strings.TrimSpace(target.SupervisorUnit) != "" {
+		unitCheck += "_axis_stop_unit=$_axis_native_id; "
+		supervisor = modellife.LegacyUnitRecheck(scope, `"$_axis_stop_unit"`) +
+			"if systemctl " + scope + " stop -- \"$_axis_stop_unit\" 2>/dev/null; then _axis_stopped=1; fi; "
 	}
-	ownerGuard := shellLlamaServerOwnerGuard(port)
+	ownerGuard := shellLlamaServerOwnerGuard(target.Port)
 	if target.Engine == models.EngineMLX {
-		ownerGuard = shellMLXOwnerGuard(port)
+		ownerGuard = shellMLXOwnerGuard(target.Port)
 	}
-	return shellListenerLookup(port) +
+	return modellife.LegacyOwnershipGuard + unitCheck + shellListenerLookup(target.Port) +
 		"if test -z \"$_axis_pids\"; then echo '" + modelStopMarker + "not_running'; exit 0; fi; " +
-		ownerGuard +
-		shellGenerationGuard(target) +
-		supervisorCmd +
-		killCmd +
-		"echo '" + modelStopMarker + "stopped'"
+		processPreflight + ownerGuard + shellGenerationGuard(target) + generationPreflight +
+		"_axis_stopped=0; " + supervisor +
+		"for _axis_pid in " + pids + "; do if _axis_pid_is_unmanaged \"$_axis_pid\"; then kill -KILL \"$_axis_pid\" || exit $?; _axis_stopped=1; fi; done; " +
+		"if [ \"$_axis_stopped\" = 1 ]; then echo '" + modelStopMarker + "stopped'; else echo '" + modelStopMarker + "not_running'; fi"
 }
 
 func shellGenerationGuard(target modellife.StopTarget) string {
@@ -2224,6 +2229,7 @@ type modelStopDisposition string
 const (
 	modelStopStopped               modelStopDisposition = "stopped"
 	modelStopNotRunning            modelStopDisposition = "not_running"
+	modelStopManagedOwner          modelStopDisposition = "managed_owner"
 	modelStopWrongOwner            modelStopDisposition = "wrong_owner"
 	modelStopInspectionUnavailable modelStopDisposition = "inspection_unavailable"
 	modelStopGenerationMismatch    modelStopDisposition = "generation_mismatch"
@@ -2239,7 +2245,10 @@ const modelStopMarker = "axis-stop-result:"
 // said so; an unrecognized success is an error, never an assumed success.
 func classifyModelStop(out string, err error) (modelStopDisposition, error) {
 	switch {
-	case strings.Contains(out, modelStopMarker+string(modelStopInspectionUnavailable)):
+	case strings.Contains(out, modellife.LegacyManagedOwnerMarker):
+		return modelStopManagedOwner, nil
+	case strings.Contains(out, modellife.LegacyOwnershipUnknownMarker),
+		strings.Contains(out, modelStopMarker+string(modelStopInspectionUnavailable)):
 		return modelStopInspectionUnavailable, nil
 	case strings.Contains(out, modelStopMarker+string(modelStopWrongOwner)):
 		return modelStopWrongOwner, nil
