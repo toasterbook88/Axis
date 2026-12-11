@@ -162,7 +162,7 @@ func rootEngineIntentFixture(t *testing.T, root string) (string, models.ClusterS
 		ID: "receipt", NodeID: "fixture-target", CapturedAt: now, ExpiresAt: now.Add(time.Minute),
 		PolicyDigest: "sha256:" + hex.EncodeToString(hash[:]),
 		Artifact:     modelplan.IntentArtifact{SHA256: digest("b"), Path: "/models/fixture.gguf", Bytes: 1024 * 1024, Volume: "/models"},
-		Engine:       modelplan.IntentEngine{Name: "llama.cpp", Path: "/opt/llama-server", Version: "fixture-version", SHA256: digest("c")},
+		Engine:       modelplan.IntentEngine{Name: "llama.cpp", Path: "/opt/llama-server", Version: "version: 1.1.1 (fixture build)", SHA256: digest("c")},
 		Profile: modelplan.IntentLaunchProfile{
 			ID: "metal", Accelerator: models.AcceleratorMetal, ContextPerSlot: 1024, Slots: 1, GPULayers: 99,
 			Supervisor: "launchd", Port: 8080, BatchSize: 512, MicroBatchSize: 128,
@@ -200,7 +200,10 @@ func rootEngineIntentFixture(t *testing.T, root string) (string, models.ClusterS
 			Resources: &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 8192, MemoryTopology: models.MemoryTopologyUnified,
 				Volumes: []models.Volume{{Mount: "/models", Kind: "local"}},
 				GPUs:    []models.GPUInfo{{Vendor: "apple", Capabilities: []string{"metal"}}}},
-			Tools:       []models.ToolInfo{{Name: "llama-server", Path: r.Engine.Path, Version: r.Engine.Version}},
+			Tools: []models.ToolInfo{{
+				Name: "llama-server", Path: r.Engine.Path, Version: "1.1.1",
+				ResolvedPath: r.Engine.Path, VersionLine: r.Engine.Version,
+			}},
 			DiskWeights: []models.DiskWeight{{Path: r.Artifact.Path, Volume: "/models", Bytes: r.Artifact.Bytes, Format: "gguf"}},
 		}},
 	}

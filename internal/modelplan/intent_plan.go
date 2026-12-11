@@ -374,10 +374,10 @@ func profileObserved(node models.NodeFacts, receipt ProfileReceipt) bool {
 	}
 	var tools, weights int
 	for _, tool := range node.Tools {
-		if tool.Path != receipt.Engine.Path {
+		if tool.ResolvedPath != receipt.Engine.Path {
 			continue
 		}
-		if tool.Name != "llama-server" || tool.Version != receipt.Engine.Version {
+		if tool.Name != "llama-server" || tool.VersionLine != receipt.Engine.Version {
 			return false
 		}
 		tools++

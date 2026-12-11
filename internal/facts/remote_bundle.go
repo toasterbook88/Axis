@@ -10,6 +10,40 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+// Both remote collection paths probe the resolved executable itself for the
+// build signature when its path differs from the one used for display.
+const observeRemoteLlamaTool = `
+axis_observe_llama_tool() (
+  t=$1
+  p=$2
+  resolved=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null) || resolved=
+  case "$resolved" in
+    *[[:cntrl:]]*) resolved= ;;
+    /*) if [ ! -f "$resolved" ] || [ ! -x "$resolved" ]; then resolved=; fi ;;
+    *) resolved= ;;
+  esac
+  if [ -n "$resolved" ]; then
+    printf 'toolresolved_%s=%s\n' "$t" "$(printf '%s' "$resolved" | base64 | tr -d '\n')"
+  fi
+  line=
+  if output=$("$p" --version 2>&1); then
+    line=$(printf '%s\n' "$output" | grep -m1 '^[[:space:]]*version:')
+    if [ -n "$line" ]; then
+      printf 'toolver_%s=%s\n' "$t" "$line"
+    fi
+  fi
+  if [ -n "$resolved" ] && [ "$resolved" != "$p" ]; then
+    line=
+    if output=$("$resolved" --version 2>&1); then
+      line=$(printf '%s\n' "$output" | grep -m1 '^[[:space:]]*version:')
+    fi
+  fi
+  if [ -n "$resolved" ] && [ -n "$line" ]; then
+    printf 'toolversionline_%s=%s\n' "$t" "$line"
+  fi
+)
+`
+
 // remoteFactBundleScript gathers mandatory + best-effort facts in a single bash
 // process so slow login shells (fish) only pay startup cost once per node.
 // Output is a simple framed key/value protocol parsed by parseRemoteFactBundle.
@@ -85,6 +119,7 @@ if command -v lsblk >/dev/null 2>&1; then
 fi
 
 # Tools: path + version (same tool set as defaultToolDefs)
+` + observeRemoteLlamaTool + `
 for t in go python3 git jq nix docker ollama mlx_lm mlx_lm.server llama-cli llama-server node swift cargo gcc; do
   p=$(command -v "$t" 2>/dev/null)
   if [ -n "$p" ]; then
@@ -98,7 +133,7 @@ for t in go python3 git jq nix docker ollama mlx_lm mlx_lm.server llama-cli llam
       docker) v=$("$p" --version 2>/dev/null | head -1) ;;
       ollama) v=$("$p" --version 2>/dev/null | head -1) ;;
       mlx_lm|mlx_lm.server) v=$("$p" --help 2>/dev/null | head -1) ;;
-      llama-cli|llama-server) v=$("$p" --version 2>&1 | grep -m1 '^version:') ;;
+      llama-cli|llama-server) axis_observe_llama_tool "$t" "$p"; continue ;;
       node) v=$("$p" --version 2>/dev/null | head -1) ;;
       swift) v=$("$p" --version 2>/dev/null | head -1) ;;
       cargo) v=$("$p" --version 2>/dev/null | head -1) ;;
@@ -120,6 +155,14 @@ func parseRemoteFactBundle(out string) (remoteBundleKV, error) {
 	if !strings.Contains(out, "__AXIS_BUNDLE_V1__") {
 		return nil, fmt.Errorf("missing bundle header")
 	}
+	kv := parseRemoteBundleLines(out)
+	if kv["os"] == "" && kv["arch"] == "" {
+		return nil, fmt.Errorf("bundle missing core fields")
+	}
+	return kv, nil
+}
+
+func parseRemoteBundleLines(out string) remoteBundleKV {
 	kv := make(remoteBundleKV)
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
@@ -135,10 +178,17 @@ func parseRemoteFactBundle(out string) (remoteBundleKV, error) {
 		}
 		kv[k] = v
 	}
-	if kv["os"] == "" && kv["arch"] == "" {
-		return nil, fmt.Errorf("bundle missing core fields")
+	return kv
+}
+
+func applyRemoteToolEvidence(tool *models.ToolInfo, kv remoteBundleKV) {
+	tool.Version = parseVersionString(kv["toolver_"+tool.Name])
+	if decoded, err := base64.StdEncoding.DecodeString(kv["toolresolved_"+tool.Name]); err == nil {
+		tool.ResolvedPath = observedToolPath(string(decoded))
 	}
-	return kv, nil
+	if tool.ResolvedPath != "" {
+		tool.VersionLine = observedLlamaVersionLine(kv["toolversionline_"+tool.Name])
+	}
 }
 
 func b64field(kv remoteBundleKV, key string) string {
@@ -371,9 +421,7 @@ func (c *RemoteCollector) tryBundleCollect(ctx context.Context, facts *models.No
 		if ti.Class == "" {
 			ti.Class = models.ToolClassRuntime
 		}
-		if ver := strings.TrimSpace(kv["toolver_"+name]); ver != "" {
-			ti.Version = parseVersionString(ver)
-		}
+		applyRemoteToolEvidence(&ti, kv)
 		facts.Tools = append(facts.Tools, ti)
 	}
 

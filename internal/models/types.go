@@ -234,6 +234,10 @@ type ToolInfo struct {
 	Path    string    `json:"path" yaml:"path"`
 	Version string    `json:"version,omitempty" yaml:"version,omitempty"`
 	Class   ToolClass `json:"class" yaml:"class"`
+	// ResolvedPath and VersionLine preserve executable and build observations
+	// without changing the path lookup result or the short display version.
+	ResolvedPath string `json:"resolved_path,omitempty" yaml:"resolved_path,omitempty"`
+	VersionLine  string `json:"version_line,omitempty" yaml:"version_line,omitempty"`
 }
 
 // DiskWeight is one on-disk weight artifact observed during fact collection.

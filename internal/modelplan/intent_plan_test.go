@@ -45,13 +45,16 @@ func enginePlanFixture(t *testing.T) (Intent, Evidence, *models.ClusterSnapshot,
 			Resources: &models.Resources{RAMTotalMB: 32768, RAMFreeMB: 16000,
 				Volumes: []models.Volume{{Mount: "/models", Kind: "local"}}},
 			DiskWeights: []models.DiskWeight{{Path: "/models/fixture.gguf", Volume: "/models", Bytes: artifactSize, Format: "gguf"}},
-			Tools:       []models.ToolInfo{{Name: "llama-server", Path: "/opt/llama/bin/llama-server", Version: "test-version"}},
+			Tools: []models.ToolInfo{{
+				Name: "llama-server", Path: "/opt/bin/llama-server", Version: "1.1.1",
+				ResolvedPath: "/opt/llama/bin/llama-server", VersionLine: "version: 1.1.1 (build 12977, commit 1579b0254)",
+			}},
 		}
 		record := ProfileReceipt{
 			ID: "receipt-" + key, NodeID: node.Identity.StableID, CapturedAt: now.Add(-time.Second),
 			ExpiresAt: now.Add(time.Minute), PolicyDigest: digest,
 			Artifact: IntentArtifact{Path: "/models/fixture.gguf", Volume: "/models", SHA256: fixtureDigest("b"), Bytes: artifactSize},
-			Engine:   IntentEngine{Name: "llama.cpp", Path: node.Tools[0].Path, Version: node.Tools[0].Version, SHA256: fixtureDigest("c")},
+			Engine:   IntentEngine{Name: "llama.cpp", Path: node.Tools[0].ResolvedPath, Version: node.Tools[0].VersionLine, SHA256: fixtureDigest("c")},
 			Profile: IntentLaunchProfile{ID: "one-slot", Accelerator: models.AcceleratorType(key), ContextPerSlot: 4096,
 				Slots: 1, GPULayers: 99, BatchSize: 512, MicroBatchSize: 128, Port: 8080},
 			Capabilities: []string{"streaming", "chat"}, PeakRAMMB: 2048, KVCacheMB: 512, RuntimeScratchMB: 256,
@@ -159,8 +162,20 @@ func TestPlanEngineQualificationAndExclusions(t *testing.T) {
 		{"future collector", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, now time.Time) {
 			s.Nodes[0].CollectedAt = now
 		}},
-		{"wrong engine version", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
-			s.Nodes[0].Tools[0].Version = "unverified"
+		{"different build with same short version", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Tools[0].VersionLine = "version: 1.1.1 (build 12978, commit 2679b0254)"
+		}},
+		{"no resolved executable path", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Tools[0].ResolvedPath = ""
+		}},
+		{"no exact version line", engineUnknown, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			s.Nodes[0].Tools[0].VersionLine = ""
+		}},
+		{"receipt names lexical executable alias", engineUnknown, "no-selection", func(_ *Intent, e *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			e.Receipts[0].Engine.Path = s.Nodes[0].Tools[0].Path
+		}},
+		{"receipt names short version", engineUnknown, "no-selection", func(_ *Intent, e *Evidence, s *models.ClusterSnapshot, _ time.Time) {
+			e.Receipts[0].Engine.Version = s.Nodes[0].Tools[0].Version
 		}},
 		{"insufficient host memory", engineRefused, "no-selection", func(_ *Intent, _ *Evidence, s *models.ClusterSnapshot, _ time.Time) {
 			s.Nodes[0].Resources.RAMFreeMB = 1024
@@ -233,7 +248,7 @@ func TestPlanEngineRequiresUnambiguousArtifactAndCUDAFacts(t *testing.T) {
 	}{
 		{"same path with different tool version", func(n *models.NodeFacts) {
 			other := n.Tools[0]
-			other.Version = "other"
+			other.VersionLine = "version: 1.1.1 (other build)"
 			n.Tools = append(n.Tools, other)
 		}},
 		{"same path with different weights", func(n *models.NodeFacts) {

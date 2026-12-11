@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/transport"
 )
@@ -440,12 +441,12 @@ func (c *RemoteCollector) remoteTools(ctx context.Context) []models.ToolInfo {
 			Class: td.class,
 		}
 
-		if td.versionCmd != "" {
-			if td.versionLine != "" {
-				if vOut, err := c.Exec.Run(ctx, td.versionCmd+" 2>&1"); err == nil {
-					ti.Version = parseVersionString(selectVersionLine(vOut, td.versionLine))
-				}
-			} else if vOut, err := c.Exec.Run(ctx, td.versionCmd+" 2>/dev/null"); err == nil {
+		if td.llama {
+			if out, err := c.Exec.Run(ctx, observeRemoteLlamaTool+"axis_observe_llama_tool "+td.name+" "+shellescape.Quote(path)); err == nil {
+				applyRemoteToolEvidence(&ti, parseRemoteBundleLines(out))
+			}
+		} else if td.versionCmd != "" {
+			if vOut, err := c.Exec.Run(ctx, td.versionCmd+" 2>/dev/null"); err == nil {
 				ti.Version = parseVersionString(vOut)
 			}
 		}

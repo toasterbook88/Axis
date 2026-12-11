@@ -2,7 +2,9 @@ package facts
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -425,10 +427,7 @@ type toolDef struct {
 	name       string
 	class      models.ToolClass
 	versionCmd string // command to get version, empty if none
-	// versionLine, when set, means the tool prints its version on stderr
-	// among other lines: the output is read with stderr merged and only the
-	// first line starting with this prefix is parsed.
-	versionLine string
+	llama      bool   // llama.cpp emits a build signature on stderr
 }
 
 // llamaVersionLine is the prefix of the line llama.cpp's --version prints on
@@ -446,6 +445,52 @@ func selectVersionLine(out, prefix string) string {
 	return ""
 }
 
+func resolvedLocalToolPath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil || observedToolPath(resolved) == "" {
+		return ""
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return ""
+	}
+	return resolved
+}
+
+func observedToolPath(path string) string {
+	if filepath.IsAbs(path) && filepath.Clean(path) == path && !strings.ContainsAny(path, "\r\n\x00") {
+		return path
+	}
+	return ""
+}
+
+func observedLlamaVersionLine(output string) string {
+	line := selectVersionLine(output, llamaVersionLine)
+	if strings.TrimSpace(strings.TrimPrefix(line, llamaVersionLine)) == "" || strings.ContainsAny(line, "\r\n\x00") {
+		return ""
+	}
+	return line
+}
+
+func collectLocalLlamaTool(ctx context.Context, tool *models.ToolInfo) {
+	tool.ResolvedPath = resolvedLocalToolPath(tool.Path)
+	if out, err := runToolVersionCommand(ctx, tool.Path, "--version").CombinedOutput(); err == nil {
+		tool.Version = parseVersionString(selectVersionLine(string(out), llamaVersionLine))
+		if tool.ResolvedPath == tool.Path {
+			tool.VersionLine = observedLlamaVersionLine(string(out))
+		}
+	}
+	if tool.ResolvedPath != "" && tool.ResolvedPath != tool.Path {
+		if out, err := runToolVersionCommand(ctx, tool.ResolvedPath, "--version").CombinedOutput(); err == nil {
+			tool.VersionLine = observedLlamaVersionLine(string(out))
+		}
+	}
+}
+
 // defaultToolDefs returns the tightly scoped set of tools to detect in Phase 1.
 func defaultToolDefs() []toolDef {
 	return []toolDef{
@@ -458,8 +503,8 @@ func defaultToolDefs() []toolDef {
 		{name: "ollama", class: models.ToolClassAICLI, versionCmd: "ollama --version"},
 		{name: "mlx_lm", class: models.ToolClassAICLI, versionCmd: "mlx_lm --help"},
 		{name: "mlx_lm.server", class: models.ToolClassAICLI, versionCmd: "mlx_lm.server --help"},
-		{name: "llama-cli", class: models.ToolClassAICLI, versionCmd: "llama-cli --version", versionLine: llamaVersionLine},
-		{name: "llama-server", class: models.ToolClassAICLI, versionCmd: "llama-server --version", versionLine: llamaVersionLine},
+		{name: "llama-cli", class: models.ToolClassAICLI, llama: true},
+		{name: "llama-server", class: models.ToolClassAICLI, llama: true},
 		{name: "node", class: models.ToolClassRuntime, versionCmd: "node --version"},
 		{name: "swift", class: models.ToolClassBuild, versionCmd: "swift --version"},
 		{name: "cargo", class: models.ToolClassBuild, versionCmd: "cargo --version"},
@@ -485,14 +530,12 @@ func DiscoverTools(ctx context.Context) []models.ToolInfo {
 			Class: td.class,
 		}
 
-		if td.versionCmd != "" {
+		if td.llama {
+			collectLocalLlamaTool(ctx, &ti)
+		} else if td.versionCmd != "" {
 			parts := strings.Fields(td.versionCmd)
 			cmd := runToolVersionCommand(ctx, parts[0], parts[1:]...)
-			if td.versionLine != "" {
-				if out, err := cmd.CombinedOutput(); err == nil {
-					ti.Version = parseVersionString(selectVersionLine(string(out), td.versionLine))
-				}
-			} else if out, err := cmd.Output(); err == nil {
+			if out, err := cmd.Output(); err == nil {
 				ti.Version = parseVersionString(string(out))
 			}
 		}

@@ -17,7 +17,7 @@ The intent pins the workload. Supply the allowed artifact digests, required API 
 
 ## Prepare the private evidence
 
-1. Confirm the observed device, executable version, artifact and local mounted volume through the AXIS facts for the target. Measure the byte size and SHA-256 of the actual engine executable and artifact on that target. For example, run `wc -c < model.gguf` for bytes and `shasum -a 256 llama-server model.gguf` for digests. Record the executable's `--version` output in the receipt. Resolve stable paths before recording them.
+1. Confirm the observed device, executable build, artifact and local mounted volume through the AXIS facts for the target. Resolve the installed executable with `engine_path=$(realpath "$(command -v llama-server)")` and run `"$engine_path" --version 2>&1`. Record the resolved path as `engine.path` and the first `version:` line as `engine.version`, with surrounding whitespace removed. Keep the prefix and the complete build details on that line. These values must match the published `resolved_path` and `version_line`. Measure the artifact size and both SHA-256 digests on the target with `wc -c < model.gguf` and `shasum -a 256 "$engine_path" model.gguf`.
 2. On NVIDIA, record index, UUID, total and free VRAM from the same `nvidia-smi --query-gpu=index,name,memory.total,memory.free,uuid --format=csv,noheader,nounits` row. Keep the raw UUID in protected collection material. The published and private fingerprint is the SHA-256 of `axis.nvidia-gpu/v1`, a NUL byte, the normalized stable node ID, a NUL byte, and the lowercase UUID. Prefix the lowercase digest with `sha256:`. On Metal, rely on the verified node identity and unified memory facts.
 3. Measure under the policy's benchmark protocol. Pin its fixture digests, token ranges, warm-up and cache conditions, concurrency, number of trials and metric aggregation. Use the published tests or synthetic requests on an authorized probe endpoint and verify each required API behavior. For streaming, start a monotonic clock at dispatch, record the first nonempty assistant content event, and measure decode rate from the first content event through completion using the server's completion-token count. Include warm and cold cases according to the pinned protocol. Record peak memory from the owned invocation and its device counters. On Linux, use the process high-water mark in `/proc/<pid>/status` and corroborate device peaks against the process's GPU identity. On Metal, record the maximum resident memory of the exact invocation in the benchmark receipt. Bound KV cache and runtime scratch memory separately. On CUDA verify that the isolated GPU is the only engine-visible device and that its engine selector is `CUDA0`. Record device and receipt timestamps.
 4. Use the `axis.engine-evidence/v1` bundle. Set the approved policy and add one receipt per measured artifact, executable, target and profile. Store the file as `engine-evidence.json` with mode `0600` or stricter in an owner-only AXIS state directory. The artifact and policy digests in the example below are placeholders.
@@ -51,7 +51,7 @@ The intent pins the workload. Supply the allowed artifact digests, required API 
       "engine": {
         "name": "llama.cpp",
         "path": "/opt/llama/bin/llama-server",
-        "version": "example-build",
+        "version": "version: 1.1.1 (build 12977, commit 1579b0254)",
         "sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       },
       "profile": {
