@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
@@ -329,7 +330,7 @@ func validRoutes(scope RouteScope) bool {
 }
 
 func validID(value string) bool {
-	return len(value) > 0 && len(value) <= 256 && strings.TrimSpace(value) == value &&
+	return len(value) > 0 && len(value) <= 256 && utf8.ValidString(value) && strings.TrimSpace(value) == value &&
 		!strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r == 127 })
 }
 

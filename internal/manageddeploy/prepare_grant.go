@@ -1,0 +1,315 @@
+package manageddeploy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// PrepareGatewayOwner is the independently authenticated canonical namespace
+// authority. HoldPrepare atomically compares the full vector and retains its
+// fence until FinishPrepare durably records the exact terminal outcome. A
+// terminal abort also prevents later issuance if the request never arrived.
+type PrepareGatewayOwner interface {
+	HoldPrepare(context.Context, PrepareGrantIntent) (PrepareGrant, error)
+	FinishPrepare(context.Context, PrepareGrantIntent, PrepareOutcome) (PrepareClosure, error)
+}
+
+type PrepareGrantIntent struct {
+	ID             string   `json:"id"`
+	OperationID    string   `json:"operation_id"`
+	DeploymentID   string   `json:"deployment_id"`
+	DecisionSHA256 string   `json:"decision_sha256"`
+	Target         Target   `json:"target"`
+	GatewayID      string   `json:"gateway_id"`
+	Generation     uint64   `json:"generation"`
+	Aliases        []string `json:"aliases"`
+}
+
+type PrepareGrant struct {
+	IntentID string `json:"intent_id"`
+	GrantID  string `json:"grant_id"`
+}
+
+type PrepareOutcome struct {
+	IntentID      string `json:"intent_id"`
+	GrantID       string `json:"grant_id,omitempty"`
+	ReceiptSHA256 string `json:"receipt_sha256,omitempty"`
+	Abort         string `json:"abort,omitempty"`
+}
+
+type PrepareClosure struct {
+	IntentID      string `json:"intent_id"`
+	OutcomeSHA256 string `json:"outcome_sha256"`
+}
+
+type prepareGrantRecord struct {
+	Request       Request            `json:"request"`
+	Intent        PrepareGrantIntent `json:"intent"`
+	StoreIdentity string             `json:"store_identity"`
+	Outcome       *PrepareOutcome    `json:"outcome,omitempty"`
+	Closure       *PrepareClosure    `json:"closure,omitempty"`
+}
+
+// prepareOwnerCallTimeout bounds each gateway owner call made while the
+// journal lock is held, so a delayed owner cannot block expiry recovery by
+// another handler for longer than this.
+var prepareOwnerCallTimeout = 15 * time.Second
+
+func (p *Preparer) ownerCall(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, prepareOwnerCallTimeout)
+}
+
+type prepareGrantAuthority struct {
+	owner      PrepareGatewayOwner
+	generation uint64
+	store      boundStores
+}
+
+// WithPrepareGateway binds a copy of the preparer to a provisioned permanent
+// journal lock and enrolled gateway authority supplied by the target service.
+func (p *Preparer) WithPrepareGateway(owner PrepareGatewayOwner, generation uint64) (*Preparer, error) {
+	if owner == nil || generation == 0 || generation > 1<<63-1 {
+		return nil, ErrGateway
+	}
+	bound, err := bindStoreOwner(p.path)
+	if err != nil {
+		return nil, err
+	}
+	preparer := *p
+	preparer.grants = &prepareGrantAuthority{owner, generation, boundStores{owners: []storeOwner{bound}}}
+	return &preparer, nil
+}
+
+func prepareIntent(req Request, d Decision, generation uint64) (PrepareGrantIntent, error) {
+	if d.Routes.Mode != "canary" || *d.ExpectedGeneration != 0 || generation == 0 || generation > 1<<63-1 {
+		return PrepareGrantIntent{}, ErrApproval
+	}
+	intent := PrepareGrantIntent{OperationID: d.OperationID, DeploymentID: d.DeploymentID, DecisionSHA256: digest(req.Decision),
+		Target: d.Target, GatewayID: d.Routes.GatewayID, Generation: generation}
+	for _, route := range d.Routes.Before {
+		if route.State != "never-created" {
+			return PrepareGrantIntent{}, ErrApproval
+		}
+		intent.Aliases = append(intent.Aliases, route.Alias)
+	}
+	intent.ID = prepareDigest("axis.prepare-intent/v1", intent)
+	return intent, nil
+}
+
+func prepareDigest(domain string, value any) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		// Typed prepare records have no unsupported JSON fields. An invalid
+		// target cannot produce a journal digest.
+		return ""
+	}
+	return digest(append([]byte(domain+"\x00"), data...))
+}
+
+func (p *Preparer) validatePrepareGrants(state journal) error {
+	deployments := make(map[string]bool, len(state.PrepareGrants))
+	for id, record := range state.PrepareGrants {
+		v, err := verifyRequest(record.Request, p.operator, p.target, p.gatewayID)
+		if err != nil {
+			return ErrJournal
+		}
+		intent, err := prepareIntent(record.Request, v.decision, record.Intent.Generation)
+		if err != nil || intent.OperationID != id || prepareDigest("axis.prepare-record/v1", intent) !=
+			prepareDigest("axis.prepare-record/v1", record.Intent) || !validID(record.StoreIdentity) {
+			return ErrJournal
+		}
+		if p.grants != nil && record.StoreIdentity != p.grants.store.owners[0].identity() {
+			return ErrJournal
+		}
+		operation, prepared := state.Operations[id]
+		if err := record.validateOutcome(operation, prepared); err != nil {
+			return err
+		}
+		if record.Closure == nil || record.Outcome.Abort == "" {
+			if deployments[intent.DeploymentID] {
+				return ErrJournal
+			}
+			deployments[intent.DeploymentID] = true
+		}
+	}
+	return nil
+}
+
+func (r prepareGrantRecord) validateOutcome(op preparedRecord, prepared bool) error {
+	outcome := r.Outcome
+	if outcome == nil {
+		if prepared || r.Closure != nil {
+			return ErrJournal
+		}
+		return nil
+	}
+	if outcome.IntentID != r.Intent.ID {
+		return ErrJournal
+	}
+	if outcome.Abort != "" {
+		if prepared || (outcome.Abort != "expired" && outcome.Abort != "stale-plan") ||
+			outcome.ReceiptSHA256 != "" || (outcome.GrantID != "" && !validID(outcome.GrantID)) {
+			return ErrJournal
+		}
+	} else if !prepared || !validID(outcome.GrantID) || op.Receipt.DecisionHash != r.Intent.DecisionSHA256 ||
+		outcome.ReceiptSHA256 != prepareDigest("axis.prepare-receipt/v1", op.Receipt) ||
+		(r.Closure == nil && (op.ReservationIntentID != "" || op.LaunchIntentID != "")) {
+		return ErrJournal
+	}
+	if r.Closure != nil && *r.Closure != closureFor(*outcome) {
+		return ErrJournal
+	}
+	return nil
+}
+
+func closureFor(outcome PrepareOutcome) PrepareClosure {
+	return PrepareClosure{IntentID: outcome.IntentID, OutcomeSHA256: prepareDigest("axis.prepare-outcome/v1", outcome)}
+}
+
+func (p *Preparer) prepareUnderGrant(ctx context.Context, v verifiedRequest, req Request) (Prepared, error) {
+	intent, err := prepareIntent(req, v.decision, p.grants.generation)
+	if err != nil {
+		return Prepared{}, err
+	}
+	unlock, err := p.lockJournal(ctx)
+	if err != nil {
+		return Prepared{}, err
+	}
+	defer unlock()
+	state, err := p.readJournal()
+	if err != nil {
+		return Prepared{}, err
+	}
+	record, exists := state.PrepareGrants[intent.OperationID]
+	if exists && record.Intent.ID != intent.ID {
+		return Prepared{}, ErrConflict
+	}
+	if !exists {
+		if err := p.recordPrepareIntent(&state, intent, req, v); err != nil {
+			return Prepared{}, err
+		}
+		record = state.PrepareGrants[intent.OperationID]
+	}
+	if err := p.grants.store.syncStoreParent(p.path); err != nil {
+		return Prepared{}, err
+	}
+	if record.Outcome == nil {
+		if err := p.commitPrepareOutcome(ctx, state, &record, v); err != nil {
+			return Prepared{}, err
+		}
+	}
+	if record.Closure == nil {
+		callCtx, cancel := p.ownerCall(ctx)
+		closure, err := p.grants.owner.FinishPrepare(callCtx, copyPrepareIntent(intent), *record.Outcome)
+		cancel()
+		if err != nil {
+			return Prepared{}, fmt.Errorf("%w: %w", ErrGateway, err)
+		}
+		if closure != closureFor(*record.Outcome) {
+			return Prepared{}, ErrGateway
+		}
+		record.Closure = &closure
+		state.PrepareGrants[intent.OperationID] = record
+		if err := p.writeJournal(state); err != nil {
+			return Prepared{}, err
+		}
+	}
+	switch record.Outcome.Abort {
+	case "expired":
+		return Prepared{}, ErrExpired
+	case "stale-plan":
+		return Prepared{}, ErrStalePlan
+	}
+	return state.Operations[intent.OperationID].Receipt, nil
+}
+
+func (p *Preparer) recordPrepareIntent(state *journal, intent PrepareGrantIntent, req Request, v verifiedRequest) error {
+	for _, record := range state.Operations {
+		if record.Receipt.OperationID == intent.OperationID || record.Receipt.DeploymentID == intent.DeploymentID {
+			return ErrConflict
+		}
+	}
+	for _, record := range state.PrepareGrants {
+		if record.Intent.DeploymentID == intent.DeploymentID && (record.Closure == nil || record.Outcome.Abort == "") {
+			return ErrConflict
+		}
+	}
+	if err := p.checkFresh(v, p.now()); err != nil {
+		return err
+	}
+	if err := p.ledger.Check(); err != nil {
+		return err
+	}
+	if state.PrepareGrants == nil {
+		state.PrepareGrants = make(map[string]prepareGrantRecord)
+	}
+	state.PrepareGrants[intent.OperationID] = prepareGrantRecord{Request: req, Intent: intent, StoreIdentity: p.grants.store.owners[0].identity()}
+	return p.writeJournal(*state)
+}
+
+func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, record *prepareGrantRecord, v verifiedRequest) error {
+	intent := record.Intent
+	outcome := PrepareOutcome{IntentID: intent.ID}
+	fresh := p.checkFresh(v, p.now())
+	if fresh == nil {
+		callCtx, cancel := p.ownerCall(ctx)
+		grant, err := p.grants.owner.HoldPrepare(callCtx, copyPrepareIntent(intent))
+		cancel()
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrGateway, err)
+		}
+		if grant.IntentID != intent.ID || !validID(grant.GrantID) {
+			return ErrGateway
+		}
+		outcome.GrantID = grant.GrantID
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := p.now().UTC()
+	if fresh == nil {
+		fresh = p.checkFresh(v, now)
+	}
+	switch {
+	case errors.Is(fresh, ErrExpired):
+		outcome.Abort = "expired"
+	case errors.Is(fresh, ErrStalePlan):
+		outcome.Abort = "stale-plan"
+	case fresh != nil:
+		return fresh
+	default:
+		if err := p.ledger.Check(); err != nil {
+			return err
+		}
+		receipt := Prepared{OperationID: intent.OperationID, DeploymentID: intent.DeploymentID, Generation: 1,
+			DecisionHash: intent.DecisionSHA256, ClaimedAt: now}
+		outcome.ReceiptSHA256 = prepareDigest("axis.prepare-receipt/v1", receipt)
+		state.Operations[intent.OperationID] = preparedRecord{Receipt: receipt, Request: record.Request}
+	}
+	record.Outcome = &outcome
+	state.PrepareGrants[intent.OperationID] = *record
+	return p.writeJournal(state)
+}
+
+func copyPrepareIntent(intent PrepareGrantIntent) PrepareGrantIntent {
+	intent.Aliases = slices.Clone(intent.Aliases)
+	return intent
+}
+
+func (p *Preparer) requirePrepareClosure(state journal, id string) error {
+	record, exists := state.PrepareGrants[id]
+	if !exists && p.grants == nil {
+		return nil
+	}
+	// A closure is usable only under the enrollment that issued it. After the
+	// target rebinds to a later generation, an earlier closure grants nothing.
+	if !exists || p.grants == nil || record.Closure == nil || record.Outcome.Abort != "" ||
+		record.Intent.Generation != p.grants.generation {
+		return ErrGateway
+	}
+	return p.grants.store.syncStoreParent(p.path)
+}

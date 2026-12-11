@@ -101,6 +101,9 @@ func (p *Preparer) Start(ctx context.Context, req Request, supervisor ManagedSup
 		return nil, err
 	}
 	d := verified.decision
+	if err := p.requirePrepareClosure(state, d.OperationID); err != nil {
+		return nil, err
+	}
 	record, exists := state.Operations[d.OperationID]
 	if !exists || record.Receipt.DecisionHash != digest(req.Decision) || record.ReservationID == "" {
 		return nil, fmt.Errorf("%w: no matching reserved generation", ErrConflict)
@@ -208,6 +211,11 @@ func (p *Preparer) checkNativeFence(ctx context.Context, key LaunchKey, inputs L
 	}
 	state, err := p.readJournal()
 	if err != nil {
+		return err
+	}
+	// Child activation consumes the same fence as gated Start, so a pending
+	// child that Start would refuse cannot be activated through the broker.
+	if err := p.requirePrepareClosure(state, key.OperationID); err != nil {
 		return err
 	}
 	record, ok := state.Operations[key.OperationID]
