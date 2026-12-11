@@ -83,12 +83,18 @@ type NetworkWorkerResult struct {
 	Digest         string `json:"digest"`
 	State          string `json:"state"`
 	RuntimeOnly    bool   `json:"runtime_only"`
-	TablePresent   bool   `json:"table_present"`
+	TablePresent   *bool  `json:"table_present,omitempty"`
 	RuleExact      bool   `json:"rule_exact"`
 	TimerActive    bool   `json:"timer_active"`
 	RecoveryActive bool   `json:"recovery_active"`
 	Error          string `json:"error,omitempty"`
 }
+
+// networkBool records a confirmed table observation. A nil TablePresent means
+// the listing failed and presence is unknown.
+func networkBool(v bool) *bool { return &v }
+
+func networkTablePresent(v *bool) bool { return v != nil && *v }
 
 // NetworkReceipt is the frontend's report, not privileged ownership state.
 type NetworkReceipt struct {

@@ -243,7 +243,7 @@ func TestNetworkWorkerLifecycle(t *testing.T) {
 		t.Fatalf("inspect %+v %v", r, e)
 	}
 	r, e = f.run("rollback")
-	if e != nil || r.State != "rolled-back" || r.TablePresent {
+	if e != nil || r.State != "rolled-back" || r.TablePresent == nil || networkTablePresent(r.TablePresent) {
 		t.Fatalf("rollback %+v %v", r, e)
 	}
 	if _, e = f.run("apply"); e == nil {
@@ -810,20 +810,39 @@ func TestNetworkWorkerRollbackFailureDistinguishesTimerAndEmergency(t *testing.T
 	})
 }
 
-// The spec authorizes a timer rollback solely by the accepted root-owned record.
-// A transient hostname change during the rollback window (DHCP,
-// NetworkManager) must not strand the guard; manual operations still check it.
+// Apply rejects a hostname that no longer matches the plan. Inspect, keep, and
+// manual rollback of an accepted record stay available after a same-boot rename:
+// keep has disarmed the timer, and blocking them would leave the drop rule
+// installed until reboot. Timer rollback is also authorized by boot ID only.
 func TestNetworkWorkerTimerRollbackSurvivesHostnameChange(t *testing.T) {
 	f := newNetworkWorkerFixture(t)
+	f.worker.identity = func() (string, string, error) { return "renamed-by-dhcp", f.plan.BootID, nil }
+	if _, e := f.run("apply"); e == nil || !strings.Contains(e.Error(), "foreign host or boot") {
+		t.Fatalf("apply accepted a renamed host: %v", e)
+	}
+	for _, retained := range []bool{false, true} {
+		t.Run(fmt.Sprint(retained), func(t *testing.T) {
+			f := newNetworkWorkerFixture(t)
+			f.apply(t)
+			if retained {
+				if _, e := f.run("keep"); e != nil {
+					t.Fatal(e)
+				}
+			}
+			f.worker.identity = func() (string, string, error) { return "renamed-by-dhcp", f.plan.BootID, nil }
+			r, e := f.run("rollback")
+			if e != nil || r.State != "rolled-back" || f.table {
+				t.Fatalf("rollback after rename: %+v %v table=%v", r, e, f.table)
+			}
+		})
+	}
+	f = newNetworkWorkerFixture(t)
 	f.apply(t)
 	f.worker.identity = func() (string, string, error) { return "renamed-by-dhcp", f.plan.BootID, nil }
-	if _, e := f.run("rollback"); e == nil || !f.table {
-		t.Fatalf("manual rollback accepted a foreign hostname: %v", e)
-	}
 	f.worker.caller = 0
 	r, e := f.worker.run(context.Background(), NetworkWorkerRequest{Operation: "rollback", ID: f.plan.ID, Timer: true})
 	if e != nil || r.State != "rolled-back" || f.table {
-		t.Fatalf("timer rollback refused after hostname change: %+v %v", r, e)
+		t.Fatalf("timer rollback refused after hostname change: %+v %v table=%v", r, e, f.table)
 	}
 }
 
@@ -1043,10 +1062,10 @@ func TestNetworkWorkerInspectAbsentTableReportsActualPhase(t *testing.T) {
 			}
 			got, err := f.run("inspect")
 			if phase == "prepared" {
-				if err != nil || got.State != "prepared" || got.TablePresent {
+				if err != nil || got.State != "prepared" || got.TablePresent == nil || networkTablePresent(got.TablePresent) {
 					t.Fatalf("inspect state=%q err=%v tablePresent=%v", got.State, err, got.TablePresent)
 				}
-			} else if err == nil || got.State != "rollback-failed" || got.TablePresent {
+			} else if err == nil || got.State != "rollback-failed" || got.TablePresent == nil || networkTablePresent(got.TablePresent) {
 				t.Fatalf("inspect state=%q err=%v tablePresent=%v", got.State, err, got.TablePresent)
 			}
 			stored, err := f.worker.read(f.plan.ID)
@@ -1085,7 +1104,7 @@ func TestNetworkWorkerRollbackWriteFailureReportsLiveTimer(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "injected record write failure") {
 		t.Fatalf("write failure: %+v %v", result, err)
 	}
-	if result.State != "rollback-failed" || result.TablePresent || !result.TimerActive || result.RecoveryActive {
+	if result.State != "rollback-failed" || result.TablePresent == nil || networkTablePresent(result.TablePresent) || !result.TimerActive || result.RecoveryActive {
 		t.Fatalf("receipt hid the live timer: %+v", result)
 	}
 	if !f.units[networkUnit(f.plan.ID, "rollback")+".timer"].active {
@@ -1093,5 +1112,30 @@ func TestNetworkWorkerRollbackWriteFailureReportsLiveTimer(t *testing.T) {
 	}
 	if f.table {
 		t.Fatal("table remained after a successful delete")
+	}
+}
+
+func TestNetworkWorkerListFailureDoesNotClaimTableAbsent(t *testing.T) {
+	f := newNetworkWorkerFixture(t)
+	f.apply(t)
+	f.worker.execute = func(ctx context.Context, name string, args []string, input []byte, lock *os.File) ([]byte, error) {
+		if name == "nft" && strings.Contains(strings.Join(args, " "), "list tables") {
+			return nil, errors.New("injected list failure")
+		}
+		return f.execute(ctx, name, args, input, lock)
+	}
+	result, err := f.run("rollback")
+	if err == nil || !strings.Contains(err.Error(), "injected list failure") {
+		t.Fatalf("list failure: %+v %v", result, err)
+	}
+	if !f.table {
+		t.Fatal("list failure deleted the table")
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"table_present":false`) {
+		t.Fatalf("receipt claims the table is absent: %s", raw)
 	}
 }

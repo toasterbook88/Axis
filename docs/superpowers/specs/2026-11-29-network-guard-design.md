@@ -99,12 +99,15 @@ or elevate an untrusted binary automatically. Invoke this trusted binary with fi
 arguments through noninteractive sudo; missing authorization fails without a password
 prompt. Root direct invocation remains an explicit operator surface.
 
-The worker validates strict bounded plan input, digest approval, host, UID against
-SUDO_UID (or root for a direct root invocation), boot identity and scope again.
-This UID equality check applies to initial apply only. A timer rollback runs as root
-without SUDO_UID and is authorized solely by the previously accepted root-owned
-record for its plan ID; it cannot load a replacement user plan. Inspect/keep/manual
-rollback require the original submitting UID or a direct root operator.
+The worker validates strict bounded plan input, digest approval, boot identity and
+scope again. Apply also checks the hostname and the submitting UID against
+SUDO_UID (or root for a direct root invocation); that is what binds a new plan
+to this host. Inspect, keep, and rollback of an accepted record authorize with
+the boot identity, the original submitting UID or a direct root operator, and
+the plan digest. A later hostname change on the same boot does not block them.
+A timer rollback runs as root without SUDO_UID and is authorized solely by the
+previously accepted root-owned record for its plan ID; it cannot load a
+replacement user plan.
 Expiry prevents new apply only; inspect/rollback of an accepted plan remains available
 after expiry, using root-owned state. All new
 mutation descriptions pass safety.Check; deny is final and a prompt requires this
@@ -185,7 +188,8 @@ only the normal CLI that actually ran all checks can emit verified-runtime. A di
 worker invocation cannot produce a verified report from caller-supplied observations.
 
 On any failed/inconclusive post-apply check, immediately invoke owned rollback.
-Every outcome reports actual state and timer observations.
+Every outcome reports actual state and timer observations. A failed nft listing
+reports table presence as unknown and does not report the table absent.
 The timer survives frontend/worker exit. The v1 is runtime-only; no startup unit,
 global firewall service, or existing service configuration is changed.
 

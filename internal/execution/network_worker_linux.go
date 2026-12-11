@@ -388,11 +388,11 @@ func (w *networkWorker) run(ctx context.Context, req NetworkWorkerRequest) (resu
 	if err != nil {
 		return result, err
 	}
-	// A timer rollback is authorized solely by the accepted root-owned record,
-	// which the boot ID already binds to this host. The transient hostname can
-	// change during the rollback window (DHCP, NetworkManager), so comparing it
-	// here would strand the guard the timer exists to remove.
-	if (!req.Timer && hostname != r.Plan.Hostname) || boot != r.Plan.BootID {
+	// Apply binds the plan to the hostname it observed. Later inspect, keep, and
+	// rollback of that accepted record use the boot ID: keep has already
+	// disarmed the timer, and a hostname change must not leave the drop rule
+	// installed until reboot.
+	if boot != r.Plan.BootID || (req.Operation == "apply" && hostname != r.Plan.Hostname) {
 		return result, errors.New("foreign host or boot")
 	}
 	selfNS, initNS, err := w.netns()
@@ -784,11 +784,11 @@ func (w *networkWorker) kernel(ctx context.Context, r networkRootRecord) (presen
 func (w *networkWorker) observe(ctx context.Context, r networkRootRecord) (NetworkWorkerResult, error) {
 	result := NetworkWorkerResult{ID: r.Plan.ID, Digest: r.Plan.Digest, State: r.Phase, RuntimeOnly: true}
 	present, owned, exact, err := w.kernel(ctx, r)
-	result.TablePresent = present
-	result.RuleExact = exact
 	if err != nil {
 		return result, err
 	}
+	result.TablePresent = networkBool(present)
+	result.RuleExact = exact
 	if present && !owned {
 		return result, errors.New("table ownership marker mismatch")
 	}
@@ -912,7 +912,7 @@ func (w *networkWorker) apply(ctx context.Context, r networkRootRecord, executab
 	if err != nil {
 		return fail(err)
 	}
-	if observed.State != "applied-pending-verification" || !observed.TablePresent || !observed.RuleExact || !observed.TimerActive || observed.RecoveryActive {
+	if observed.State != "applied-pending-verification" || !networkTablePresent(observed.TablePresent) || !observed.RuleExact || !observed.TimerActive || observed.RecoveryActive {
 		return fail(errors.New("final apply observation lost exact rule or independent rollback"))
 	}
 	return observed, nil
@@ -932,6 +932,7 @@ func (w *networkWorker) ensureRecovery(ctx context.Context, r networkRootRecord)
 func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disarm bool) (NetworkWorkerResult, error) {
 	result := NetworkWorkerResult{ID: r.Plan.ID, Digest: r.Plan.Digest, RuntimeOnly: true, State: "rollback-failed"}
 	present, owned, _, err := w.kernel(ctx, r)
+	listed := err == nil
 	if err == nil && present && !owned {
 		err = errors.New("table ownership marker mismatch; replacement not removed")
 	}
@@ -940,6 +941,7 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 	}
 	if err == nil {
 		present, _, _, err = w.kernel(ctx, r)
+		listed = err == nil
 		if err == nil && present {
 			err = errors.New("owned table remains after deletion")
 		}
@@ -961,7 +963,9 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 			}
 			recoveryActive = recoveryActive || active
 		}
-		result.TablePresent = present
+		if listed {
+			result.TablePresent = networkBool(present)
+		}
 		result.TimerActive = timerActive
 		result.RecoveryActive = recoveryActive
 		combined := errors.Join(err, writeErr, recoveryErr, timerErr, recCheckErr)
@@ -983,7 +987,7 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 			}
 			recoveryActive = recoveryActive || active
 		}
-		result.TablePresent = present
+		result.TablePresent = networkBool(present)
 		result.TimerActive = timerActive
 		result.RecoveryActive = recoveryActive
 		combined := errors.Join(err, timerErr, recCheckErr)
@@ -1043,7 +1047,7 @@ func (w *networkWorker) keep(ctx context.Context, r networkRootRecord) (NetworkW
 	if err != nil {
 		return fail(err)
 	}
-	if observed.State != "retained" || !observed.TablePresent || !observed.RuleExact || observed.TimerActive || observed.RecoveryActive {
+	if observed.State != "retained" || !networkTablePresent(observed.TablePresent) || !observed.RuleExact || observed.TimerActive || observed.RecoveryActive {
 		return fail(errors.New("final keep observation lost exact rule or left rollback unit active"))
 	}
 	return observed, nil

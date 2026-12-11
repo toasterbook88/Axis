@@ -107,7 +107,7 @@ func runNetworkOperation(c *cobra.Command, path, operation, confirm string, keep
 	if err != nil {
 		return networkJSONError(c, err)
 	}
-	if h != p.Hostname || b != p.BootID || (operation == "apply" && p.UID != networkUID()) {
+	if b != p.BootID || (operation == "apply" && (h != p.Hostname || p.UID != networkUID())) {
 		return networkJSONError(c, errors.New("plan host, boot or UID mismatch"))
 	}
 	r := execution.NetworkReceipt{ObservedAt: networkNow().UTC(), ID: p.ID, Digest: p.Digest, RuntimeOnly: true}
@@ -149,7 +149,7 @@ func runNetworkOperation(c *cobra.Command, path, operation, confirm string, keep
 		if err != nil {
 			return rollback(err)
 		}
-		if !r.Worker.TablePresent || !r.Worker.RuleExact ||
+		if r.Worker.TablePresent == nil || !*r.Worker.TablePresent || !r.Worker.RuleExact ||
 			(r.Worker.State == "applied-pending-verification" && !r.Worker.TimerActive) ||
 			(r.Worker.State == "retained" && (r.Worker.TimerActive || r.Worker.RecoveryActive)) ||
 			(r.Worker.State != "applied-pending-verification" && r.Worker.State != "retained") {
@@ -177,7 +177,7 @@ func runNetworkOperation(c *cobra.Command, path, operation, confirm string, keep
 				return rollback(err)
 			}
 		}
-		if !r.Worker.TablePresent || !r.Worker.RuleExact {
+		if r.Worker.TablePresent == nil || !*r.Worker.TablePresent || !r.Worker.RuleExact {
 			return rollback(errors.New("guard changed during verification"))
 		}
 		if r.Worker.State == "retained" && !r.Worker.TimerActive && !r.Worker.RecoveryActive {

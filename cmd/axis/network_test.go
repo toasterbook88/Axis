@@ -58,11 +58,13 @@ func stubNetworkFrontend(t *testing.T) (*[]string, *execution.NetworkPlan) {
 			state = "rolled-back"
 			pending = false
 		}
-		return execution.NetworkWorkerResult{ID: p.ID, Digest: p.Digest, State: state, RuntimeOnly: true, TablePresent: state != "rolled-back", RuleExact: state != "rolled-back", TimerActive: pending}, nil
+		return execution.NetworkWorkerResult{ID: p.ID, Digest: p.Digest, State: state, RuntimeOnly: true, TablePresent: flag(state != "rolled-back"), RuleExact: state != "rolled-back", TimerActive: pending}, nil
 	}
 	networkReceiptSave = func(execution.NetworkReceipt) error { return nil }
 	return calls, p
 }
+
+func flag(v bool) *bool { return &v }
 func runNetworkTest(args ...string) (execution.NetworkReceipt, string, error) {
 	c := networkCmd()
 	var out bytes.Buffer
@@ -120,6 +122,18 @@ func TestNetworkFrontendRejectsApprovalAndIdentityBeforeProbe(t *testing.T) {
 		})
 	}
 }
+func TestNetworkFrontendRollbackAllowsSameBootHostnameChange(t *testing.T) {
+	calls, p := stubNetworkFrontend(t)
+	networkIdentity = func() (string, string, error) { return "renamed-by-dhcp", p.BootID, nil }
+	r, _, err := runNetworkTest("rollback", "plan", "--confirm", p.Digest)
+	if err != nil || r.State != "rolled-back" {
+		t.Fatalf("rollback after rename: %+v %v", r, err)
+	}
+	if !reflect.DeepEqual(*calls, []string{"validate", "rollback"}) {
+		t.Fatal(*calls)
+	}
+}
+
 func TestNetworkFrontendCheckFailureRollsBack(t *testing.T) {
 	for _, rollbackFails := range []bool{false, true} {
 		t.Run(map[bool]string{true: "rollback-fails", false: "rollback-succeeds"}[rollbackFails], func(t *testing.T) {
