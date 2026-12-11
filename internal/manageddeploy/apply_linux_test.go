@@ -99,3 +99,104 @@ func TestApplyServerKeepsPartialReceiptAfterTimeoutAndOversize(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyClientCorrelatesControllerReplies(t *testing.T) {
+	f := newFixtureAt(t, models.AcceleratorCUDA, time.Now().UTC())
+	request := f.sign(t)
+	v, err := decodeApplyRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := v.decision
+	for _, trial := range []struct {
+		name      string
+		change    func(*linuxApplyResult)
+		wantStage ApplyStage
+	}{
+		{"exact started", func(*linuxApplyResult) {}, ApplyStarted},
+		{"partial prepared", func(r *linuxApplyResult) {
+			r.Receipt.Stage, r.Receipt.Invocation, r.Receipt.ReservationID, r.Error = ApplyPrepared, nil, "", "capacity refused"
+		}, ApplyPrepared},
+		{"partial reserved", func(r *linuxApplyResult) {
+			r.Receipt.Stage, r.Receipt.Invocation, r.Error = ApplyReserved, nil, "start refused"
+		}, ApplyReserved},
+		{"partial pending", func(r *linuxApplyResult) {
+			r.Receipt.Stage, r.Receipt.Invocation, r.Error = ApplyStartPending, nil, "pending"
+		}, ApplyStartPending},
+		{"foreign decision", func(r *linuxApplyResult) { r.Receipt.Prepared.DecisionHash = digest([]byte("other")) }, ""},
+		{"foreign hold", func(r *linuxApplyResult) { r.Receipt.ReservationID += "-other" }, ""},
+		{"substituted weights", func(r *linuxApplyResult) { r.Receipt.Invocation.ArtifactSHA256 = digest([]byte("other")) }, ""},
+		{"foreign native effect", func(r *linuxApplyResult) { r.Receipt.Invocation.Key.EffectID = digest([]byte("other")) }, ""},
+		{"unsigned argv", func(r *linuxApplyResult) { r.Receipt.Invocation.Argv = []string{"other"} }, ""},
+		{"partial with foreign hold", func(r *linuxApplyResult) {
+			r.Receipt.Stage, r.Receipt.Invocation, r.Error = ApplyReserved, nil, "pending"
+			r.Receipt.ReservationID += "-other"
+		}, ""},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			prepared := Prepared{OperationID: d.OperationID, DeploymentID: d.DeploymentID, ClaimedAt: d.IssuedAt,
+				Generation: *d.ExpectedGeneration + 1, DecisionHash: digest(request.Decision)}
+			dispatch := LaunchDispatch{Key: launchKey(d, prepared), Manifest: v.manifest,
+				Environment: []string{"LANG=C", "LC_ALL=C", "CUDA_VISIBLE_DEVICES=" + fixtureGPUUUID}}
+			owner := reservation.ManagedOwner{OperationID: d.OperationID}
+			result := linuxApplyResult{Receipt: &ApplyReceipt{Stage: ApplyStarted, Prepared: &prepared,
+				ReservationID: owner.ReservationID(), Invocation: fixtureInvocation(dispatch, v.manifest)}}
+			trial.change(&result)
+			path := filepath.Join(protectedTemp(t), "owner.sock")
+			ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			served := make(chan error, 1)
+			go func() {
+				conn, err := ln.AcceptUnix()
+				if err == nil {
+					defer conn.Close()
+					var req Request
+					if err = readApplyFrame(conn, applyRequestMax, &req); err == nil {
+						err = writeApplyFrame(conn, result, applyResponseMax)
+					}
+				}
+				served <- err
+			}()
+			got, err := exchangeLinuxApply(t.Context(), path, request, uint32(os.Geteuid()))
+			if serveErr := <-served; serveErr != nil {
+				t.Fatal(serveErr)
+			}
+			if got.Stage != trial.wantStage || (err == nil) != (trial.wantStage == ApplyStarted) ||
+				(trial.wantStage == "" && (got.Prepared != nil || !errors.Is(err, errApplyTransport))) {
+				t.Fatalf("stage %q, error %v", got.Stage, err)
+			}
+		})
+	}
+}
+
+func TestApplyOwnerErrorBeforePrepare(t *testing.T) {
+	r := linuxApplyResult{Error: "approval refused"}
+	got, err := r.receiptFor(Request{})
+	if got != (ApplyReceipt{}) || err == nil || err.Error() != r.Error {
+		t.Fatalf("missing owner refusal: %+v %v", got, err)
+	}
+}
+
+func TestApplyClientRefusesUnsupportedOwnerScope(t *testing.T) {
+	for _, accelerator := range []models.AcceleratorType{models.AcceleratorCUDA, models.AcceleratorMetal} {
+		f := newFixtureAt(t, accelerator, time.Now().UTC())
+		if accelerator == models.AcceleratorCUDA {
+			f.decision.ExpectedGeneration = new(uint64(2))
+		}
+		req := f.sign(t)
+		v, err := decodeApplyRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := v.decision
+		prepared := &Prepared{OperationID: d.OperationID, DeploymentID: d.DeploymentID, ClaimedAt: d.IssuedAt,
+			Generation: *d.ExpectedGeneration + 1, DecisionHash: digest(req.Decision)}
+		result := linuxApplyResult{Receipt: &ApplyReceipt{Stage: ApplyPrepared, Prepared: prepared}, Error: "capacity refused"}
+		if got, err := result.receiptFor(req); got != (ApplyReceipt{}) || !errors.Is(err, errApplyTransport) {
+			t.Fatalf("unexpected receipt for supervisor %s generation %d: %+v, %v", d.Target.Supervisor, prepared.Generation, got, err)
+		}
+	}
+}

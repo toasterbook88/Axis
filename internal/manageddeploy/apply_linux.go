@@ -16,6 +16,7 @@ import (
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/reservation"
 )
 
 const (
@@ -97,17 +98,55 @@ func exchangeLinuxApply(ctx context.Context, path string, request Request, owner
 	if err := readApplyFrame(unixConn, applyResponseMax, &result); err != nil {
 		return ApplyReceipt{}, fmt.Errorf("%w: read result; exact replay can reconcile: %w", errApplyTransport, err)
 	}
-	var receipt ApplyReceipt
-	if result.Receipt != nil {
-		receipt = *result.Receipt
+	return result.receiptFor(request)
+}
+
+// Only return progress that belongs to the submitted decision. An operator
+// may use a partial receipt to reconcile a lost reply or a stopped operation.
+func (r linuxApplyResult) receiptFor(request Request) (ApplyReceipt, error) {
+	invalid := fmt.Errorf("%w: inconsistent controller receipt", errApplyTransport)
+	if r.Receipt == nil {
+		if r.Error != "" {
+			return ApplyReceipt{}, errors.New(r.Error)
+		}
+		return ApplyReceipt{}, invalid
 	}
-	if result.Error != "" {
-		return receipt, errors.New(result.Error)
+	receipt := *r.Receipt
+	v, err := decodeApplyRequest(request)
+	if err != nil || receipt.Prepared == nil {
+		return ApplyReceipt{}, invalid
 	}
-	if receipt.Stage != ApplyStarted || receipt.Prepared == nil || receipt.ReservationID == "" || receipt.Invocation == nil {
-		return ApplyReceipt{}, fmt.Errorf("%w: incomplete controller result", errApplyTransport)
+	d, prepared := v.decision, *receipt.Prepared
+	if d.Target.Supervisor != models.SupervisorSystemdSystem || *d.ExpectedGeneration != 0 ||
+		prepared.DecisionHash != digest(request.Decision) || prepared.DeploymentID != d.DeploymentID ||
+		prepared.OperationID != d.OperationID || prepared.Generation != *d.ExpectedGeneration+1 ||
+		prepared.ClaimedAt.Before(d.IssuedAt) || !prepared.ClaimedAt.Before(d.ExpiresAt) {
+		return ApplyReceipt{}, invalid
 	}
-	return receipt, nil
+	owner := reservation.ManagedOwner{OperationID: d.OperationID, DeploymentID: d.DeploymentID,
+		Generation: prepared.Generation, DecisionSHA256: prepared.DecisionHash}
+	switch receipt.Stage {
+	case ApplyPrepared:
+		if receipt.ReservationID != "" || receipt.Invocation != nil {
+			return ApplyReceipt{}, invalid
+		}
+	case ApplyReserved, ApplyStartPending:
+		if receipt.ReservationID != owner.ReservationID() || receipt.Invocation != nil {
+			return ApplyReceipt{}, invalid
+		}
+	case ApplyStarted:
+		if r.Error != "" || receipt.ReservationID != owner.ReservationID() ||
+			!receipt.Invocation.matchesManifest(launchKey(d, prepared), v.manifest) {
+			return ApplyReceipt{}, invalid
+		}
+		return receipt, nil
+	default:
+		return ApplyReceipt{}, invalid
+	}
+	if r.Error == "" {
+		return ApplyReceipt{}, invalid
+	}
+	return receipt, errors.New(r.Error)
 }
 
 // LinuxApplyServer is hosted by the protected target service. The child

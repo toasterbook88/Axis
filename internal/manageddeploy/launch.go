@@ -264,13 +264,17 @@ func observeInvocation(ctx context.Context, supervisor ManagedSupervisor, key La
 		return nil, nil
 	}
 	inv := state.Invocation
-	if state.NeverAccepted || inv == nil || inv.Key != key || inv.PID < 1 || !validID(inv.ManagerIdentity) ||
-		!validID(inv.InvocationID) || !validID(inv.ProcessStart) || (isLinuxSystemd(key.Supervisor) && !validID(inv.Cgroup)) ||
-		inv.ExecutableSHA256 != manifest.Engine.SHA256 || inv.ArtifactSHA256 != manifest.Artifact.SHA256 ||
-		!slices.Equal(inv.Argv, manifest.Argv) || !matchesEnvironment(manifest, inv.Environment) {
+	if state.NeverAccepted || !inv.matchesManifest(key, manifest) {
 		return nil, fmt.Errorf("%w: missing or incompatible invocation identity", ErrLaunchState)
 	}
 	return inv, nil
+}
+
+func (inv *Invocation) matchesManifest(key LaunchKey, manifest LaunchManifest) bool {
+	return inv != nil && inv.Key == key && inv.PID > 0 && validID(inv.ManagerIdentity) &&
+		validID(inv.InvocationID) && validID(inv.ProcessStart) && (!isLinuxSystemd(key.Supervisor) || validID(inv.Cgroup)) &&
+		inv.ExecutableSHA256 == manifest.Engine.SHA256 && inv.ArtifactSHA256 == manifest.Artifact.SHA256 &&
+		slices.Equal(inv.Argv, manifest.Argv) && matchesEnvironment(manifest, inv.Environment)
 }
 
 func matchesEnvironment(manifest LaunchManifest, reported []string) bool {

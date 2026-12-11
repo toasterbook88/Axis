@@ -80,3 +80,9 @@ func waitForLock(ctx context.Context, fd int) error {
 		}
 	}
 }
+
+// LockOpenedFileContext locks a permanent lock file already opened and
+// verified by the caller. Closing that descriptor releases the lock.
+func LockOpenedFileContext(ctx context.Context, file *os.File) error {
+	return waitForLock(ctx, int(file.Fd()))
+}
