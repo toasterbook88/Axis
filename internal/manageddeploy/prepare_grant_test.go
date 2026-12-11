@@ -15,12 +15,15 @@ import (
 type prepareOwnerFixture struct {
 	hold   func(context.Context, PrepareGrantIntent) (PrepareGrant, error)
 	finish func(context.Context, PrepareGrantIntent, PrepareOutcome) (PrepareClosure, error)
+	signed []SignedDecision
 }
 
-func (f *prepareOwnerFixture) HoldPrepare(ctx context.Context, i PrepareGrantIntent) (PrepareGrant, error) {
+func (f *prepareOwnerFixture) HoldPrepare(ctx context.Context, s SignedDecision, i PrepareGrantIntent) (PrepareGrant, error) {
+	f.signed = append(f.signed, s)
 	return f.hold(ctx, i)
 }
-func (f *prepareOwnerFixture) FinishPrepare(ctx context.Context, i PrepareGrantIntent, r PrepareOutcome) (PrepareClosure, error) {
+func (f *prepareOwnerFixture) FinishPrepare(ctx context.Context, s SignedDecision, i PrepareGrantIntent, r PrepareOutcome) (PrepareClosure, error) {
+	f.signed = append(f.signed, s)
 	return f.finish(ctx, i, r)
 }
 

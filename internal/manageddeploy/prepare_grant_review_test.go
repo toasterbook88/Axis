@@ -1,6 +1,7 @@
 package manageddeploy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -65,6 +66,14 @@ func TestPrepareClosureFromEarlierEnrollmentIsRefusedDownstream(t *testing.T) {
 	}
 	if err := p.requirePrepareClosure(state, f.decision.OperationID); err != nil {
 		t.Fatalf("closure refused under its own generation: %v", err)
+	}
+	if len(owner.signed) != 2 {
+		t.Fatalf("owner saw %d signed decisions, want hold and finish", len(owner.signed))
+	}
+	for _, s := range owner.signed {
+		if !bytes.Equal(s.Decision, req.Decision) || !bytes.Equal(s.Signature, req.Signature) {
+			t.Fatalf("owner call carried a decision other than the journaled request: %+v", s)
+		}
 	}
 	rebound := grantPreparerAt(t, f, owner, 4)
 	state, err = rebound.readJournal()
@@ -147,5 +156,141 @@ func TestMalformedUTF8GrantIDIsRefusedBeforeCommit(t *testing.T) {
 	}
 	if record := state.PrepareGrants[f.decision.OperationID]; record.Outcome != nil {
 		t.Fatalf("malformed grant id was committed: %+v", record.Outcome)
+	}
+}
+
+// Transport review finding: anyone holding a signed decision can abort its
+// prepare before the target does. That denies the step but must never let
+// the operation progress. Recovery is a new decision.
+func TestThirdPartyAbortDeniesButNeverAdvancesPrepare(t *testing.T) {
+	f := newFixture(t, models.AcceleratorMetal)
+	req := f.sign(t)
+	closed := map[string]PrepareOutcome{}
+	owner := &prepareOwnerFixture{}
+	owner.hold = func(_ context.Context, i PrepareGrantIntent) (PrepareGrant, error) {
+		if _, ok := closed[i.ID]; ok {
+			return PrepareGrant{}, errors.New("owner refused: intent-closed")
+		}
+		return PrepareGrant{IntentID: i.ID, GrantID: "the-grant"}, nil
+	}
+	owner.finish = func(_ context.Context, i PrepareGrantIntent, r PrepareOutcome) (PrepareClosure, error) {
+		if prior, ok := closed[i.ID]; ok && prior != r {
+			return PrepareClosure{}, errors.New("owner refused: different-outcome")
+		}
+		closed[i.ID] = r
+		return closureFor(r), nil
+	}
+	// The third party rebuilds the intent from the observed request.
+	intent, err := prepareIntent(req, f.decision, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.FinishPrepare(t.Context(), signedDecision(req), intent, PrepareOutcome{IntentID: intent.ID, Abort: "expired"}); err != nil {
+		t.Fatal(err)
+	}
+	p := grantPreparerAt(t, f, owner, 3)
+	if got, err := p.Prepare(t.Context(), req); !errors.Is(err, ErrGateway) || got.Generation != 0 {
+		t.Fatalf("prepare after third-party abort: %+v %v", got, err)
+	}
+	state, err := p.readJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Operations) != 0 {
+		t.Fatalf("operation committed after third-party abort: %+v", state.Operations)
+	}
+	if err := p.requirePrepareClosure(state, f.decision.OperationID); !errors.Is(err, ErrGateway) {
+		t.Fatalf("aborted intent reachable downstream: %v", err)
+	}
+	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	if _, err := p.ReserveCapacity(t.Context(), req, ledger, refusingAuthority(t)); err == nil {
+		t.Fatal("capacity reserved after third-party abort")
+	}
+	// After expiry the target records the same abort and closes cleanly.
+	f.now = f.decision.ExpiresAt
+	p = grantPreparerAt(t, f, owner, 3)
+	if _, err := p.Prepare(t.Context(), req); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired close after third-party abort: %v", err)
+	}
+}
+
+// A third party holding a copied decision can close its intent with an
+// outcome the target would not send: an abort before the hold, or an abort
+// after the target's hold. That deployment ID is then wedged on the target
+// and AXIS never advances it; recovery is a new decision with a new
+// deployment ID.
+func TestThirdPartyConflictingOutcomeWedgesOnlyThatDeployment(t *testing.T) {
+	for _, afterHold := range []bool{false, true} {
+		t.Run(map[bool]string{false: "before-hold", true: "after-hold"}[afterHold], func(t *testing.T) {
+			f := newFixture(t, models.AcceleratorMetal)
+			req := f.sign(t)
+			victim, err := prepareIntent(req, f.decision, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			forged := PrepareOutcome{IntentID: victim.ID, Abort: "stale-plan"}
+			closed := map[string]PrepareOutcome{}
+			owner := &prepareOwnerFixture{}
+			owner.hold = func(_ context.Context, i PrepareGrantIntent) (PrepareGrant, error) {
+				if _, ok := closed[i.ID]; ok {
+					return PrepareGrant{}, errors.New("owner refused: intent-closed")
+				}
+				if afterHold && i.ID == victim.ID {
+					forged.GrantID = "the-grant"
+					closed[i.ID] = forged // the third party closes right after the hold
+				}
+				return PrepareGrant{IntentID: i.ID, GrantID: "the-grant"}, nil
+			}
+			owner.finish = func(_ context.Context, i PrepareGrantIntent, r PrepareOutcome) (PrepareClosure, error) {
+				if prior, ok := closed[i.ID]; ok && prior != r {
+					return PrepareClosure{}, errors.New("owner refused: different-outcome")
+				}
+				closed[i.ID] = r
+				return closureFor(r), nil
+			}
+			if !afterHold {
+				if _, err := owner.FinishPrepare(t.Context(), signedDecision(req), victim, forged); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := grantPreparerAt(t, f, owner, 3)
+			if _, err := p.Prepare(t.Context(), req); !errors.Is(err, ErrGateway) {
+				t.Fatalf("prepare after conflicting outcome: %v", err)
+			}
+			state, err := p.readJournal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.requirePrepareClosure(state, f.decision.OperationID); !errors.Is(err, ErrGateway) {
+				t.Fatalf("wedged intent reachable downstream: %v", err)
+			}
+			ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
+			if _, err := p.ReserveCapacity(t.Context(), req, ledger, refusingAuthority(t)); err == nil {
+				t.Fatal("capacity reserved for a wedged intent")
+			}
+
+			// A new decision for the same deployment ID conflicts.
+			original := f.decision
+			f.decision.OperationID = "retry-operation"
+			sameDeployment := f.sign(t)
+			if _, err := p.Prepare(t.Context(), sameDeployment); !errors.Is(err, ErrConflict) {
+				t.Fatalf("same deployment ID after wedge: %v", err)
+			}
+			// A new decision with a new deployment ID prepares.
+			f.decision.OperationID = "recovery-operation"
+			f.decision.DeploymentID = "recovery-deployment"
+			recovery := f.sign(t)
+			if _, err := p.Prepare(t.Context(), recovery); err != nil {
+				t.Fatalf("recovery with a new deployment ID: %v", err)
+			}
+
+			// The wedge does not end at expiry.
+			f.decision = original
+			f.now = f.decision.ExpiresAt
+			p = grantPreparerAt(t, f, owner, 3)
+			if _, err := p.Prepare(t.Context(), req); !errors.Is(err, ErrGateway) {
+				t.Fatalf("wedged prepare after expiry: %v", err)
+			}
+		})
 	}
 }
