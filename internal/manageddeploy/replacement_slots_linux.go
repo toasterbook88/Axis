@@ -26,10 +26,23 @@ func receiptBacking(file *os.File) error {
 		return err
 	}
 	// Linux fs.h FS_EXTENT_FL distinguishes ext4 extent inodes from older
-	// ext2/3 formats sharing the statfs magic. Exclude compression, encryption,
-	// verity, DAX, append-only, immutable, and journaled file-data modes.
-	const extent = 0x00080000
-	const unsupported = 0x4 | 0x800 | 0x100000 | 0x200000 | 0x20 | 0x10 | 0x4000
+	// ext2/3 formats sharing the statfs magic. Exclude the per-inode
+	// compression, encryption, verity, EA-inode, DAX, append-only, immutable,
+	// and journaled file-data flags. Mount-wide dax=always and data=journal
+	// set no inode flag and are not detected here.
+	const (
+		fsExtent      = 0x00080000 // FS_EXTENT_FL
+		fsCompressed  = 0x00000004 // FS_COMPR_FL
+		fsImmutable   = 0x00000010 // FS_IMMUTABLE_FL
+		fsAppend      = 0x00000020 // FS_APPEND_FL
+		fsEncrypted   = 0x00000800 // FS_ENCRYPT_FL
+		fsJournalData = 0x00004000 // FS_JOURNAL_DATA_FL
+		fsVerity      = 0x00100000 // FS_VERITY_FL
+		fsEAInode     = 0x00200000 // FS_EA_INODE_FL
+		fsDAX         = 0x02000000 // FS_DAX_FL
+	)
+	const extent = fsExtent
+	const unsupported = fsCompressed | fsImmutable | fsAppend | fsEncrypted | fsJournalData | fsVerity | fsEAInode | fsDAX
 	if flags&extent == 0 || flags&unsupported != 0 {
 		return ErrReceiptBacking
 	}
