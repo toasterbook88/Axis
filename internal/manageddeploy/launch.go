@@ -239,7 +239,7 @@ func launchKey(d Decision, r Prepared) LaunchKey {
 		// Every system-scope target on a host shares the system slice, so
 		// the payload UID joins the unit name to keep two accounts apart.
 		scoped := digest([]byte(d.Target.Namespace + "\x00" + d.DeploymentID + "\x00" + uid))[len("sha256:"):]
-		unit, domain = "axis-managed-"+scoped[:32]+".service", "system"
+		unit, domain = models.ManagedSystemdUnitPrefix+scoped[:32]+".service", "system"
 	}
 	return LaunchKey{EffectID: digest([]byte("axis.engine-start/v1\x00" + r.DecisionHash + "\x00" + strconv.FormatUint(r.Generation, 10))),
 		DeploymentID: d.DeploymentID, OperationID: d.OperationID, Generation: r.Generation, DecisionSHA256: r.DecisionHash, ManifestSHA256: d.ManifestSHA256,

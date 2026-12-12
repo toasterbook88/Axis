@@ -1652,7 +1652,9 @@ func shellStopTarget(target modellife.StopTarget) string {
 	if target.Engine == models.EngineMLX {
 		ownerGuard = shellMLXOwnerGuard(target.Port)
 	}
-	return modellife.LegacyOwnershipGuard + unitCheck + shellListenerLookup(target.Port) +
+	// Target checks print their markers on stderr. The SSH executor returns
+	// stdout only, so send stderr to stdout before any check runs.
+	return "exec 2>&1; " + modellife.LegacyOwnershipGuard + unitCheck + shellListenerLookup(target.Port) +
 		"if test -z \"$_axis_pids\"; then echo '" + modelStopMarker + "not_running'; exit 0; fi; " +
 		processPreflight + ownerGuard + shellGenerationGuard(target) + generationPreflight +
 		"_axis_stopped=0; " + supervisor +
@@ -2243,14 +2245,7 @@ const modelStopMarker = "axis-stop-result:"
 // classifyModelStop maps script output and error into a typed disposition.
 // A missing marker with no error is treated as stopped only when the script
 // said so; an unrecognized success is an error, never an assumed success.
-func classifyModelStop(stdout string, err error) (modelStopDisposition, error) {
-	// Target scripts print markers on stderr. A local run combines the
-	// streams, while the SSH executor returns stdout and folds stderr into
-	// the error, so read the markers from both.
-	out := stdout
-	if err != nil {
-		out += "\n" + err.Error()
-	}
+func classifyModelStop(out string, err error) (modelStopDisposition, error) {
 	switch {
 	case strings.Contains(out, modellife.LegacyManagedOwnerMarker):
 		return modelStopManagedOwner, nil

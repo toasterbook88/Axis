@@ -42,6 +42,12 @@ _axis_resolve_legacy_unit() {
         *.service) ;;
         *) _axis_unknown_owner ;;
     esac
+    # A system-scope user manager is an ancestor of every user-scope unit.
+    if [ "$1" = --system ]; then
+        case "$_axis_native_id" in
+            user@*.service|user-runtime-dir@*.service) _axis_unknown_owner ;;
+        esac
+    fi
 }
 _axis_pid_is_unmanaged() {
     case "$1" in ""|0|1|*[!0-9]*) _axis_unknown_owner ;; esac
@@ -51,7 +57,13 @@ _axis_pid_is_unmanaged() {
             _axis_init_comm=$(cat /proc/1/comm 2>/dev/null) || _axis_unknown_owner
             if [ "$_axis_init_comm" = systemd ]; then
                 _axis_init_group=$(cat /proc/1/cgroup 2>/dev/null) || _axis_unknown_owner
-                [ "$_axis_init_group" = '0::/init.scope' ] || _axis_unknown_owner
+                # Pure or hybrid hierarchy: every line well formed and PID 1
+                # in the unified init scope.
+                printf '%s\n' "$_axis_init_group" | awk '
+                    $0 == "0::/init.scope" { init=1 }
+                    !/^[0-9]+:[^:]*:\// || /(^|\/)\.\.(\/|$)/ { bad=1 }
+                    END { exit !(init && !bad) }
+                ' 2>/dev/null || _axis_unknown_owner
             fi
         fi
     fi

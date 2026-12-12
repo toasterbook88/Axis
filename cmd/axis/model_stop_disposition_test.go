@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -151,21 +150,16 @@ func TestClassifyModelStopRejectsUnmarkedSuccess(t *testing.T) {
 	}
 }
 
-// The SSH executor returns stdout and folds stderr into the error, so a
-// remote refusal must still classify from the error text.
-func TestClassifyModelStopReadsRemoteStderrMarkers(t *testing.T) {
-	cases := map[string]modelStopDisposition{
-		modellife.LegacyManagedOwnerMarker:                    modelStopManagedOwner,
-		modellife.LegacyOwnershipUnknownMarker:                modelStopInspectionUnavailable,
-		modelStopMarker + string(modelStopWrongOwner):         modelStopWrongOwner,
-		modelStopMarker + string(modelStopGenerationMismatch): modelStopGenerationMismatch,
-	}
-	for marker, want := range cases {
-		err := fmt.Errorf("ssh run %q on target: exit status 1 (stderr: %s\nrefusing)", "stop", marker)
-		got, cerr := classifyModelStop("", err)
-		if cerr != nil || got != want {
-			t.Fatalf("marker %q: got %q, %v; want %q", marker, got, cerr, want)
-		}
+// The SSH executor returns stdout only, so the stop script must carry its
+// target-side refusal markers there.
+func TestStopScriptReportsManagedRefusalOnStdout(t *testing.T) {
+	script := shellStopTarget(modellife.StopTarget{
+		Port: 39734, SupervisorType: "launchd", SupervisorUnit: models.ManagedLaunchdLabelPrefix + "fixture",
+	})
+	out, err := exec.Command("sh", "-c", script).Output()
+	disposition, cerr := classifyModelStop(string(out), err)
+	if cerr != nil || disposition != modelStopManagedOwner {
+		t.Fatalf("stdout-only classification = %q, %v (stdout %q)", disposition, cerr, string(out))
 	}
 }
 
