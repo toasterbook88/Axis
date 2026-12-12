@@ -53,6 +53,9 @@ type Preparer struct {
 	now       func() time.Time
 
 	// Historical user-scope guest fixtures exercise native reconciliation.
+	// allowUserSystemdFixture is set only by package tests that drive the
+	// user-manager regression fixture; no exported constructor sets it, so a
+	// production preparer refuses every new systemd-user claim.
 	allowUserSystemdFixture bool
 }
 
