@@ -395,6 +395,11 @@ func TestPrepareGrantReserveBindsEveryJournalWriter(t *testing.T) {
 	if err := p.writeJournal(state); !errors.Is(err, ErrJournal) {
 		t.Fatalf("a non-resolution write consumed the open record's reserve: %v", err)
 	}
+	ungated := *p
+	ungated.grants = nil
+	if err := ungated.writeJournal(state); !errors.Is(err, ErrJournal) {
+		t.Fatalf("an ungated writer consumed the open record's reserve: %v", err)
+	}
 	if err := p.writePrepareResolution(state); err != nil {
 		t.Fatalf("a resolution write was refused: %v", err)
 	}

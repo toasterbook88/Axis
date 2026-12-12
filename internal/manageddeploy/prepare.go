@@ -241,7 +241,9 @@ func (p *Preparer) checkFresh(verified verifiedRequest, now time.Time) error {
 }
 
 func (p *Preparer) writeJournal(state journal) error {
-	if p.grants != nil {
+	// The reserve follows the journal's open records, not the writer's mode,
+	// so an ungated controller on the same journal cannot take the room.
+	if p.grants != nil || len(state.PrepareGrants) != 0 {
 		if err := reservePrepareResolution(state); err != nil {
 			return err
 		}

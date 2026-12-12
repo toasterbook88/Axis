@@ -353,6 +353,12 @@ func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, reco
 		if err := p.ledger.Check(); err != nil {
 			return err
 		}
+		// Take the finish-window margin again after the ledger check, just
+		// before the durable write.
+		if !p.now().Add(prepareOwnerCallTimeout).Before(v.decision.ExpiresAt) {
+			outcome.Abort = "expired"
+			break
+		}
 		receipt := Prepared{OperationID: intent.OperationID, DeploymentID: intent.DeploymentID, Generation: 1,
 			DecisionHash: intent.DecisionSHA256, ClaimedAt: now}
 		outcome.ReceiptSHA256 = prepareDigest("axis.prepare-receipt/v1", receipt)
