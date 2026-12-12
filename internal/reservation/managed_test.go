@@ -314,6 +314,34 @@ func TestOrdinaryGrantOnNodeThatLostIdentityStillSharesItsManagedHold(t *testing
 	}
 }
 
+func TestTargetClaimedByTwoNodesIsUnverifiedForEveryGrant(t *testing.T) {
+	a, _ := managedLedgers(t)
+	if _, err := a.Reserve(Entry{ID: "taken", Node: managedNode, RAMMB: 6000}); err != nil {
+		t.Fatal(err)
+	}
+	a.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), managedFacts("clone", managedID)})
+	clone := testManagedClaim("clone", deviceA, 500, 500)
+	clone.Node = "clone"
+	if _, err := a.ReserveManaged(t.Context(), clone, fixedObservation(t)); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("managed admission accepted a target that two nodes claim: %v", err)
+	}
+	// The clone's ordinary grant, its node summary and the cluster summary
+	// all charge the existing lease to the node that took it.
+	if _, err := a.Reserve(Entry{ID: "clone-grant", Node: "clone", RAMMB: 6000}); err != nil {
+		t.Fatalf("clone was charged for another node's lease: %v", err)
+	}
+	if got := a.NodeSummaryFor("clone").ReservedRAMMB; got != 6000 {
+		t.Fatalf("clone node summary: %d", got)
+	}
+	reserved := map[string]int64{}
+	for _, ns := range a.Summary().Nodes {
+		reserved[ns.Node] = ns.ReservedRAMMB
+	}
+	if reserved[managedNode] != 6000 || reserved["clone"] != 6000 {
+		t.Fatalf("cluster summary disagrees with grants: %v", reserved)
+	}
+}
+
 func managedLedgers(t *testing.T) (*Ledger, *Ledger) {
 	t.Helper()
 	t.Setenv(persist.AxisHomeEnv, t.TempDir())

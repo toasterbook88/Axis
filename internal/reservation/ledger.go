@@ -251,6 +251,20 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 		}
 		l.nodeTargets[n.Name] = target
 	}
+	// A target that more than one node proves, such as a cloned host, is not
+	// verified for any of them. Their grants and summaries fall back to the
+	// node name, and managed admission refuses them.
+	provers := make(map[string]int, len(l.nodeTargets))
+	for _, target := range l.nodeTargets {
+		if target != "" {
+			provers[target]++
+		}
+	}
+	for name, target := range l.nodeTargets {
+		if provers[target] > 1 {
+			l.nodeTargets[name] = ""
+		}
+	}
 }
 
 func (l *Ledger) systemReserveFor(node string) int64 {
@@ -324,6 +338,9 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		}
 		target := l.nodeTargets[req.Node]
 		if expected := models.NormalizeStableID(req.TargetStableID); expected != "" && expected != target {
+			if managedAdmission != nil {
+				return nil, fmt.Errorf("%w: target identity changed or is unavailable", ErrManagedHold)
+			}
 			return nil, fmt.Errorf("reservation: target identity changed or is unavailable")
 		}
 		req.TargetStableID = target
@@ -752,14 +769,12 @@ func (l *Ledger) Summary() ClusterSummary {
 	for node, ram := range l.nodeRAM {
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
+	// SetNodeLimits clears a target that more than one node proves, so each
+	// remaining target names exactly one node.
 	namesByTarget := make(map[string]string, len(l.nodeTargets))
 	for name, target := range l.nodeTargets {
 		if target != "" {
-			if _, exists := namesByTarget[target]; exists {
-				namesByTarget[target] = ""
-			} else {
-				namesByTarget[target] = name
-			}
+			namesByTarget[target] = name
 		}
 	}
 
@@ -767,9 +782,8 @@ func (l *Ledger) Summary() ClusterSummary {
 	for _, e := range l.entries {
 		name := e.Node
 		// A target-bound lease follows the one node that proves its target.
-		// When no node or more than one node claims the target, keep the
-		// lease on the node that took it. Dropping it would show that RAM
-		// as free on every node.
+		// When no node does, keep the lease on the node that took it.
+		// Dropping it would show that RAM as free on every node.
 		if mapped := namesByTarget[e.TargetStableID]; e.TargetStableID != "" && mapped != "" {
 			name = mapped
 		}
