@@ -204,7 +204,7 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 		return err
 	}
 	// Waiting for a client does not spend that client's operation budget.
-	if err := s.listener.SetDeadline(applyDeadline(ctx, applyTimeLimit)); err != nil {
+	if err := s.listener.SetDeadline(applyDeadline(ctx, applyAcceptWindow)); err != nil {
 		return err
 	}
 	acceptDone := make(chan struct{})
@@ -217,7 +217,7 @@ func (s *LinuxApplyServer) ServeNext(ctx context.Context) error {
 		<-acceptDone
 	}
 	if err != nil {
-		return err
+		return idleAccept(ctx, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -294,6 +294,26 @@ func verifyApplyPeer(conn *net.UnixConn, owner uint32) error {
 		return fmt.Errorf("%w: local peer credentials could not be verified", errApplyTransport)
 	}
 	return nil
+}
+
+// ErrIdleAccept reports an accept window that ended with no client. A service
+// loop continues after it; a deadline after accept is an ordinary error.
+var ErrIdleAccept = errors.New("managed control socket: no client before the accept window ended")
+
+// applyAcceptWindow bounds one wait for an apply client. Tests shorten it.
+var applyAcceptWindow = applyTimeLimit
+
+func idleAccept(ctx context.Context, err error) error {
+	// The listener deadline equals the context deadline when the context is
+	// the binding limit, and Accept can time out before the context's timer
+	// fires. A passed context deadline is therefore never an idle window.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return err
+	}
+	if ctx.Err() == nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrIdleAccept, err)
+	}
+	return err
 }
 
 func applyDeadline(ctx context.Context, limit time.Duration) time.Time {
