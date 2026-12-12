@@ -7,6 +7,7 @@ package reservation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -350,6 +351,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 			return nil, err
 		}
 		observation, err = managedAdmission(ctx)
+		if errors.Is(err, ErrManagedHold) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
 		}

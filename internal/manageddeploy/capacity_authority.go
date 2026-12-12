@@ -80,7 +80,8 @@ func NewLocalCapacityAuthority(cfg LocalCapacityConfig) (*LocalCapacityAuthority
 		return nil, errors.New("manageddeploy: capacity policy is not the approved policy")
 	}
 	headroom := cfg.Policy.HeadroomBasisPoints
-	if cfg.Policy.DeviceMeasurementMaxAgeSeconds <= 0 || headroom == nil || *headroom < 0 || *headroom >= 10000 {
+	const maxAgeSeconds = int64((1<<63 - 1) / time.Second)
+	if age := cfg.Policy.DeviceMeasurementMaxAgeSeconds; age <= 0 || age > maxAgeSeconds || headroom == nil || *headroom < 0 || *headroom >= 10000 {
 		return nil, errors.New("manageddeploy: capacity policy max age or headroom is invalid")
 	}
 	return &LocalCapacityAuthority{ledgerPath: cfg.LedgerPath, identity: cfg.Identity,

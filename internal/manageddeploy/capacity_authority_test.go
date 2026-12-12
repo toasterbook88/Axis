@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -240,6 +241,11 @@ func TestLocalCapacityAuthorityRefusalsLeaveLedgerUnchanged(t *testing.T) {
 			h.vmstat = strings.Replace(darwinVMStat, "Pages inactive:", "Pages purgeable:", 1)
 			return h
 		}, claim: capacityClaim("", 1000, 0), want: "lacks Pages free or Pages inactive"},
+		{name: "vm_stat count without its period", host: func() *capacityHost {
+			h := appleHost()
+			h.vmstat = strings.Replace(darwinVMStat, "200000.", "200000", 1)
+			return h
+		}, claim: capacityClaim("", 1000, 0), want: "vm_stat page count is malformed"},
 		{name: "vm_stat counts that overflow", host: func() *capacityHost {
 			h := appleHost()
 			h.vmstat = "Mach Virtual Memory Statistics: (page size of 16777216 bytes)\n" +
@@ -313,6 +319,9 @@ func TestLocalCapacityAuthorityRefusalsLeaveLedgerUnchanged(t *testing.T) {
 			if tc.want == "" || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("refused for another reason: %v", err)
 			}
+			if strings.Count(err.Error(), reservation.ErrManagedHold.Error()) != 1 {
+				t.Fatalf("refusal repeats its prefix: %v", err)
+			}
 			if !bytes.Equal(before, ledgerFileBytes(t)) {
 				t.Fatal("refusal changed the ledger")
 			}
@@ -332,6 +341,10 @@ func TestNewLocalCapacityAuthorityRefusesBadConfig(t *testing.T) {
 		{"nil identity source", func(c *LocalCapacityConfig) { c.Identity = nil }},
 		{"policy digest differs", func(c *LocalCapacityConfig) { c.ApprovedDigest = "sha256:" + strings.Repeat("d", 64) }},
 		{"max age of zero", func(c *LocalCapacityConfig) { c.Policy.DeviceMeasurementMaxAgeSeconds = 0; resign(c) }},
+		{"max age that overflows a duration", func(c *LocalCapacityConfig) {
+			c.Policy.DeviceMeasurementMaxAgeSeconds = math.MaxInt64 / 1000
+			resign(c)
+		}},
 		{"nil headroom", func(c *LocalCapacityConfig) { c.Policy.HeadroomBasisPoints = nil; resign(c) }},
 		{"negative headroom", func(c *LocalCapacityConfig) { v := int64(-1); c.Policy.HeadroomBasisPoints = &v; resign(c) }},
 		{"headroom of 10000", func(c *LocalCapacityConfig) { v := int64(10000); c.Policy.HeadroomBasisPoints = &v; resign(c) }},
