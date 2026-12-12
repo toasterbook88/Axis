@@ -314,3 +314,36 @@ Verdict: approve
 1. Carry the system domain, manager, job, grant, notification and system-slice scope across the approved path. Fixed in 836c798380e983170a0efadfdea75a313b4a767f.
 2. Bind the expected primary and supplementary credentials and preserve earlier scope state during migration. Fixed in e71484e32585302c77b7a3e7987130406b6dccb6.
 3. Verify actual masked mounts and privilege state independently of outside-unit filesystem permissions. Fixed in 836c798380e983170a0efadfdea75a313b4a767f.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #721 diff review 1 of 2 (guard command, packaging, system-scope observation)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0d2a9a9070cd62d5ad7e8e026a043360db0dcd4a
+Head: bf46405244ee887b681863c04fc229eb8e1a969e
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: the in-flight handoff check chose the expected image from the earlier observation error, so a guard that executed the engine between the two reads was reported as a launch-state error instead of pending. Fixed in 70d01a40be9b40d8d8103c737d9c7710bf4eb89f: the check reads the command line once and verifies the guard or engine image that it names.
+2. Minor: no hermetic test pinned the guard command's dispatch and its bypass of the root startup hook. Fixed in 70d01a40be9b40d8d8103c737d9c7710bf4eb89f: TestManagedGuardCommandBypassesRootStartup, which fails when the guard's own hook is removed.
+
+Questions:
+
+- Does a production-size artifact hash fit inside the dispatch window that bounds TimeoutStartUSec? open: a guest run with a realistic artifact must record it.
+- Is the check that the earlier scope is quiescent before system-scope provisioning part of this stage? open: it belongs to the installer stage, which is not in this PR.
+- Are the unprefixed InaccessiblePaths entries intended to make a host without /run/user or /run/dbus ineligible? verified: the Linux adapter section says a root unit that cannot install the masks is ineligible.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #721 diff review 2 of 2 (system unit name, properties, payload account, historical user scope)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0d2a9a9070cd62d5ad7e8e026a043360db0dcd4a
+Head: bf46405244ee887b681863c04fc229eb8e1a969e
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: the user-scope guest cases reuse the test binary as the guard, and the controller now refuses a dynamically linked guard, so the guest run needs an undocumented build flag. Fixed in 70d01a40be9b40d8d8103c737d9c7710bf4eb89f: the fixture fails early with a message that names CGO_ENABLED=0 go test -c.
+2. Minor: the runbook omitted the sha256: prefix on the supplementary groups digest, the launch-manifest target list omitted the system-scope GID and groups digest, and the adapter paragraph said system scope connects to both managers. Fixed in 70d01a40be9b40d8d8103c737d9c7710bf4eb89f.
+
+Questions:
+
+- Can a historical systemd-user Started receipt be reconciled through Start in the supported configuration? open: in this stage historical user-scope records replay through Prepare and ReserveCapacity only; Start reconciliation through a supported observer belongs to the restart-reconciliation stage.
+- Does real systemd accept the exact transient property set and produce the expected mask objects and Groups line? open: TestProtectedSystemdActivationInDisposableVM must run in a disposable guest with a CGO_ENABLED=0 release build, recording the systemd and kernel versions.
