@@ -322,3 +322,73 @@ func readLedgerBytes(t *testing.T) []byte {
 	}
 	return b
 }
+
+func TestManagedReserveFollowsStableIDAfterRename(t *testing.T) {
+	a, _ := managedLedgers(t)
+	a.SetNodeLimits([]models.NodeFacts{managedFacts("renamed", managedID)})
+	claim := testManagedClaim("one", deviceA, 1800, 3000) // still names managedNode
+	entry, err := a.ReserveManaged(t.Context(), claim, fixedObservation(t))
+	if err != nil {
+		t.Fatalf("renamed target with the same stable ID was refused: %v", err)
+	}
+	if entry.Node != "renamed" || entry.TargetStableID != managedID {
+		t.Fatalf("hold not charged to the renamed node: node=%q target=%q", entry.Node, entry.TargetStableID)
+	}
+	// A stable ID that no current node proves is still refused.
+	other := testManagedClaim("two", deviceB, 100, 100)
+	other.TargetStableID = "unknown-physical-node"
+	if _, err := a.ReserveManaged(t.Context(), other, fixedObservation(t)); err == nil {
+		t.Fatal("unproven stable ID was granted")
+	}
+}
+
+func TestSummaryAndEntriesForNodeAgreeAfterRename(t *testing.T) {
+	a, _ := managedLedgers(t)
+	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
+		t.Fatal(err)
+	}
+	a.SetNodeLimits([]models.NodeFacts{managedFacts("renamed", managedID)})
+	var summaryRenamed, summaryOld int64
+	for _, ns := range a.Summary().Nodes {
+		switch ns.Node {
+		case "renamed":
+			summaryRenamed = ns.ReservedRAMMB
+		case managedNode:
+			summaryOld = ns.ReservedRAMMB
+		}
+	}
+	renamed, old := a.EntriesForNode("renamed"), a.EntriesForNode(managedNode)
+	if summaryRenamed != 1800 || summaryOld != 0 || len(renamed) != 1 || len(old) != 0 {
+		t.Fatalf("summary renamed=%d old=%d, entries renamed=%d old=%d", summaryRenamed, summaryOld, len(renamed), len(old))
+	}
+	if got := a.AttributedNode(renamed[0]); got != "renamed" {
+		t.Fatalf("AttributedNode = %q", got)
+	}
+}
+
+// The spec's fail-closed rule: once a managed hold exists, an ordinary grant on
+// a node whose target identity is not verified is refused rather than guessed.
+func TestManagedHoldFailsClosedForOrdinaryGrantWithoutVerifiedIdentity(t *testing.T) {
+	partial := models.NodeFacts{Name: "partial-node", Status: models.StatusPartial, Resources: &models.Resources{RAMTotalMB: 8192}}
+	t.Run("no managed hold", func(t *testing.T) {
+		a, _ := managedLedgers(t)
+		a.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), partial})
+		if _, err := a.Reserve(Entry{ID: "ordinary", Node: "partial-node", RAMMB: 512}); err != nil {
+			t.Fatalf("ordinary grant without a managed hold: %v", err)
+		}
+	})
+	t.Run("managed hold elsewhere", func(t *testing.T) {
+		a, _ := managedLedgers(t)
+		if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
+			t.Fatal(err)
+		}
+		a.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), partial})
+		before := readLedgerBytes(t)
+		if _, err := a.Reserve(Entry{ID: "ordinary", Node: "partial-node", RAMMB: 512}); !errors.Is(err, ErrManagedHold) {
+			t.Fatalf("ordinary grant on an unverified node was not refused: %v", err)
+		}
+		if after := readLedgerBytes(t); !bytes.Equal(before, after) {
+			t.Fatal("refused grant changed committed state")
+		}
+	})
+}

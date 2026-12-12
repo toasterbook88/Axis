@@ -322,8 +322,19 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		if req.VRAMMB < 0 {
 			return nil, fmt.Errorf("reservation: VRAM must be >= 0")
 		}
+		// A managed claim is bound by its signed stable ID, not by the plan's
+		// mutable node name: it follows that target to the one node name that
+		// currently proves it, so a rename does not refuse it. An ordinary
+		// request keeps the stale-plan refusal when its name no longer proves
+		// the target it was planned against.
+		expected := models.NormalizeStableID(req.TargetStableID)
+		if expected != "" && managedAdmission != nil {
+			if name := l.targetNamesLocked()[expected]; name != "" {
+				req.Node = name
+			}
+		}
 		target := l.nodeTargets[req.Node]
-		if expected := models.NormalizeStableID(req.TargetStableID); expected != "" && expected != target {
+		if expected != "" && expected != target {
 			return nil, fmt.Errorf("reservation: target identity changed or is unavailable")
 		}
 		req.TargetStableID = target
@@ -481,6 +492,42 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		"owner":  req.OwnerSurface,
 	})
 	return result, nil
+}
+
+// targetNamesLocked maps each stable ID that exactly one current node name
+// proves to that name. A stable ID proven by several names maps to "".
+func (l *Ledger) targetNamesLocked() map[string]string {
+	names := make(map[string]string, len(l.nodeTargets))
+	for name, target := range l.nodeTargets {
+		if target == "" {
+			continue
+		}
+		if _, exists := names[target]; exists {
+			names[target] = ""
+		} else {
+			names[target] = name
+		}
+	}
+	return names
+}
+
+// attributedNode is the node name a hold is credited to: the one node that
+// currently proves its target, otherwise the name it was granted on.
+func attributedNode(entry Entry, names map[string]string) string {
+	if entry.TargetStableID != "" {
+		if name := names[entry.TargetStableID]; name != "" {
+			return name
+		}
+	}
+	return entry.Node
+}
+
+// AttributedNode returns the node name Summary credits the entry to, using
+// the target bindings from the last SetNodeLimits.
+func (l *Ledger) AttributedNode(entry Entry) string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return attributedNode(entry, l.targetNamesLocked())
 }
 
 func sameReservationTarget(entry Entry, name, target string) bool {
@@ -743,27 +790,11 @@ func (l *Ledger) Summary() ClusterSummary {
 	for node, ram := range l.nodeRAM {
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
-	namesByTarget := make(map[string]string, len(l.nodeTargets))
-	for name, target := range l.nodeTargets {
-		if target != "" {
-			if _, exists := namesByTarget[target]; exists {
-				namesByTarget[target] = ""
-			} else {
-				namesByTarget[target] = name
-			}
-		}
-	}
+	names := l.targetNamesLocked()
 
 	var cs ClusterSummary
 	for _, e := range l.entries {
-		name := e.Node
-		if e.TargetStableID != "" {
-			if mapped, ok := namesByTarget[e.TargetStableID]; ok && mapped != "" {
-				name = mapped
-			} else if ok {
-				name = ""
-			}
-		}
+		name := attributedNode(*e, names)
 		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
 		cs.TotalReservedMB += e.RAMMB
 		cs.TotalVRAMMB += e.VRAMMB
@@ -811,13 +842,14 @@ func (l *Ledger) Entries() []Entry {
 	return out
 }
 
-// EntriesForNode returns reservations on a specific node.
+// EntriesForNode returns the reservations Summary credits to node.
 func (l *Ledger) EntriesForNode(node string) []Entry {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	names := l.targetNamesLocked()
 	var out []Entry
 	for _, e := range l.entries {
-		if e.Node == node {
+		if attributedNode(*e, names) == node {
 			out = append(out, *e)
 		}
 	}

@@ -572,9 +572,12 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 		})
 	}
 
+	// Credit each hold to the same node name the ledger Summary uses, so a
+	// renamed target is not split across its old and new names.
+	ledger.SetNodeLimits(snap.Nodes)
 	nodesSet := make(map[string]bool)
 	for _, e := range diskEntries {
-		nodesSet[e.Node] = true
+		nodesSet[ledger.AttributedNode(e)] = true
 	}
 	for nodeName := range st.Nodes {
 		nodesSet[nodeName] = true
@@ -671,7 +674,7 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 	for nodeName := range nodesSet {
 		var ledgerReservedMB int64
 		for _, e := range currentEntries {
-			if e.Node == nodeName {
+			if ledger.AttributedNode(e) == nodeName {
 				ledgerReservedMB += e.RAMMB
 			}
 		}
@@ -695,7 +698,7 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 	for nodeName := range nodesSet {
 		var ledgerReservedMB int64
 		for _, e := range currentEntries {
-			if e.Node == nodeName {
+			if ledger.AttributedNode(e) == nodeName {
 				ledgerReservedMB += e.RAMMB
 			}
 		}
