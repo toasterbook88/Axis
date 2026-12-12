@@ -458,6 +458,22 @@ func TestHandEditedReconciliationFailsJournalValidation(t *testing.T) {
 			}
 		})
 	}
+	t.Run("effect added after reconciliation", func(t *testing.T) {
+		f, _, p, _ := reconcileStranded(t, strandedCases()[2])
+		state, err := p.readJournal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := state.Operations[f.decision.OperationID]
+		op.ReservationIntentID = (reservation.ManagedOwner{OperationID: f.decision.OperationID}).ReservationID()
+		state.Operations[f.decision.OperationID] = op
+		if err := p.writeJournal(state); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.readJournal(); !errors.Is(err, ErrJournal) {
+			t.Fatalf("reconciled record with a later effect accepted: %v", err)
+		}
+	})
 	t.Run("reconciliation on a closed abort", func(t *testing.T) {
 		f, p := expiredAbort(t)
 		state, err := p.readJournal()
