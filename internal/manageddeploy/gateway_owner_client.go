@@ -49,7 +49,7 @@ func validPort(u *url.URL) bool {
 
 func NewGatewayOwnerClient(endpoint, gatewayID string, owner ed25519.PublicKey, client *http.Client) (*GatewayOwnerClient, error) {
 	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || !validPort(u) || u.Opaque != "" || u.User != nil ||
+	if err != nil || strings.Contains(endpoint, "#") || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || !validPort(u) || u.Opaque != "" || u.User != nil ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("%w: invalid gateway owner endpoint", ErrGateway)
 	}

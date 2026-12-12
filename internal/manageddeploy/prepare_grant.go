@@ -11,8 +11,8 @@ import (
 
 // PrepareGatewayOwner is the independently authenticated canonical namespace
 // authority. HoldPrepare atomically compares the full vector and retains its
-// fence until FinishPrepare durably records the exact terminal outcome. A
-// terminal abort also prevents later issuance if the request never arrived.
+// fence until the terminal outcome or the decision's expiry, whichever comes
+// first; the exact late finish is still recorded. A terminal abort also prevents later issuance if the request never arrived.
 // Each call carries the operator-signed decision, so the owner can verify the
 // intent against the enrolled operator key instead of trusting the caller.
 type PrepareGatewayOwner interface {

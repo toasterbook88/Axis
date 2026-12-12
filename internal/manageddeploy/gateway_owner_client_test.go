@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,7 @@ func TestGatewayOwnerClientConstructorRefusals(t *testing.T) {
 		"userinfo":   {"http://u:p@owner.example.test", testOwnerGateway, pub, http.DefaultClient},
 		"query":      {ok + "/?a=1", testOwnerGateway, pub, http.DefaultClient},
 		"empty-q":    {ok + "/?", testOwnerGateway, pub, http.DefaultClient},
+		"empty-frag": {ok + "/#", testOwnerGateway, pub, http.DefaultClient},
 		"fragment":   {ok + "/#x", testOwnerGateway, pub, http.DefaultClient},
 		"path":       {ok + "/base", testOwnerGateway, pub, http.DefaultClient},
 		"no host":    {"http:///", testOwnerGateway, pub, http.DefaultClient},
@@ -515,6 +517,32 @@ func TestPreparerThroughGatewayOwnerClientRecoversLostReplies(t *testing.T) {
 		if _, err := client.HoldPrepare(t.Context(), signedDecision(req), intent); !errors.Is(err, ErrGateway) ||
 			!strings.Contains(err.Error(), "unauthorized-intent") {
 			t.Fatalf("minted intent (%s) was held: %v", name, err)
+		}
+	}
+	// Each of these passes the ID recompute and breaks one binding only.
+	reID := func(i PrepareGrantIntent) PrepareGrantIntent {
+		i.ID = ""
+		i.ID = prepareDigest("axis.prepare-intent/v1", i)
+		return i
+	}
+	otherDigest := genuine
+	otherDigest.DecisionSHA256 = digest([]byte("another decision"))
+	otherOperation := genuine
+	otherOperation.OperationID = "another-operation"
+	flipped := signedDecision(req)
+	flipped.Signature = slices.Clone(flipped.Signature)
+	flipped.Signature[0] ^= 1
+	for name, c := range map[string]struct {
+		signed SignedDecision
+		intent PrepareGrantIntent
+	}{
+		"decision digest": {signedDecision(req), reID(otherDigest)},
+		"operation":       {signedDecision(req), reID(otherOperation)},
+		"signature":       {flipped, genuine},
+	} {
+		if _, err := client.HoldPrepare(t.Context(), c.signed, c.intent); !errors.Is(err, ErrGateway) ||
+			!strings.Contains(err.Error(), "unauthorized-intent") {
+			t.Fatalf("unbound intent (%s) was held: %v", name, err)
 		}
 	}
 	f.now = f.decision.ExpiresAt
