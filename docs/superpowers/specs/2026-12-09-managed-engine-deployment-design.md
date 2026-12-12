@@ -367,3 +367,50 @@ Verdict: approve
 1. Prevent aggregate and ancestor native units from reaching a managed leaf. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
 2. Check service identity beneath a runtime mask and recheck it after unmasking. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
 3. Require a host-view cgroup witness for the Linux managed hierarchy. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 diff review 1 of 2 (target-side ownership guard)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 716a1f7fabaf899d6fb565da947d1492e8960c05
+Head: c2150878553cf80dfbaac7af54d721175ce0a73f (before the rebase onto b897ec7, same tree delta)
+Date: 2026-12-12
+Verdict: revise
+
+1. Major: stop classification read markers from the executor's error text, which quotes the whole script, so every failed stop reported managed ownership. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b: the scan is reverted and the stop script sends stderr to stdout.
+2. Major: the PID 1 witness required the whole cgroup file to equal the unified init scope, so hybrid hosts refused every ordinary stop and eviction. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b: well-formed hybrid views holding `0::/init.scope` are accepted and legacy-only views are refused.
+3. Minor: a system-scope user manager passed as a concrete service although it is an ancestor of user-scope managed units. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+
+Questions:
+
+- Does real systemd give the UnitPath and runtime-mask precedence that the force-resume guard assumes? open: TestLegacyManagedOwnershipInDisposableVM must run in a disposable guest.
+- Should cgroup v1-only hosts and systemd older than v230 refuse all ordinary unit actions? verified: the spec requires the unified init scope, and the Linux line now says legacy-only hierarchies are refused.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 diff review 2 of 2 (stop disposition, eviction, docs)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 716a1f7fabaf899d6fb565da947d1492e8960c05
+Head: c2150878553cf80dfbaac7af54d721175ce0a73f (before the rebase onto b897ec7, same tree delta)
+Date: 2026-12-12
+Verdict: revise
+
+1. Major: the same error-text classification defect as review 1 finding 1. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+2. Minor: the system-scope unit name skipped the shared managed prefix constant. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+
+Questions:
+
+- Does PID 1 read `0::/init.scope` when systemd runs inside a container with a private cgroup namespace? open: needs the gated guest or a cgroup namespace probe.
+- Should a generation-bound PID that exits between the two checks report not_running instead of inspection_unavailable? open: it fails closed; a timing race a static probe can't reproduce.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 re-review of the fixed head
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: b897ec71e3c0ab7f55aaaadcc50b056be7a8fced
+Head: fae6e7669b124ddf3431705c5aaae3321319784b
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: with stderr on stdout, a stop that failed over SSH without a marker lost the target's message. Fixed in 954592d9e4889faa65340855622255135240a0c6: the error carries the target output.
+
+Questions:
+
+- Can a container root cgroup named init.scope pass the witness? open: carried from review 2; needs a cgroup namespace probe.
