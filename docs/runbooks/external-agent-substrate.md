@@ -35,7 +35,7 @@ CLI/HTTP/MCP fact plane instead.
 
 ## MCP notes
 
-- **23 tools:** 20 read-only diagnostics + 3 advisory lease writers
+- **27 tools:** 24 read-only diagnostics + 3 advisory lease writers
   (`triangle_*_lease`). Lease tools mutate the real local ledger under advisory
   policy; they are not an execution bypass.
 - `list_reservations` / `inspect_reservation` read the ledger with

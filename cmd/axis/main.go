@@ -182,6 +182,9 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 	cmdTerminal := terminalCmd()
 	cmdTerminal.GroupID = "cluster"
 
+	cmdNetwork := networkCmd()
+	cmdNetwork.GroupID = "setup"
+	root.AddCommand(cmdNetwork)
 	root.AddCommand(cmdUpdate)
 	root.AddCommand(cmdCluster)
 	root.AddCommand(cmdNode)
