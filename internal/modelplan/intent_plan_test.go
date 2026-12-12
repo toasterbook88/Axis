@@ -100,6 +100,30 @@ func refreshFixtureAdmission(t *testing.T, snapshot *models.ClusterSnapshot) {
 
 func fixtureDigest(nibble string) string { return "sha256:" + strings.Repeat(nibble, 64) }
 
+func TestPlanEngineUsesScopedVRAMAndChargesUnknownDeviceOnSameHost(t *testing.T) {
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	intent.AllowedNodeIDs = []string{"physical-cuda"}
+	commitments := snapshot.Publication.Ledger.Admission.Nodes
+	commitments["physical-cuda"] = models.NodeAdmissionCommitment{VRAMMB: 11000, DeviceVRAMMB: map[string]int64{
+		fixtureDigest("0"): 9000,
+	}}
+	refreshFixtureAdmission(t, snapshot)
+	plan, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || plan.Status != engineQualified || plan.Selected.DeviceFingerprint != fixtureDigest("d") {
+		t.Fatalf("another device's bound capacity blocked qualification: %+v, %v", plan, err)
+	}
+	for _, candidate := range plan.Candidates {
+		if candidate.Status == engineQualified && (candidate.VRAMAvailableMB == nil || *candidate.VRAMAvailableMB != 10500) {
+			t.Fatalf("remaining device capacity did not account for unbound VRAM: %+v", candidate)
+		}
+	}
+	commitments["physical-cuda"].DeviceVRAMMB[fixtureDigest("0")] = 12000
+	refreshFixtureAdmission(t, snapshot)
+	if _, err := PlanEngine(intent, evidence, snapshot, now); !errors.Is(err, ErrEnginePublication) {
+		t.Fatalf("device totals exceeding host VRAM commitment were accepted: %v", err)
+	}
+}
+
 func TestPlanEngineHardwareProfilesAndStableIdentity(t *testing.T) {
 	intent, evidence, snapshot, now := enginePlanFixture(t)
 	result, err := PlanEngine(intent, evidence, snapshot, now)

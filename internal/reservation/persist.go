@@ -1,11 +1,13 @@
 package reservation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,21 +27,94 @@ var writeLedgerFile = persist.WritePrivateFileAtomic
 // decodeEntries parses a ledger file. A null entry decodes without error, and
 // every reader dereferences entries while holding l.mu, so it is rejected here.
 func decodeEntries(data []byte) ([]*Entry, error) {
-	var df diskFormat
-	if err := json.Unmarshal(data, &df); err != nil {
+	records, managed, err := ledgerRecords(data, false)
+	if err != nil {
 		return nil, err
 	}
-	for i, e := range df.Entries {
+	if managed {
+		return decodeManagedEntries(records, true, false)
+	}
+	var entries []*Entry
+	if records != nil {
+		if err := json.Unmarshal(records, &entries); err != nil {
+			return nil, err
+		}
+	}
+	for i, e := range entries {
 		if e == nil {
 			return nil, fmt.Errorf("entry %d is null", i)
 		}
+		if e.Managed != (ManagedHold{}) {
+			return nil, fmt.Errorf("entry %d has an invalid managed hold", i)
+		}
 	}
-	return df.Entries, nil
+	return entries, nil
 }
 
 // diskFormat represents the serialized ledger.
 type diskFormat struct {
 	Entries []*Entry `json:"entries"`
+}
+
+const managedLedgerSchema = "axis.reservation-ledger/v2"
+
+type managedDiskEntries struct {
+	Records []*Entry `json:"records"`
+}
+
+type managedDiskFormat struct {
+	Schema  string             `json:"schema"`
+	Entries managedDiskEntries `json:"entries"`
+}
+
+// Managed stores encode entries as an object so a legacy array reader refuses
+// the file. The installed writer fence remains required for managed admission.
+func ledgerRecords(data []byte, strictLegacy bool) (json.RawMessage, bool, error) {
+	var outer struct {
+		Schema  string          `json:"schema,omitempty"`
+		Entries json.RawMessage `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &outer); err != nil {
+		return nil, false, err
+	}
+	if outer.Schema == "" {
+		if strictLegacy {
+			var legacy struct {
+				Entries json.RawMessage `json:"entries"`
+			}
+			if err := persist.DecodeStrictJSON(data, &legacy); err != nil {
+				return nil, false, err
+			}
+			return legacy.Entries, false, nil
+		}
+		return outer.Entries, false, nil
+	}
+	if outer.Schema != managedLedgerSchema {
+		return nil, false, fmt.Errorf("unsupported reservation ledger schema")
+	}
+	if err := persist.DecodeStrictJSON(data, &outer); err != nil {
+		return nil, true, err
+	}
+	var object struct {
+		Records json.RawMessage `json:"records"`
+	}
+	if err := persist.DecodeStrictJSON(outer.Entries, &object); err != nil {
+		return nil, true, err
+	}
+	if len(object.Records) == 0 || bytes.Equal(bytes.TrimSpace(object.Records), []byte("null")) {
+		return nil, true, fmt.Errorf("managed ledger has no explicit records array")
+	}
+	return object.Records, true, nil
+}
+
+// ReadDiskEntries reads the last committed ledger without creating a lock or
+// reclaiming reservations. It is suitable for diagnostic snapshots.
+func ReadDiskEntries() ([]*Entry, error) {
+	data, err := readCommittedLedger()
+	if err != nil {
+		return nil, err
+	}
+	return decodeEntries(data)
 }
 
 // LockFile acquires an exclusive lock on the ledger lockfile with a 500ms timeout.
@@ -264,6 +339,17 @@ func (l *Ledger) Save() error {
 		}
 		defer l.unlockFileLocked()
 	}
+	if data, err := os.ReadFile(Path()); err == nil {
+		_, managed, decodeErr := ledgerRecords(data, false)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		if managed {
+			return ErrManagedHold
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 
 	l.mu.RLock()
 	snap := l.snapshotEntriesLocked()
@@ -293,10 +379,24 @@ func (l *Ledger) writeSnapshot(entries []*Entry) error {
 		return err
 	}
 
-	df := diskFormat{Entries: entries}
-	data, err := json.MarshalIndent(df, "", "  ")
+	var representation any = diskFormat{Entries: entries}
+	for _, entry := range entries {
+		if entry.Managed != (ManagedHold{}) {
+			for _, record := range entries {
+				if !recordedEntry(*record) || ((record.Managed != (ManagedHold{}) || strings.HasPrefix(record.ID, managedIDPrefix)) && !validManagedEntry(*record)) {
+					return fmt.Errorf("%w: invalid entry in managed ledger", ErrManagedHold)
+				}
+			}
+			representation = managedDiskFormat{Schema: managedLedgerSchema, Entries: managedDiskEntries{Records: entries}}
+			break
+		}
+	}
+	data, err := json.MarshalIndent(representation, "", "  ")
 	if err != nil {
 		return err
+	}
+	if _, managed := representation.(managedDiskFormat); managed && len(data) > maxAdmissionLedgerBytes {
+		return fmt.Errorf("%w: managed ledger would exceed admission read limit", ErrManagedHold)
 	}
 	return writeLedgerFile(path, data)
 }

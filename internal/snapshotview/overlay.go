@@ -53,6 +53,10 @@ func Clone(snap *models.ClusterSnapshot) *models.ClusterSnapshot {
 		if admission := publication.Ledger.Admission; admission != nil {
 			copy := *admission
 			copy.Nodes = maps.Clone(admission.Nodes)
+			for id, commitment := range copy.Nodes {
+				commitment.DeviceVRAMMB = maps.Clone(commitment.DeviceVRAMMB)
+				copy.Nodes[id] = commitment
+			}
 			copy.ReservationNames = append([]string(nil), admission.ReservationNames...)
 			publication.Ledger.Admission = &copy
 		}
@@ -134,17 +138,36 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 	}
 
 	reservedByNode := make(map[string]int64)
-	for _, entry := range entries {
-		reservedByNode[entry.Node] += entry.RAMMB
-	}
-	if parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID"); ledgerAvailable && parentID != "" {
-		adjusted := make(map[string]bool)
-		for _, entry := range entries {
-			if !adjusted[entry.Node] && (entry.ID == parentID || entry.OwnerExecID == parentID) {
-				reservedByNode[entry.Node] -= entry.RAMMB
-				adjusted[entry.Node] = true
-			}
+	reservedByTarget := make(map[string]int64)
+	adjustedNode, adjustedTarget := make(map[string]bool), make(map[string]bool)
+	// Count the nodes that prove each target. A target proved by more than
+	// one node, such as a cloned host, is ambiguous, so its holds stay on the
+	// node that took them rather than charging every claimant.
+	provers := make(map[string]int)
+	for i := range snap.Nodes {
+		node := &snap.Nodes[i]
+		if node.Identity == nil || node.ReservationTargetID == "" {
+			continue
 		}
+		if node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
+			provers[node.ReservationTargetID]++
+		}
+	}
+	parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
+	for _, entry := range entries {
+		pool, adjusted, key := reservedByNode, adjustedNode, entry.Node
+		// A target-bound hold follows the one node that proves that target.
+		// When no node or more than one node does, keep the charge on the
+		// entry's node. Dropping it publishes that RAM as free.
+		if entry.TargetStableID != "" && provers[entry.TargetStableID] == 1 {
+			pool, adjusted, key = reservedByTarget, adjustedTarget, entry.TargetStableID
+		}
+		if ledgerAvailable && parentID != "" && !adjusted[key] && entry.Managed == (reservation.ManagedHold{}) &&
+			(entry.ID == parentID || entry.OwnerExecID == parentID) {
+			adjusted[key] = true
+			continue
+		}
+		pool[key] += entry.RAMMB
 	}
 
 	var totalReservable, totalReserved, totalAllocatable int64
@@ -154,18 +177,21 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 			continue
 		}
 
-		reserved := int64(0)
+		var reserved, physical int64
 		if ledgerAvailable {
 			reserved = reservedByNode[node.Name]
+			if node.Identity != nil && node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
+				physical = reservedByTarget[node.ReservationTargetID]
+			}
 		}
 		if !ledgerAvailable && st != nil && st.Nodes != nil {
 			if ns, ok := st.Nodes[node.Name]; ok {
 				reserved = ns.ReservedMB
 			}
 		}
-		if reserved < 0 {
-			reserved = 0
-		}
+		reserved = max(0, reserved)
+		totalReserved += reserved
+		reserved += max(0, physical)
 		reservable := models.ReservableRAMMBWithConfig(node.Resources.RAMTotalMB, node.Resources.RAMFreeMB, node.SystemReserveMB)
 		node.RAMReservedMB = reserved
 
@@ -176,8 +202,12 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 		node.RAMAllocatableMB = allocatable
 
 		totalReservable += reservable
-		totalReserved += reserved
 		totalAllocatable += allocatable
+	}
+	if ledgerAvailable {
+		for _, amount := range reservedByTarget {
+			totalReserved += amount
+		}
 	}
 
 	snap.Summary.TotalReservableMB = totalReservable

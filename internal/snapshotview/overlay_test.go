@@ -21,6 +21,55 @@ func baseNode(name string, freeRAM int64) models.NodeFacts {
 	}
 }
 
+func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
+	node := baseNode("partial", 8192)
+	node.Status = models.StatusPartial
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{node}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
+		ID: "hold", Node: node.Name, TargetStableID: "unbound-target", RAMMB: 4096,
+	}}, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 4096 || snap.Summary.TotalReservedMB != 4096 {
+		t.Fatalf("unproven target hold was dropped: reserved=%d allocatable=%d total=%d",
+			snap.Nodes[0].RAMReservedMB, snap.Nodes[0].RAMAllocatableMB, snap.Summary.TotalReservedMB)
+	}
+}
+
+func TestReservationOverlayChargesAmbiguousTargetOnEntryNodeOnly(t *testing.T) {
+	a, b := baseNode("node-a", 8192), baseNode("node-b", 8192)
+	for _, node := range []*models.NodeFacts{&a, &b} {
+		node.ReservationTargetID = "target-a"
+		node.Identity = &models.NodeIdentity{StableID: "target-a"}
+	}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
+		ID: "hold", Node: "node-a", TargetStableID: "target-a", RAMMB: 4096,
+	}}, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[1].RAMReservedMB != 0 || snap.Summary.TotalReservedMB != 4096 {
+		t.Fatalf("ambiguous target hold was not kept on its node: a=%d b=%d total=%d",
+			snap.Nodes[0].RAMReservedMB, snap.Nodes[1].RAMReservedMB, snap.Summary.TotalReservedMB)
+	}
+}
+
+func TestReservationOverlayKeepsManagedChargeOnPhysicalTargetWithoutParentCredit(t *testing.T) {
+	t.Setenv("AXIS_EXECUTION_PARENT_ID", "parent-operation")
+	old := baseNode("renamed", 8192)
+	old.ReservationTargetID = "historical-target"
+	old.Identity = &models.NodeIdentity{StableID: old.ReservationTargetID}
+	replacement := baseNode("original-name", 8192)
+	replacement.ReservationTargetID = "replacement-target"
+	replacement.Identity = &models.NodeIdentity{StableID: replacement.ReservationTargetID}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{old, replacement}}
+	entries := []reservation.Entry{
+		{ID: "managed/parent-operation", OwnerExecID: "parent-operation", Node: replacement.Name, TargetStableID: old.ReservationTargetID,
+			RAMMB: 4096, Managed: reservation.ManagedHold{Owner: reservation.ManagedOwner{OperationID: "parent-operation", Generation: 1}}},
+		{ID: "ordinary", Node: replacement.Name, RAMMB: 512},
+	}
+	snapshotview.ApplyReservationEntries(snap, nil, entries, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[1].RAMReservedMB != 512 || snap.Summary.TotalReservedMB != 4608 {
+		t.Fatalf("unexpected reservation attribution after name reuse: %v, %v", snap.Nodes[0].RAMReservedMB, snap.Nodes[1].RAMReservedMB)
+	}
+}
+
 // ── Clone ──────────────────────────────────────────────────────────────────
 
 func TestCloneNil(t *testing.T) {

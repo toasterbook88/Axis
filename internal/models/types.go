@@ -451,8 +451,9 @@ type PublicationAdmission struct {
 }
 
 type NodeAdmissionCommitment struct {
-	RAMMB  int64 `json:"ram_mb" yaml:"ram_mb"`
-	VRAMMB int64 `json:"vram_mb" yaml:"vram_mb"`
+	RAMMB        int64            `json:"ram_mb" yaml:"ram_mb"`
+	VRAMMB       int64            `json:"vram_mb" yaml:"vram_mb"`
+	DeviceVRAMMB map[string]int64 `json:"device_vram_mb,omitempty" yaml:"device_vram_mb,omitempty"`
 }
 
 // PublicationStateEvidence identifies the legacy state input used for
