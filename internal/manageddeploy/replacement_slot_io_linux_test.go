@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -44,6 +45,9 @@ AXIS_TEST_FULL_RECEIPT_FS="$1" exec "$2" -test.run='^TestReplacementSlotsAtZeroA
 	if err != nil {
 		t.Fatalf("private full-filesystem test: %v: %s", err, out)
 	}
+	if bytes.Contains(out, []byte("--- SKIP")) {
+		t.Skipf("private filesystem run skipped:\n%s", out)
+	}
 	t.Logf("private filesystem run:\n%s", out)
 }
 
@@ -65,6 +69,7 @@ func testReplacementFullFS(t *testing.T, path string) {
 	if err := unix.Stat(path, &root); err != nil || parent.Dev == root.Dev {
 		t.Fatal("fixture path is not a dedicated mountpoint", err)
 	}
+	requireUncachedReceiptIO(t, path)
 	if os.Getenv("AXIS_TEST_FULL_RECEIPT_READBACK") == "1" {
 		verifyFullFSReceipts(t, path)
 		return
@@ -161,7 +166,7 @@ func verifyFullFSReceipts(t *testing.T, path string) {
 func TestReplacementSlotShortKernelWrites(t *testing.T) {
 	mode := os.Getenv("AXIS_TEST_SLOT_SHORT_WRITE")
 	if mode == "" {
-		for _, stage := range []string{"first", "second"} {
+		for _, stage := range []string{"first", "second", "first-aligned", "second-aligned"} {
 			t.Run(stage, func(t *testing.T) {
 				child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReplacementSlotShortKernelWrites$")
 				child.Env = append(os.Environ(), "AXIS_TEST_SLOT_SHORT_WRITE="+stage)
@@ -172,18 +177,29 @@ func TestReplacementSlotShortKernelWrites(t *testing.T) {
 		}
 		return
 	}
-	if mode != "first" && mode != "second" {
+	// A limit that is not a multiple of the device block leaves the limited
+	// direct write with nothing it can submit. A block-aligned limit lets
+	// the kernel write a block-aligned prefix, which tears the bank.
+	stage, aligned := strings.CutSuffix(mode, "-aligned")
+	if stage != "first" && stage != "second" {
 		t.Fatal("unknown short-write fixture mode")
 	}
 	f, id := receiptFile(t)
 	payload := bytes.Repeat([]byte("r"), 1024)
+	if aligned {
+		// The frame must outgrow the written prefix for the bank to tear.
+		payload = bytes.Repeat([]byte("r"), 8192)
+	}
 	var original unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &original); err != nil {
 		t.Fatal(err)
 	}
 	limited := original
 	limited.Cur = 32
-	if mode == "second" {
+	if aligned {
+		limited.Cur = 4096
+	}
+	if stage == "second" {
 		limited.Cur += testSlotBank
 	}
 	signal.Ignore(unix.SIGXFSZ)
@@ -198,30 +214,79 @@ func TestReplacementSlotShortKernelWrites(t *testing.T) {
 	if !errors.Is(writeErr, ErrReceiptAmbiguous) {
 		t.Fatalf("kernel-limited write reported %v", writeErr)
 	}
-	// Bank I/O bypasses the page cache, so the kernel cannot leave a
-	// sub-block fragment: the limited bank stays unwritten.
 	offset := int64(0)
-	if mode == "second" {
+	if stage == "second" {
 		offset = testSlotBank
 	}
 	region := make([]byte, testSlotBank)
 	if _, err := f.ReadAt(region, offset); err != nil {
 		t.Fatal(err)
 	}
-	if !zeroSlotBytes(region) {
-		t.Fatal("a kernel-limited uncached write left a partial bank")
-	}
-	out, err := readReplacementSlot(f, 0, testSlotBank, id)
-	if mode == "first" && (err != nil || out != nil) {
-		t.Fatalf("unwritten first bank read as %q, %v", out, err)
-	}
-	if mode == "second" && !errors.Is(err, ErrReceiptAmbiguous) {
-		t.Fatalf("unacknowledged first bank yielded authoritative receipt: %v", err)
+	if !aligned {
+		if !zeroSlotBytes(region) {
+			t.Fatal("a misaligned limited direct write left bytes in the bank")
+		}
+		out, err := readReplacementSlot(f, 0, testSlotBank, id)
+		if stage == "first" && (err != nil || out != nil) {
+			t.Fatalf("unwritten first bank read as %q, %v", out, err)
+		}
+		if stage == "second" && !errors.Is(err, ErrReceiptAmbiguous) {
+			t.Fatalf("unacknowledged first bank yielded authoritative receipt: %v", err)
+		}
+	} else {
+		if string(region[:8]) != replacementSlotMagic || !zeroSlotBytes(region[4096:]) {
+			t.Fatal("expected an actual partial bank")
+		}
+		if _, err := readReplacementSlot(f, 0, testSlotBank, id); !errors.Is(err, ErrReceiptAmbiguous) {
+			t.Fatalf("short write yielded authoritative receipt: %v", err)
+		}
+		if stage == "first" {
+			if err := writeReplacementSlot(f, 0, testSlotBank, id, payload); !errors.Is(err, ErrReceiptAmbiguous) {
+				t.Fatalf("torn first bank authorized a retry: %v", err)
+			}
+			return
+		}
 	}
 	if err := writeReplacementSlot(f, 0, testSlotBank, id, payload); err != nil {
 		t.Fatalf("could not retry the same prepared receipt: %v", err)
 	}
 	if out, err := readReplacementSlot(f, 0, testSlotBank, id); err != nil || !bytes.Equal(out, payload) {
 		t.Fatal("missing exact recovered receipt", err)
+	}
+}
+
+// requireUncachedReceiptIO skips where the test filesystem cannot open a
+// file for direct I/O (tmpfs before Linux 6.6). Production arenas are ext4.
+func requireUncachedReceiptIO(t *testing.T, dir string) {
+	t.Helper()
+	f, err := os.CreateTemp(dir, "uncached-probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	d, err := openReceiptSlotDevice(f)
+	if errors.Is(err, unix.EINVAL) {
+		t.Skipf("filesystem at %s does not support direct I/O", dir)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+}
+
+func TestReceiptSlotDeviceBypassesThePageCache(t *testing.T) {
+	f, _ := receiptFile(t)
+	d, err := openReceiptSlotDevice(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	flags, err := unix.FcntlInt(d.file.Fd(), unix.F_GETFL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flags&unix.O_DIRECT == 0 || flags&unix.O_DSYNC == 0 {
+		t.Fatalf("receipt bank descriptor flags %#x lack O_DIRECT or O_DSYNC", flags)
 	}
 }

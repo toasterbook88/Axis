@@ -22,6 +22,7 @@ func receiptFile(t *testing.T) (*os.File, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
+	requireUncachedReceiptIO(t, filepath.Dir(f.Name()))
 	return f, digest([]byte("example-slot"))
 }
 
