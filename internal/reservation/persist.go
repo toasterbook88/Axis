@@ -32,7 +32,7 @@ func decodeEntries(data []byte) ([]*Entry, error) {
 		return nil, err
 	}
 	if managed {
-		return decodeBoundEntries(records, true)
+		return decodeManagedEntries(records, true, false)
 	}
 	var entries []*Entry
 	if records != nil {
@@ -383,7 +383,7 @@ func (l *Ledger) writeSnapshot(entries []*Entry) error {
 	for _, entry := range entries {
 		if entry.Managed != (ManagedHold{}) {
 			for _, record := range entries {
-				if !boundEntry(*record) || (strings.HasPrefix(record.ID, managedIDPrefix) && !validManagedEntry(*record)) {
+				if !recordedEntry(*record) || ((record.Managed != (ManagedHold{}) || strings.HasPrefix(record.ID, managedIDPrefix)) && !validManagedEntry(*record)) {
 					return fmt.Errorf("%w: invalid entry in managed ledger", ErrManagedHold)
 				}
 			}

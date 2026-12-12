@@ -28,7 +28,7 @@ func ReadAdmission() (*models.PublicationAdmission, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid persisted ledger: %w", err)
 	}
-	entries, err := decodeBoundEntries(records, managed)
+	entries, err := decodeManagedEntries(records, managed, true)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,11 @@ func readCommittedLedger() ([]byte, error) {
 	return data, nil
 }
 
-func decodeBoundEntries(records json.RawMessage, managed bool) ([]*Entry, error) {
+// decodeManagedEntries decodes ledger records. Admission requires every
+// record to be bound to a physical target. Loading a managed ledger accepts an
+// ordinary lease without a target, so ordinary grants on unverified nodes
+// keep working; admission stays unavailable until that lease is gone.
+func decodeManagedEntries(records json.RawMessage, managed, requireBound bool) ([]*Entry, error) {
 	type admissionEntry struct {
 		Entry
 		RAMMB  *int64          `json:"ram_mb"`
@@ -119,7 +123,11 @@ func decodeBoundEntries(records json.RawMessage, managed bool) ([]*Entry, error)
 		if !managed {
 			entry.TargetStableID = models.NormalizeStableID(entry.TargetStableID)
 		}
-		if !boundEntry(entry) || seen[entry.ID] {
+		valid := recordedEntry(entry)
+		if requireBound {
+			valid = boundEntry(entry)
+		}
+		if !valid || seen[entry.ID] {
 			return nil, fmt.Errorf("persisted ledger contains an unbound, invalid or duplicate commitment")
 		}
 		if entry.Managed != (ManagedHold{}) || strings.HasPrefix(entry.ID, managedIDPrefix) {

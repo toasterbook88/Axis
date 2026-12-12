@@ -101,8 +101,15 @@ func canonicalTarget(id string) bool {
 }
 
 func boundEntry(entry Entry) bool {
+	return canonicalTarget(entry.TargetStableID) && recordedEntry(entry)
+}
+
+// recordedEntry reports whether an ordinary lease can be stored in a managed
+// ledger. A lease granted on a node without a verified identity has no target;
+// it stays unresolved, so managed admission refuses while it exists.
+func recordedEntry(entry Entry) bool {
 	return strings.TrimSpace(entry.ID) != "" && strings.TrimSpace(entry.Node) != "" &&
-		canonicalTarget(entry.TargetStableID) && entry.RAMMB > 0 && entry.VRAMMB >= 0
+		(entry.TargetStableID == "" || canonicalTarget(entry.TargetStableID)) && entry.RAMMB > 0 && entry.VRAMMB >= 0
 }
 
 func validManagedEntry(entry Entry) bool {
@@ -128,16 +135,35 @@ type physicalCommitments struct {
 	unified     bool
 }
 
+// measureCommitments sums the physical commitments that share the managed
+// target's host RAM and device VRAM. Managed admission is strict: the target
+// must be verified and every commitment in the ledger must be bound to a
+// physical target.
 func measureCommitments(entries map[string]*Entry, target string) (physicalCommitments, error) {
 	if !canonicalTarget(target) {
 		return physicalCommitments{}, fmt.Errorf("%w: target identity is unavailable", ErrManagedHold)
 	}
-	b := physicalCommitments{ramLimit: math.MaxInt64, deviceVRAM: map[string]int64{}, deviceLimit: map[string]int64{}}
 	for _, entry := range entries {
 		if !boundEntry(*entry) {
 			return physicalCommitments{}, fmt.Errorf("%w: unresolved physical commitment", ErrManagedHold)
 		}
-		if entry.TargetStableID != target {
+	}
+	return sumCommitments(entries, func(entry Entry) bool { return entry.TargetStableID == target })
+}
+
+// measureOrdinaryCommitments sums the commitments an ordinary grant on node
+// shares capacity with, using the same node or target match as the node
+// budget. Ordinary grants keep the legacy interface: an unverified node and
+// unbound leases elsewhere do not refuse the grant. A managed hold that the
+// match attributes to this node still caps it.
+func measureOrdinaryCommitments(entries map[string]*Entry, node, target string) (physicalCommitments, error) {
+	return sumCommitments(entries, func(entry Entry) bool { return sameReservationTarget(entry, node, target) })
+}
+
+func sumCommitments(entries map[string]*Entry, shares func(Entry) bool) (physicalCommitments, error) {
+	b := physicalCommitments{ramLimit: math.MaxInt64, deviceVRAM: map[string]int64{}, deviceLimit: map[string]int64{}}
+	for _, entry := range entries {
+		if !shares(*entry) {
 			continue
 		}
 		hold := entry.Managed

@@ -273,6 +273,47 @@ func TestManagedAndOrdinaryConcurrentGrantsCannotOvercommit(t *testing.T) {
 	}
 }
 
+func TestOrdinaryGrantsKeepWorkingOnUnverifiedNodesBesideManagedHold(t *testing.T) {
+	a, b := managedLedgers(t)
+	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
+		t.Fatal(err)
+	}
+	unverified := models.NodeFacts{Name: "unverified-node", Status: models.StatusPartial, Resources: &models.Resources{RAMTotalMB: 8192}}
+	for _, l := range []*Ledger{a, b} {
+		l.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
+	}
+	if _, err := b.Reserve(Entry{ID: "unverified", Node: "unverified-node", RAMMB: 500, VRAMMB: 100}); err != nil {
+		t.Fatalf("managed hold elsewhere refused an ordinary grant on an unverified node: %v", err)
+	}
+	// The unbound lease now in the ledger must not refuse ordinary grants on
+	// the verified node either, while still sharing that node's managed budget.
+	if _, err := a.Reserve(Entry{ID: "verified-small", Node: managedNode, RAMMB: 300}); err != nil {
+		t.Fatalf("unbound lease elsewhere refused an ordinary grant: %v", err)
+	}
+	if _, err := a.Reserve(Entry{ID: "verified-too-big", Node: managedNode, RAMMB: 4600}); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("ordinary grant overcommitted the managed host: %v", err)
+	}
+	// Managed admission stays strict about the unbound lease.
+	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("two", deviceB, 100, 100), fixedObservation(t)); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("managed admission accepted an unbound commitment: %v", err)
+	}
+}
+
+func TestOrdinaryGrantOnNodeThatLostIdentityStillSharesItsManagedHold(t *testing.T) {
+	a, b := managedLedgers(t)
+	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", "", 3000, 0), fixedObservation(t)); err != nil {
+		t.Fatal(err)
+	}
+	lost := models.NodeFacts{Name: managedNode, Status: models.StatusPartial, Resources: &models.Resources{RAMTotalMB: 8192}}
+	b.SetNodeLimits([]models.NodeFacts{lost})
+	if _, err := b.Reserve(Entry{ID: "fits", Node: managedNode, RAMMB: 100}); err != nil {
+		t.Fatalf("ordinary grant refused on a node without identity: %v", err)
+	}
+	if _, err := b.Reserve(Entry{ID: "overcommit", Node: managedNode, RAMMB: 4000}); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("ordinary grant escaped the managed RAM limit after identity loss: %v", err)
+	}
+}
+
 func managedLedgers(t *testing.T) (*Ledger, *Ledger) {
 	t.Helper()
 	t.Setenv(persist.AxisHomeEnv, t.TempDir())
