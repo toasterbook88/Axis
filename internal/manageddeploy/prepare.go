@@ -112,7 +112,9 @@ func NewPreparer(directory, ledgerPath string, target Target, gatewayID string, 
 }
 
 // Prepare verifies the signed request and claims its expected generation. Exact
-// replays return the original receipt, including after the approval expires.
+// replays return the original receipt, including after the approval expires,
+// except a replay of a prepare grant the operator reconciled, which returns
+// ErrGateway.
 // Missing or ambiguous state never authorizes a replacement operation.
 func (p *Preparer) Prepare(ctx context.Context, req Request) (Prepared, error) {
 	req, verified, err := p.verify(req)
