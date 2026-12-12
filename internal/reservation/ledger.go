@@ -410,7 +410,16 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 			return nil, fmt.Errorf("%w: reservation dispatch window expired", ErrManagedHold)
 		}
 		if managedAdmission != nil || hasManaged {
-			budget, err := measureCommitments(l.entries, target)
+			// Only managed admission needs a verified target and a fully
+			// bound ledger. An ordinary grant still shares RAM and VRAM with
+			// any managed hold on the same node or target.
+			var budget physicalCommitments
+			var err error
+			if managedAdmission != nil {
+				budget, err = measureCommitments(l.entries, target)
+			} else {
+				budget, err = measureOrdinaryCommitments(l.entries, req.Node, target)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -757,12 +766,12 @@ func (l *Ledger) Summary() ClusterSummary {
 	var cs ClusterSummary
 	for _, e := range l.entries {
 		name := e.Node
-		if e.TargetStableID != "" {
-			if mapped, ok := namesByTarget[e.TargetStableID]; ok && mapped != "" {
-				name = mapped
-			} else if ok {
-				name = ""
-			}
+		// A target-bound lease follows the one node that proves its target.
+		// When no node or more than one node claims the target, keep the
+		// lease on the node that took it. Dropping it would show that RAM
+		// as free on every node.
+		if mapped := namesByTarget[e.TargetStableID]; e.TargetStableID != "" && mapped != "" {
+			name = mapped
 		}
 		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
 		cs.TotalReservedMB += e.RAMMB
@@ -771,9 +780,6 @@ func (l *Ledger) Summary() ClusterSummary {
 			cs.StaleEntries++
 		} else {
 			cs.ActiveEntries++
-		}
-		if name == "" {
-			continue
 		}
 		ns, ok := nodeMap[name]
 		if !ok {

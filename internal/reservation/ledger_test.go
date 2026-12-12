@@ -406,6 +406,33 @@ func TestSummaryKeepsTargetHoldWhenIdentityIsCleared(t *testing.T) {
 	}
 }
 
+func TestSummaryKeepsTargetHoldWhenTwoNodesClaimTheTarget(t *testing.T) {
+	l := setupTestLedger(t, DefaultLimits())
+	nodeFacts := func(name string) models.NodeFacts {
+		return models.NodeFacts{
+			Name:                name,
+			Status:              models.StatusComplete,
+			ReservationTargetID: "target-a",
+			Identity:            &models.NodeIdentity{StableID: "target-a"},
+			Resources:           &models.Resources{RAMTotalMB: 16384},
+		}
+	}
+	l.SetNodeLimits([]models.NodeFacts{nodeFacts("node-a")})
+	if _, err := l.Reserve(Entry{ID: "e1", Node: "node-a", TargetStableID: "target-a", RAMMB: 4096}); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	// A cloned host now reports the same identity.
+	l.SetNodeLimits([]models.NodeFacts{nodeFacts("node-a"), nodeFacts("node-b")})
+
+	reserved := map[string]int64{}
+	for _, ns := range l.Summary().Nodes {
+		reserved[ns.Node] = ns.ReservedRAMMB
+	}
+	if reserved["node-a"] != 4096 || reserved["node-b"] != 0 {
+		t.Fatalf("summary lost or moved the hold when two nodes claimed its target: %v", reserved)
+	}
+}
+
 func TestClusterSummary(t *testing.T) {
 	l := setupTestLedger(t, DefaultLimits())
 	l.SetNodeCapacity("node-a", 16384)
