@@ -763,6 +763,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 
 	var st *state.ClusterState
 	var stateWarning error
+	var admission *models.PublicationAdmission
 	if err == nil {
 		if d.ledger != nil {
 			if loadErr := d.ledger.Load(); loadErr != nil {
@@ -770,6 +771,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 				slog.Error("failed to reload reservation ledger during refresh", "error", err)
 			} else if snap != nil {
 				d.ledger.SetNodeLimits(snap.Nodes)
+				admission = publicationAdmission(snap)
 			}
 		}
 	}
@@ -858,6 +860,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		d.mu.Unlock()
 		return publicationErr
 	}
+	publicationEnvelope.Ledger.Admission = admission
 	d.snapshot.Publication = publicationEnvelope
 	snapshotview.ApplyReservationEntries(d.snapshot, st, ledgerEntries, ledgerAvailable)
 

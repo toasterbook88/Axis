@@ -16,18 +16,25 @@ type beaconEntry struct {
 	expiresAt time.Time
 }
 
+type beaconNameClaim struct {
+	name     string
+	stableID string
+}
+
 // BeaconRegistry tracks UDP-discovered nodes from live beacons so a long-lived
 // daemon can merge them into later refreshes without reopening the beacon
 // listener on every snapshot build.
 type BeaconRegistry struct {
 	mu        sync.RWMutex
 	nodes     map[string]beaconEntry
+	claims    map[beaconNameClaim]time.Time
 	startedAt time.Time
 }
 
 func NewBeaconRegistry() *BeaconRegistry {
 	return &BeaconRegistry{
-		nodes: make(map[string]beaconEntry),
+		nodes:  make(map[string]beaconEntry),
+		claims: make(map[beaconNameClaim]time.Time),
 	}
 }
 
@@ -43,7 +50,18 @@ func (r *BeaconRegistry) Snapshot() []config.NodeConfig {
 	for key, entry := range r.nodes {
 		discovered[key] = entry.node
 	}
-	return orderedNodes(discovered)
+	nodes := orderedNodes(discovered)
+	if len(nodes) > 0 {
+		claims := make(map[string]string)
+		now := time.Now().UTC()
+		for claim, expiry := range r.claims {
+			if now.Before(expiry) {
+				models.MergeReservationNameClaim(claims, claim.name, claim.stableID)
+			}
+		}
+		nodes[0].ReservationNameClaims = claims
+	}
+	return nodes
 }
 
 func (r *BeaconRegistry) Reset() bool {
@@ -55,11 +73,10 @@ func (r *BeaconRegistry) Reset() bool {
 	defer r.mu.Unlock()
 	r.startedAt = time.Now().UTC()
 
-	if len(r.nodes) == 0 {
-		return false
-	}
+	changed := len(r.nodes) > 0 || len(r.claims) > 0
 	r.nodes = make(map[string]beaconEntry)
-	return true
+	r.claims = make(map[beaconNameClaim]time.Time)
+	return changed
 }
 
 func (r *BeaconRegistry) UpdateFromBeacon(b Beacon) bool {
@@ -76,12 +93,18 @@ func (r *BeaconRegistry) UpdateFromBeacon(b Beacon) bool {
 	projected := beaconNodeConfig(b)
 	key := beaconRegistryKey(r.nodes, projected.Name, projected.StableID)
 	entry, exists := r.nodes[key]
+	now := time.Now().UTC()
+	expiry := now.Add(beaconTTL)
 	changed := !exists || !sameNodeConfig(entry.node, projected)
-
-	r.nodes[key] = beaconEntry{
-		node:      projected,
-		expiresAt: time.Now().UTC().Add(beaconTTL),
+	if projected.Name != "" && projected.StableID != "" {
+		claim := beaconNameClaim{strings.ToLower(projected.Name), projected.StableID}
+		changed = changed || !now.Before(r.claims[claim])
+		if r.claims == nil {
+			r.claims = make(map[beaconNameClaim]time.Time)
+		}
+		r.claims[claim] = expiry
 	}
+	r.nodes[key] = beaconEntry{node: projected, expiresAt: expiry}
 	return changed
 }
 
@@ -120,6 +143,12 @@ func (r *BeaconRegistry) PruneExpired(now time.Time) bool {
 	for key, entry := range r.nodes {
 		if now.After(entry.expiresAt) {
 			delete(r.nodes, key)
+			pruned = true
+		}
+	}
+	for claim, expiry := range r.claims {
+		if now.After(expiry) {
+			delete(r.claims, claim)
 			pruned = true
 		}
 	}

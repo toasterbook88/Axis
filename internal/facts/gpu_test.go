@@ -102,7 +102,7 @@ func TestParseNvidiaSMIOutput(t *testing.T) {
 	input := `NVIDIA GeForce RTX 4090, 24564
 NVIDIA GeForce MX250, 2048`
 
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("expected 2 GPUs, got %d", len(gpus))
 	}
@@ -138,7 +138,7 @@ func TestParseNvidiaSMIOutput_ThreeColumnsWithFreeVRAM(t *testing.T) {
 	input := `NVIDIA GeForce RTX 4090, 24564, 20480
 NVIDIA GeForce RTX 3080, 10240, 0`
 
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("expected 2 GPUs, got %d", len(gpus))
 	}
@@ -172,7 +172,7 @@ NVIDIA GeForce RTX 3080, 10240, 0`
 }
 
 func TestParseNvidiaSMIOutput_Empty(t *testing.T) {
-	gpus := parseNvidiaSMIOutput("")
+	gpus := parseNvidiaSMIOutput(nil, "")
 	if len(gpus) != 0 {
 		t.Errorf("expected 0 GPUs from empty, got %d", len(gpus))
 	}

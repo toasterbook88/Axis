@@ -24,6 +24,20 @@ func NormalizeStableID(id string) string {
 }
 
 // NewNodeIdentity returns a normalized identity or nil when id is empty.
+// MergeReservationNameClaim retains a naming conflict even when discovery
+// selects only one route to a physical node.
+func MergeReservationNameClaim(claims map[string]string, name, stableID string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return
+	}
+	stableID = NormalizeStableID(stableID)
+	if current, exists := claims[name]; exists && current != stableID {
+		stableID = ""
+	}
+	claims[name] = stableID
+}
+
 func NewNodeIdentity(id, source string) *NodeIdentity {
 	normalized := NormalizeStableID(id)
 	if normalized == "" {

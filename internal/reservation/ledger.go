@@ -38,18 +38,19 @@ func emitReservationEvent(name string, payload map[string]any) {
 
 // Entry represents a single reservation on a node.
 type Entry struct {
-	ID            string                 `json:"id"`
-	Node          string                 `json:"node"`
-	OwnerExecID   string                 `json:"owner_exec_id"`
-	OwnerSurface  string                 `json:"owner_surface"`
-	OwnerPID      int                    `json:"owner_pid,omitempty"`
-	OwnerOrigin   models.ExecutionOrigin `json:"owner_origin,omitempty"`
-	RAMMB         int64                  `json:"ram_mb"`
-	VRAMMB        int64                  `json:"vram_mb,omitempty"`
-	CreatedAt     time.Time              `json:"created_at"`
-	LastHeartbeat time.Time              `json:"last_heartbeat"`
-	ExpiresAt     time.Time              `json:"expires_at,omitempty"` // 0 = no hard expiry
-	Description   string                 `json:"description,omitempty"`
+	ID             string                 `json:"id"`
+	Node           string                 `json:"node"`
+	TargetStableID string                 `json:"target_stable_id,omitempty"`
+	OwnerExecID    string                 `json:"owner_exec_id"`
+	OwnerSurface   string                 `json:"owner_surface"`
+	OwnerPID       int                    `json:"owner_pid,omitempty"`
+	OwnerOrigin    models.ExecutionOrigin `json:"owner_origin,omitempty"`
+	RAMMB          int64                  `json:"ram_mb"`
+	VRAMMB         int64                  `json:"vram_mb,omitempty"`
+	CreatedAt      time.Time              `json:"created_at"`
+	LastHeartbeat  time.Time              `json:"last_heartbeat"`
+	ExpiresAt      time.Time              `json:"expires_at,omitempty"` // 0 = no hard expiry
+	Description    string                 `json:"description,omitempty"`
 }
 
 // IsStale returns true if the entry has missed its heartbeat window.
@@ -154,6 +155,8 @@ type Ledger struct {
 
 	// nodeRAM maps node name → total RAM in MB (populated from snapshots).
 	nodeRAM map[string]int64
+	// nodeTargets binds names to the physical targets observed at grant time.
+	nodeTargets map[string]string
 
 	// granted holds the IDs this ledger reserved and has not released. A reload
 	// can drop one that another process removed; Release then treats it as
@@ -218,11 +221,26 @@ func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
 // from a snapshot. Every ledger that grants leases must use it, so the
 // daemon and in-process callers enforce the same ceiling.
 func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.nodeTargets = make(map[string]string)
 	for _, n := range nodes {
 		if n.Resources != nil {
-			l.SetNodeCapacity(n.Name, n.Resources.RAMTotalMB)
+			l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
 		}
-		l.SetNodeReserve(n.Name, n.SystemReserveMB)
+		if n.SystemReserveMB > 0 {
+			l.nodeReserve[n.Name] = n.SystemReserveMB
+		} else {
+			delete(l.nodeReserve, n.Name)
+		}
+
+		target := ""
+		if _, repeated := l.nodeTargets[n.Name]; !repeated && n.Status == models.StatusComplete && n.Identity != nil {
+			if stableID := models.NormalizeStableID(n.Identity.StableID); n.ReservationTargetID == stableID {
+				target = stableID
+			}
+		}
+		l.nodeTargets[n.Name] = target
 	}
 }
 
@@ -268,6 +286,12 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 		if req.RAMMB <= 0 {
 			return nil, fmt.Errorf("reservation: RAM must be > 0")
 		}
+		target := l.nodeTargets[req.Node]
+		if expected := models.NormalizeStableID(req.TargetStableID); expected != "" && expected != target {
+			return nil, fmt.Errorf("reservation: target identity changed or is unavailable")
+		}
+		req.TargetStableID = target
+
 		totalRAM, ok := l.nodeRAM[req.Node]
 		if !ok || totalRAM <= 0 {
 			l.reserveFailures++

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/transport"
 )
@@ -184,7 +185,7 @@ func (c *RemoteCollector) collectLegacy(ctx context.Context, facts *models.NodeF
 		facts.OSVersion = strings.TrimSpace(verOut)
 	}
 
-	res, resPartial := c.remoteResources(ctx, osName, facts.Arch)
+	res, resPartial := c.remoteResources(ctx, osName, facts.Arch, facts.Identity)
 	facts.Resources = res
 	if resPartial {
 		note("resources", fmt.Errorf("one or more resource probes failed"))
@@ -200,7 +201,7 @@ func (c *RemoteCollector) collectLegacy(ctx context.Context, facts *models.NodeF
 	}
 }
 
-func (c *RemoteCollector) remoteResources(ctx context.Context, osName, arch string) (*models.Resources, bool) {
+func (c *RemoteCollector) remoteResources(ctx context.Context, osName, arch string, identity *models.NodeIdentity) (*models.Resources, bool) {
 	r := &models.Resources{Pressure: "none"}
 	partial := false
 
@@ -341,7 +342,7 @@ func (c *RemoteCollector) remoteResources(ctx context.Context, osName, arch stri
 		gpuCmd = linuxGPUCollectCommand()
 	}
 	if out, err := c.Exec.Run(ctx, gpuCmd); err == nil {
-		if gpus := parseGPUCollectOutput(out); gpus != nil {
+		if gpus := parseGPUCollectOutput(identity, out); gpus != nil {
 			r.GPUs = gpus
 		}
 	}
@@ -440,7 +441,11 @@ func (c *RemoteCollector) remoteTools(ctx context.Context) []models.ToolInfo {
 			Class: td.class,
 		}
 
-		if td.versionCmd != "" {
+		if td.llama {
+			if out, err := c.Exec.Run(ctx, observeRemoteLlamaTool+"axis_observe_llama_tool "+td.name+" "+shellescape.Quote(path)); err == nil {
+				applyRemoteToolEvidence(&ti, parseRemoteBundleLines(out))
+			}
+		} else if td.versionCmd != "" {
 			if vOut, err := c.Exec.Run(ctx, td.versionCmd+" 2>/dev/null"); err == nil {
 				ti.Version = parseVersionString(vOut)
 			}
@@ -597,6 +602,11 @@ func (c *RemoteCollector) discoverDiskWeights(ctx context.Context, facts *models
 		return
 	}
 	res := parseDiskWeightsJSON(out)
+	if facts.Resources != nil {
+		for i := range res.Weights {
+			res.Weights[i].Volume = volumeMountFor(res.Weights[i].Path, facts.Resources.Volumes)
+		}
+	}
 	facts.DiskWeights = res.Weights
 	facts.DiskWeightsTruncated = res.Truncated
 }

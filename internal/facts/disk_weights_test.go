@@ -278,3 +278,12 @@ func TestRemoteCollectorCollectsDiskWeights(t *testing.T) {
 		t.Fatalf("disk weights = %#v", facts.DiskWeights)
 	}
 }
+
+func TestObservedWeightVolumeUsesRootAndLongestMount(t *testing.T) {
+	volumes := []models.Volume{{Mount: "/", Kind: "local"}, {Mount: "/models/network", Kind: "network"}}
+	for path, want := range map[string]string{"/home/example/model.gguf": "/", "/models/network/file.gguf": "/models/network"} {
+		if got := volumeMountFor(path, volumes); got != want {
+			t.Errorf("volume for %q = %q, want %q", path, got, want)
+		}
+	}
+}

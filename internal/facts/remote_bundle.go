@@ -10,6 +10,40 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+// Both remote collection paths probe the resolved executable itself for the
+// build signature when its path differs from the one used for display.
+const observeRemoteLlamaTool = `
+axis_observe_llama_tool() (
+  t=$1
+  p=$2
+  resolved=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null) || resolved=
+  case "$resolved" in
+    *[[:cntrl:]]*) resolved= ;;
+    /*) if [ ! -f "$resolved" ] || [ ! -x "$resolved" ]; then resolved=; fi ;;
+    *) resolved= ;;
+  esac
+  if [ -n "$resolved" ]; then
+    printf 'toolresolved_%s=%s\n' "$t" "$(printf '%s' "$resolved" | base64 | tr -d '\n')"
+  fi
+  line=
+  if output=$("$p" --version 2>&1); then
+    line=$(printf '%s\n' "$output" | grep -m1 '^[[:space:]]*version:')
+    if [ -n "$line" ]; then
+      printf 'toolver_%s=%s\n' "$t" "$line"
+    fi
+  fi
+  if [ -n "$resolved" ] && [ "$resolved" != "$p" ]; then
+    line=
+    if output=$("$resolved" --version 2>&1); then
+      line=$(printf '%s\n' "$output" | grep -m1 '^[[:space:]]*version:')
+    fi
+  fi
+  if [ -n "$resolved" ] && [ -n "$line" ]; then
+    printf 'toolversionline_%s=%s\n' "$t" "$line"
+  fi
+)
+`
+
 // remoteFactBundleScript gathers mandatory + best-effort facts in a single bash
 // process so slow login shells (fish) only pay startup cost once per node.
 // Output is a simple framed key/value protocol parsed by parseRemoteFactBundle.
@@ -46,7 +80,7 @@ case "$(printf '%s' "$OS" | tr '[:upper:]' '[:lower:]')" in
     printf 'meminfo_b64=%s\n' "$(grep -E 'MemTotal|MemAvailable|MemFree' /proc/meminfo 2>/dev/null | base64 | tr -d '\n')"
     printf 'loadavg=%s\n' "$(cat /proc/loadavg 2>/dev/null)"
     printf 'pressure_b64=%s\n' "$(cat /proc/pressure/memory 2>/dev/null | base64 | tr -d '\n')"
-    printf 'gpu_b64=%s\n' "$( { nvidia-smi --query-gpu=index,name,memory.total,memory.free --format=csv,noheader,nounits 2>/dev/null | grep -E '^[0-9]+, ' || lspci 2>/dev/null | grep -iE 'vga|3d' | sed 's/.*: //'; } | base64 | tr -d '\n')"
+    printf 'gpu_b64=%s\n' "$( { nvidia-smi ` + nvidiaSMIMemoryQuery + ` --format=csv,noheader,nounits 2>/dev/null | grep -E '^[0-9]+, ' || lspci 2>/dev/null | grep -iE 'vga|3d' | sed 's/.*: //'; } | base64 | tr -d '\n')"
     printf 'identity=%s\n' "$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)"
     printf 'battery=%s\n' "$(cat /sys/class/power_supply/BAT0/capacity /sys/class/power_supply/BAT1/capacity /sys/class/power_supply/BATT/capacity 2>/dev/null | head -1)"
     printf 'power=%s\n' "$(for n in AC ADP0 ACAD Mains; do s=$(cat /sys/class/power_supply/$n/status 2>/dev/null); [ -n "$s" ] && echo "$s" && break; done)"
@@ -85,6 +119,7 @@ if command -v lsblk >/dev/null 2>&1; then
 fi
 
 # Tools: path + version (same tool set as defaultToolDefs)
+` + observeRemoteLlamaTool + `
 for t in go python3 git jq nix docker ollama mlx_lm mlx_lm.server llama-cli llama-server node swift cargo gcc; do
   p=$(command -v "$t" 2>/dev/null)
   if [ -n "$p" ]; then
@@ -98,7 +133,7 @@ for t in go python3 git jq nix docker ollama mlx_lm mlx_lm.server llama-cli llam
       docker) v=$("$p" --version 2>/dev/null | head -1) ;;
       ollama) v=$("$p" --version 2>/dev/null | head -1) ;;
       mlx_lm|mlx_lm.server) v=$("$p" --help 2>/dev/null | head -1) ;;
-      llama-cli|llama-server) v=$("$p" --version 2>/dev/null | head -1) ;;
+      llama-cli|llama-server) axis_observe_llama_tool "$t" "$p"; continue ;;
       node) v=$("$p" --version 2>/dev/null | head -1) ;;
       swift) v=$("$p" --version 2>/dev/null | head -1) ;;
       cargo) v=$("$p" --version 2>/dev/null | head -1) ;;
@@ -120,6 +155,14 @@ func parseRemoteFactBundle(out string) (remoteBundleKV, error) {
 	if !strings.Contains(out, "__AXIS_BUNDLE_V1__") {
 		return nil, fmt.Errorf("missing bundle header")
 	}
+	kv := parseRemoteBundleLines(out)
+	if kv["os"] == "" && kv["arch"] == "" {
+		return nil, fmt.Errorf("bundle missing core fields")
+	}
+	return kv, nil
+}
+
+func parseRemoteBundleLines(out string) remoteBundleKV {
 	kv := make(remoteBundleKV)
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
@@ -135,10 +178,17 @@ func parseRemoteFactBundle(out string) (remoteBundleKV, error) {
 		}
 		kv[k] = v
 	}
-	if kv["os"] == "" && kv["arch"] == "" {
-		return nil, fmt.Errorf("bundle missing core fields")
+	return kv
+}
+
+func applyRemoteToolEvidence(tool *models.ToolInfo, kv remoteBundleKV) {
+	tool.Version = parseVersionString(kv["toolver_"+tool.Name])
+	if decoded, err := base64.StdEncoding.DecodeString(kv["toolresolved_"+tool.Name]); err == nil {
+		tool.ResolvedPath = observedToolPath(string(decoded))
 	}
-	return kv, nil
+	if tool.ResolvedPath != "" {
+		tool.VersionLine = observedLlamaVersionLine(kv["toolversionline_"+tool.Name])
+	}
 }
 
 func b64field(kv remoteBundleKV, key string) string {
@@ -278,7 +328,7 @@ func (c *RemoteCollector) tryBundleCollect(ctx context.Context, facts *models.No
 		ApplySysfsBlockTable(res.Volumes, blk)
 	}
 
-	if gpus := parseGPUCollectOutput(b64field(kv, "gpu_b64")); gpus != nil {
+	if gpus := parseGPUCollectOutput(facts.Identity, b64field(kv, "gpu_b64")); gpus != nil {
 		res.GPUs = gpus
 	}
 
@@ -371,9 +421,7 @@ func (c *RemoteCollector) tryBundleCollect(ctx context.Context, facts *models.No
 		if ti.Class == "" {
 			ti.Class = models.ToolClassRuntime
 		}
-		if ver := strings.TrimSpace(kv["toolver_"+name]); ver != "" {
-			ti.Version = parseVersionString(ver)
-		}
+		applyRemoteToolEvidence(&ti, kv)
 		facts.Tools = append(facts.Tools, ti)
 	}
 

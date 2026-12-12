@@ -6,11 +6,11 @@ import (
 )
 
 func TestNvidiaSMIMemoryQueryPrependsIndex(t *testing.T) {
-	const want = "--query-gpu=index,name,memory.total,memory.free"
+	const want = "--query-gpu=index,name,memory.total,memory.free,uuid"
 	if nvidiaSMIMemoryQuery != want {
 		t.Fatalf("query = %q, want %q", nvidiaSMIMemoryQuery, want)
 	}
-	if strings.Contains(nvidiaSMIMemoryQuery, "utilization") || strings.Contains(nvidiaSMIMemoryQuery, "uuid") {
+	if strings.Contains(nvidiaSMIMemoryQuery, "utilization") {
 		t.Fatalf("memory query must not be the util or resident query: %s", nvidiaSMIMemoryQuery)
 	}
 	local := strings.Join(localNvidiaSMIMemoryArgs(), " ")

@@ -488,7 +488,7 @@ func TestFallbackLinuxStorageClass(t *testing.T) {
 func TestParseNvidiaSMIOutput_Malformed(t *testing.T) {
 	input := `NVIDIA GeForce RTX 4090
 NVIDIA GeForce MX250, 2048`
-	gpus := parseNvidiaSMIOutput(input)
+	gpus := parseNvidiaSMIOutput(nil, input)
 	if len(gpus) != 2 {
 		t.Fatalf("expected 2 GPUs, got %d", len(gpus))
 	}

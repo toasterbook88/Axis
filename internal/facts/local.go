@@ -100,7 +100,7 @@ func (c *LocalCollector) Collect(ctx context.Context) (*models.NodeFacts, error)
 	}
 
 	// Resources
-	res, partial := localResources(ctx)
+	res, partial := localResources(ctx, facts.Identity)
 	facts.Resources = res
 	facts.PopulateMemoryMetrics()
 	if partial {

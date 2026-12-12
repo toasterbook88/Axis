@@ -31,7 +31,7 @@ func TestRemoteBundleKeepsEveryNvidiaSMIRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gpus := parseNvidiaSMIOutput(strings.TrimSpace(b64field(kv, "gpu_b64")))
+	gpus := parseNvidiaSMIOutput(nil, strings.TrimSpace(b64field(kv, "gpu_b64")))
 	if len(gpus) != 2 || gpus[0].Index == nil || *gpus[0].Index != 0 || gpus[1].Index == nil || *gpus[1].Index != 1 {
 		t.Fatalf("gpus=%+v bundle=%s", gpus, out)
 	}
