@@ -3,6 +3,7 @@ package persist
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -55,4 +56,20 @@ func TestLockFileContextAcquiresAfterRelease(t *testing.T) {
 		t.Fatalf("lock was not released: %v", err)
 	}
 	again()
+}
+
+func TestLockOpenedFileContextRefusesAnEndedContext(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "store.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cancelled, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	if err := LockOpenedFileContext(cancelled, f); !errors.Is(err, context.Canceled) {
+		t.Fatalf("free lock with a cancelled context: want canceled, got %v", err)
+	}
+	if err := LockOpenedFileContext(t.Context(), f); err != nil {
+		t.Fatalf("free lock: %v", err)
+	}
 }

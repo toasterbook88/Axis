@@ -50,21 +50,35 @@ func LockFileContext(ctx context.Context, path string) (release func(), err erro
 	if err != nil {
 		return nil, err
 	}
+	if err := waitForLock(ctx, int(f.Fd())); err != nil {
+		f.Close()
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
+	}
+	return releaser(f), nil
+}
+
+// waitForLock takes an exclusive flock on fd, retrying a held lock without
+// blocking until ctx is done.
+func waitForLock(ctx context.Context, fd int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return releaser(f), nil
+			return nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			f.Close()
-			return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -89,4 +103,10 @@ func releaser(f *os.File) func() {
 			_ = f.Close()
 		})
 	}
+}
+
+// LockOpenedFileContext locks a permanent lock file already opened and
+// verified by the caller. Closing that descriptor releases the lock.
+func LockOpenedFileContext(ctx context.Context, file *os.File) error {
+	return waitForLock(ctx, int(file.Fd()))
 }

@@ -256,6 +256,11 @@ func (h *NativeStartHistory) read() (nativeStartFile, error) {
 	if err != nil {
 		return state, fmt.Errorf("%w: read native acceptance: %w", ErrLaunchState, err)
 	}
+	return h.decode(data)
+}
+
+func (h *NativeStartHistory) decode(data []byte) (nativeStartFile, error) {
+	var state nativeStartFile
 	if persist.DecodeStrictJSON(data, &state) != nil || state.Schema != nativeStartSchema || state.Target != h.target || state.Effects == nil {
 		return state, fmt.Errorf("%w: invalid native acceptance history", ErrLaunchState)
 	}
