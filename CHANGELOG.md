@@ -1,14 +1,53 @@
-## Unreleased
+## v0.33.0 (2026-12-12)
+
+### Features
+
+* `axis model plan --intent` selects an inference profile using verified engine
+  evidence and observed host facts. Planning explains refusals and preserves
+  filename and model-spec planning (#718).
+* `axis network audit|plan|apply|verify|rollback` adds an operator-approved Linux
+  TCP loopback guard. Rule retention requires fresh peer, control, local and
+  health checks. An independent rollback remains armed until acceptance (#693).
+* The Linux managed-deployment controller composes signed local apply,
+  target-local capacity admission, journaled launch intents, and guarded
+  systemd activation. Ordinary lifecycle commands refuse managed processes or
+  unverified ownership. `axis model launch-manifest` previews the launch offline.
+  The hidden `axis model managed-serve` command is for disposable-VM
+  qualification. Production activation remains gated on a qualified gateway
+  adapter and reservation-ledger writer set (#719–#723, #728, #729).
+* The managed-deployment implementation can replace a stopped engine invocation
+  within the approved configuration and capacity hold. It adds durable gateway
+  prepare grants, signed gateway-owner transport, and operator-signed
+  reconciliation for prepare records that cannot finish (#724–#727).
 
 ### Fixes
 
 * Builds use Go 1.26.12, which fixes the standard-library vulnerabilities
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052
   (`net/http`, `mime/multipart`). Affected: Go 1.26.11 and earlier, as
-  reported by govulncheck.
+  reported by govulncheck (#730).
 * Discovery beacons advertise the default-route source address, skip link-local
   addresses, skip a point-to-point prefix when a wider unicast address exists,
-  and pick up an address change without a process restart.
+  and pick up an address change without a process restart (#717).
+* Generic local, long-context and gateway inference can place on eligible nodes
+  without Ollama. Explicit Ollama requests still require the native runtime
+  (#714).
+* Webhooks and MCP HTTP validate carrier-grade NAT addresses as internal.
+  Placement parses bare RAM requirements and computes explained headroom from
+  the same eligible nodes as ranking. The SSH connection-failure test uses
+  its isolated known-hosts fixture (#716).
+* Closing an agent session reports interrupted async sub-agents as cancelled
+  regardless of the order in which their contexts close (#731).
+
+### Documentation and CI
+
+* Document the proposed engine authority and staged migration from Ollama
+  (#713).
+* Add an advisory job summary for failing CI gates, update pinned Actions,
+  and give the slow-stream regression more scheduling margin (#707, #715,
+  #732).
+* Hardware Validation runs mount and ownership tests in a disposable Linux VM
+  and uses disk-backed scratch space for direct-I/O receipt tests (#734).
 
 ## v0.32.0 (2026-12-09)
 
