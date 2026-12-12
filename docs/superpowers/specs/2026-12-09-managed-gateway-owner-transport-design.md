@@ -336,3 +336,32 @@ Questions:
 - The full ci-preflight run. open: package, spec, lint, coverage, deadcode and boundary gates were run on 9922073d; a full preflight runs before the PR.
 
 Note: F1 (minor) fixed in 9922073d: validPort and call are allowlisted, and the deadcode set now matches base. F2 (minor) fixed in 9922073d: the constructor list names the hostname and port refusals, and acceptance item 2 names the valid-endpoint test. The bound test now fails fast instead of hanging.
+
+Kind: diff
+Reviewer: fresh-context subagent (wire protocol)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: cba62ed3177d5629973db85c33df9f984f88288b
+Head: 96761f6722af6033f07f0758d4ded8eba56150dd (before the rebase onto 071910d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. The constructor accepted an endpoint with a bare fragment delimiter. Fixed in 1c420e50248f682801733b9b2298c08d3eabdbbd.
+
+Questions:
+- Is a non-Go owner byte compatible for result encoding and intent recomputation? open: it rests on the private owner trial; shared golden vectors in the repo would establish it.
+
+Kind: diff
+Reviewer: fresh-context subagent (owner guarantees and target side)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: cba62ed3177d5629973db85c33df9f984f88288b
+Head: 96761f6722af6033f07f0758d4ded8eba56150dd (before the rebase onto 071910d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. No fixture test failed when the decision digest, operation or signature binding was removed. Fixed in 1c420e50248f682801733b9b2298c08d3eabdbbd.
+2. The owner interface comment said the fence lasts until the finish, while both specs lapse it at expiry. Fixed in 1c420e50248f682801733b9b2298c08d3eabdbbd.
+3. The guarantee 3 note overstated when the finish reaches the owner, and an earlier review note named a symbol that does not exist. Fixed in 1c420e50248f682801733b9b2298c08d3eabdbbd. The two identical earlier records G and H are left as written. Declined: the original text of record H is not available to restore.
+
+Questions:
+- Does the owner replay a hold resent after expiry? open: the target never resends a hold after expiry because the freshness check gates it, so only an owner conformance vector would establish it.
+- Is the canonical intent encoding enforced in-repo? open: the fixture checks compactness and strict decoding but not field order; a decode and re-encode comparison would show it.
