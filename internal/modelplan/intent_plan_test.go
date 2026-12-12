@@ -371,6 +371,38 @@ func TestPlanEngineMissingCurrentBenchmarkStaysCanary(t *testing.T) {
 	requireNoConflict(t, plan)
 }
 
+// A later receipt that omitted the benchmark must not hide an earlier current
+// measurement that already misses the operator thresholds.
+func TestPlanEngineMissingBenchmarkDoesNotHideThresholdMiss(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	miss := *e.Receipts[cuda].Performance
+	miss.TTFTMS = 800
+	miss.DecodeTokensPerSec = 10
+	e.Receipts[cuda].Performance = &miss
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	later.Performance = nil
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineRefused || got.Reason != "measured performance does not meet operator thresholds" {
+		t.Fatalf("a missing benchmark must not hide a threshold miss: %+v, %v", got, err)
+	}
+	if got.Qualification.Performance == nil || got.Qualification.Performance.TTFTMS != 800 || got.Qualification.Performance.DecodeTokensPerSec != 10 {
+		t.Fatalf("want the failing TTFT 800 and decode 10 kept, got %+v", got.Qualification.Performance)
+	}
+	if plan.Selected != nil && plan.Selected.ReceiptID == later.ID {
+		t.Fatalf("the refused launch was selected: %+v", plan.Selected)
+	}
+	requireNoConflict(t, plan)
+}
+
 // The lower free-VRAM reading counts even when the newer receipt measured more.
 func TestPlanEngineKeepsLowerCurrentFreeVRAM(t *testing.T) {
 	i, e, s, now := enginePlanFixture(t)

@@ -87,8 +87,9 @@ type evaluatedProfile struct {
 
 // worstMeasurement is the conservative current evidence for one launch.
 // Peaks use the higher figure. Performance uses the higher time to first
-// token and the lower decode rate, judged separately. One current receipt
-// with no benchmark leaves the launch unmeasured.
+// token and the lower decode rate, judged separately. A current receipt with
+// no benchmark leaves the launch unmeasured only when every present
+// measurement meets the operator thresholds. A recorded miss is kept.
 type worstMeasurement struct {
 	peakRAM, peakVRAM, kv, scratch int64
 	peaksSet                       bool
@@ -374,10 +375,7 @@ func applyWorstCurrentMeasurement(evaluated *evaluatedProfile, worst worstMeasur
 	q.PeakVRAMMB = worst.peakVRAM
 	q.KVCacheMB = worst.kv
 	q.RuntimeScratchMB = worst.scratch
-	if worst.perfMissing {
-		receipt.Performance = nil
-		q.Performance = nil
-	} else if worst.perfSet {
+	if worst.perfSet {
 		perf := &ProfilePerformance{
 			BenchmarkProtocolSHA256: worst.protocol,
 			TTFTMS:                  worst.ttft,
@@ -387,6 +385,13 @@ func applyWorstCurrentMeasurement(evaluated *evaluatedProfile, worst worstMeasur
 		q.Performance = perf
 	}
 	evaluated.candidate.Status, evaluated.candidate.Reason = qualifyProfile(&evaluated.candidate, receipt, intent, evaluated.nodes, admission, policy, approved, now, evaluated.deviceLimit)
+	// An omitted benchmark blocks production only after the present numbers
+	// have been allowed to refuse the launch.
+	if worst.perfMissing && evaluated.candidate.Status == engineQualified {
+		receipt.Performance = nil
+		q.Performance = nil
+		evaluated.candidate.Status, evaluated.candidate.Reason = qualifyProfile(&evaluated.candidate, receipt, intent, evaluated.nodes, admission, policy, approved, now, evaluated.deviceLimit)
+	}
 }
 
 // preferEvaluated keeps a current receipt ahead of an expired one, then the
