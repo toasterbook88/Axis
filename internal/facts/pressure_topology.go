@@ -32,7 +32,9 @@ func pressureSeverity(level string) int {
 	}
 }
 
-func detectMemoryTopology(osName, arch, cpuModel string) (models.MemoryTopology, int) {
+// DetectMemoryTopology reports unified memory only for Darwin on Apple silicon.
+// Managed admission uses the same rule as the facts collector.
+func DetectMemoryTopology(osName, arch, cpuModel string) (models.MemoryTopology, int) {
 	lowerOS := strings.ToLower(strings.TrimSpace(osName))
 	lowerArch := strings.ToLower(strings.TrimSpace(arch))
 	lowerModel := strings.ToLower(strings.TrimSpace(cpuModel))
