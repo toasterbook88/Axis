@@ -65,8 +65,8 @@ func TestCloudBackend_HealthySlowStreamSurvivesBeyondIdleWindow(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
-		for _, tok := range []string{"a", "b", "c", "d", "e"} {
-			time.Sleep(20 * time.Millisecond)
+		for _, tok := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+			time.Sleep(100 * time.Millisecond)
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", tok)
 			if flusher != nil {
 				flusher.Flush()
@@ -80,15 +80,15 @@ func TestCloudBackend_HealthySlowStreamSurvivesBeyondIdleWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("backend: %v", err)
 	}
-	// Total stream ~100ms > 2x idle window (45ms), but each gap (20ms) is < 45ms.
-	b.streamIdleTimeout = 45 * time.Millisecond
+	// Total ~800ms > 2x idle window (300ms); each gap (100ms) < 300ms.
+	b.streamIdleTimeout = 300 * time.Millisecond
 
 	resp, err := b.ChatStream(context.Background(), []chat.Message{{Role: chat.RoleUser, Content: "hi"}}, nil, io.Discard)
 	if err != nil {
 		t.Fatalf("healthy slow stream failed: %v", err)
 	}
-	if resp.Content != "abcde" {
-		t.Fatalf("content = %q, want %q", resp.Content, "abcde")
+	if resp.Content != "abcdefgh" {
+		t.Fatalf("content = %q, want %q", resp.Content, "abcdefgh")
 	}
 }
 
