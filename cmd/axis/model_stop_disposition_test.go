@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/toasterbook88/axis/internal/modellife"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/config"
+	"github.com/toasterbook88/axis/internal/modellife"
 	"github.com/toasterbook88/axis/internal/models"
 )
 
@@ -147,6 +148,24 @@ func TestClassifyModelStopRejectsUnmarkedSuccess(t *testing.T) {
 	}
 	if _, err := classifyModelStop("", errors.New("boom")); err == nil {
 		t.Fatal("expected the underlying error to surface")
+	}
+}
+
+// The SSH executor returns stdout and folds stderr into the error, so a
+// remote refusal must still classify from the error text.
+func TestClassifyModelStopReadsRemoteStderrMarkers(t *testing.T) {
+	cases := map[string]modelStopDisposition{
+		modellife.LegacyManagedOwnerMarker:                    modelStopManagedOwner,
+		modellife.LegacyOwnershipUnknownMarker:                modelStopInspectionUnavailable,
+		modelStopMarker + string(modelStopWrongOwner):         modelStopWrongOwner,
+		modelStopMarker + string(modelStopGenerationMismatch): modelStopGenerationMismatch,
+	}
+	for marker, want := range cases {
+		err := fmt.Errorf("ssh run %q on target: exit status 1 (stderr: %s\nrefusing)", "stop", marker)
+		got, cerr := classifyModelStop("", err)
+		if cerr != nil || got != want {
+			t.Fatalf("marker %q: got %q, %v; want %q", marker, got, cerr, want)
+		}
 	}
 }
 

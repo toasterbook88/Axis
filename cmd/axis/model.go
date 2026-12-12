@@ -2243,7 +2243,14 @@ const modelStopMarker = "axis-stop-result:"
 // classifyModelStop maps script output and error into a typed disposition.
 // A missing marker with no error is treated as stopped only when the script
 // said so; an unrecognized success is an error, never an assumed success.
-func classifyModelStop(out string, err error) (modelStopDisposition, error) {
+func classifyModelStop(stdout string, err error) (modelStopDisposition, error) {
+	// Target scripts print markers on stderr. A local run combines the
+	// streams, while the SSH executor returns stdout and folds stderr into
+	// the error, so read the markers from both.
+	out := stdout
+	if err != nil {
+		out += "\n" + err.Error()
+	}
 	switch {
 	case strings.Contains(out, modellife.LegacyManagedOwnerMarker):
 		return modelStopManagedOwner, nil
