@@ -13,7 +13,10 @@ on:
     paths:
       - ".github/workflows/**"
       - "cmd/axis/**"
+      - "internal/execution/**"
       - "internal/facts/**"
+      - "internal/manageddeploy/**"
+      - "internal/modellife/**"
       - "internal/placement/**"
       - "internal/transport/**"
       - "internal/buildinfo/**"
@@ -31,6 +34,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux-vm-validation:
+    name: Linux VM validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Validate host-sensitive cases
+        run: ./hack/hardware-vm-tests.sh
+
   linux-hardware-validation:
     name: Linux Hardware Validation
     runs-on: [self-hosted, Linux, X64, axis, trusted]
@@ -87,10 +110,16 @@ jobs:
             fi
           done
 
+      - name: Select cases covered in the VM
+        run: |
+          pattern=$(./hack/hardware-vm-tests.sh --skip-pattern)
+          printf 'AXIS_VM_TESTS=%s\n' "$pattern" >> "$GITHUB_ENV"
+          printf 'AXIS_TEST_RECEIPT_TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Run tests
         env:
           GOTOOLCHAIN: auto
-        run: ./hack/hermetic-go-test.sh ./... -count=1 -timeout 180s
+        run: ./hack/hermetic-go-test.sh ./... -count=1 -timeout 180s -skip "$AXIS_VM_TESTS"
 
       - name: Build
         env:
@@ -100,7 +129,7 @@ jobs:
       - name: Coverage gates
         env:
           GOTOOLCHAIN: auto
-        run: ./hack/coverage-check.sh
+        run: ./hack/coverage-check.sh -skip "$AXIS_VM_TESTS"
 
       - name: Repo truth guardrails
         env:
