@@ -222,3 +222,32 @@ Date: 2026-12-09
 Verdict: approve
 
 Note: No findings and no questions. The reviewer confirmed the spec blob is unchanged between base and head (d8347d4c), and the implementer reproduced that with git rev-parse. The reviewer also ran the full manageddeploy hermetic tests at head (ok) and the deadcode gate at base and head, with the same 82 pre-existing symbols at both.
+
+Kind: diff
+Reviewer: fresh-context subagent A (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 94d3d2f0f55108469c8dc1d7e70b387d539f8218
+Head: 2f99c6b5e2119c17def050616a70eeeca7ba2171 (before the rebase onto a9a08c2; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve
+
+Questions:
+- Should the launch-intent and started refusals be driven end to end through ReconcilePrepare? verified: a record with a launch intent needs a closure and a reservation, which already make it ineligible, so the unit table in TestReconciliationEligibility covers the expression and an end-to-end case adds little.
+- Should IssuedAt have an upper bound against the clock? open: the spec does not ask for one, and the operator has not chosen a bound.
+- Do the F3 allowlist lines belong in this change? verified: all 82 repeated entries already present elsewhere in the allowlist and were removed in de68aaf.
+
+Note: The pre-review's reserve finding is fixed in 245f724: reservePrepareResolution skips reconciled records, and TestReconciledPrepareReservesNoResolutionRoom fails when the skip is removed. ReconcilePrepare already writes through writeJournal, which runs the reserve check for grant-enabled journals.
+
+Kind: diff
+Reviewer: fresh-context subagent B (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 94d3d2f0f55108469c8dc1d7e70b387d539f8218
+Head: 2f99c6b5e2119c17def050616a70eeeca7ba2171 (before the rebase onto a9a08c2; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+Questions:
+- Does an unclosed record on a re-enrolled target behave like the closed one? open: the terminal check runs before the intent compare on both paths, and the reviewer's probe covered the unclosed abort at the same generation only.
+- Is ErrGateway, not ErrConflict, intended for a different decision reusing a reconciled operation ID? verified: the Terminal effect says a reconciled record returns ErrGateway whatever its outcome or closure says.
+
+Note: F1 (minor) fixed in de68aaf: TestHandEditedReconciliationFailsJournalValidation now adds a reservation intent to a reconciled operation and expects ErrJournal; it fails when checkReconciliation stops passing the operation's effects. F2 (minor) fixed in de68aaf: the 82 duplicate F3 deadcode allowlist lines are removed.
