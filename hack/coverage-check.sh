@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+go_test_args=("$@")
 
 # Coverage never ships a binary, so implicit VCS stamping adds no value and
 # makes this gate fail in otherwise valid linked worktrees.
@@ -55,7 +56,7 @@ package_coverage() {
   local pkg="$1"
   local tmp_out
   tmp_out="$(mktemp)"
-  if ! go test "$pkg" -cover > "$tmp_out" 2>&1; then
+  if ! go test "$pkg" -cover "${go_test_args[@]}" > "$tmp_out" 2>&1; then
     echo "ERROR: go test $pkg -cover failed:" >&2
     cat "$tmp_out" >&2
     rm -f "$tmp_out"
@@ -73,7 +74,7 @@ PKG_LIST=$(go list ./... | grep -v '/examples/')
 # fails intermittently (observed 2026-09-09, runner flake), the swallowed log
 # made the flake undiagnosable from CI alone. No diagnostic re-run — the
 # captured log IS the failure output.
-if ! go test $PKG_LIST -coverprofile="$total_profile" >"$profile_log" 2>&1; then
+if ! go test $PKG_LIST -coverprofile="$total_profile" "${go_test_args[@]}" >"$profile_log" 2>&1; then
   echo "ERROR: go test \$PKG_LIST -coverprofile failed; captured output below (temp log deleted on exit):" >&2
   cat "$profile_log" >&2
   exit 1
