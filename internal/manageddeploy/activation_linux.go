@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -60,6 +61,9 @@ func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *L
 		return nil, fmt.Errorf("%w: installed guard: %w", ErrChildActivation, err)
 	}
 	_ = file.Close()
+	if err := removeStaleSocket(socketPath, 0); err != nil {
+		return nil, err
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
 	if err != nil {
 		return nil, err
@@ -183,6 +187,28 @@ func requireRootSocketParent(socketPath string) error {
 		return fmt.Errorf("%w: activation socket directory: %w", ErrChildActivation, err)
 	}
 	return dir.Close()
+}
+
+// removeStaleSocket unlinks a socket left at path by a broker that did not
+// close cleanly (SIGKILL, OOM kill or a panic), so a restart can bind again.
+// Only a socket owned by owner is removed; any other file is refused. The
+// parent directory is already verified as root-protected, so only root could
+// have created it.
+func removeStaleSocket(path string, owner uint32) error {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		return fmt.Errorf("%w: activation socket: %w", ErrChildActivation, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Uid != owner {
+		return fmt.Errorf("%w: activation socket path holds a foreign file", ErrChildActivation)
+	}
+	if err := unix.Unlink(path); err != nil && !errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("%w: removing stale activation socket: %w", ErrChildActivation, err)
+	}
+	return nil
 }
 
 func unixPeerCredentials(conn *net.UnixConn) (*unix.Ucred, error) {

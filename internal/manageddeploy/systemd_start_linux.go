@@ -101,7 +101,7 @@ func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystem
 	if !hasPrefix || err != nil || id == 0 || path != systemdJobPath(uint32(id)) {
 		return NativeJob{}, fmt.Errorf("%w: invalid systemd start job path", ErrLaunchState)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := pendingJobContext(ctx)
 	defer cancel()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
@@ -123,4 +123,19 @@ func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystem
 		case <-ticker.C:
 		}
 	}
+}
+
+// defaultPendingJobWait bounds the wait for a scheduled unit to fork when the
+// caller gave no deadline.
+const defaultPendingJobWait = 5 * time.Second
+
+// pendingJobContext bounds the wait for the guard to fork. The caller's
+// deadline (the dispatch's DispatchBefore) wins, because native acceptance is
+// already recorded: giving up early on a slow fork closes the deployment's
+// only generation, while the dispatch remains valid until its deadline.
+func pendingJobContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, defaultPendingJobWait)
 }
