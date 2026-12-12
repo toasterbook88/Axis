@@ -649,3 +649,17 @@ func TestPlanEngineVerifiesBudgetBeyondWeights(t *testing.T) {
 		t.Fatalf("weights-only budget accepted: %+v, %v", plan, err)
 	}
 }
+
+// PolicyDigest must be the digest PlanEngine stamps as the approved policy,
+// because effect owners check their policy values against it.
+func TestPolicyDigestMatchesThePlansApprovedDigest(t *testing.T) {
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	plan, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := PolicyDigest(evidence.Policy)
+	if err != nil || plan.ApprovedPolicyDigest == "" || digest != plan.ApprovedPolicyDigest {
+		t.Fatalf("policy digest %q, plan approved %q: %v", digest, plan.ApprovedPolicyDigest, err)
+	}
+}

@@ -224,7 +224,7 @@ func (c *RemoteCollector) remoteResources(ctx context.Context, osName, arch stri
 	if out, err := c.Exec.Run(ctx, modelCmd); err == nil {
 		r.CPUModel = strings.TrimSpace(out)
 	}
-	r.MemoryTopology, r.MemoryClass = detectMemoryTopology(osName, arch, r.CPUModel)
+	r.MemoryTopology, r.MemoryClass = DetectMemoryTopology(osName, arch, r.CPUModel)
 
 	// RAM
 	if osName == "darwin" {

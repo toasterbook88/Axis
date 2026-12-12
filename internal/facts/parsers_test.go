@@ -210,7 +210,7 @@ func TestComputePressure(t *testing.T) {
 }
 
 func TestDetectMemoryTopology(t *testing.T) {
-	topology, class := detectMemoryTopology("darwin", "arm64", "Apple M3 Max")
+	topology, class := DetectMemoryTopology("darwin", "arm64", "Apple M3 Max")
 	if topology != "unified" {
 		t.Fatalf("expected unified topology, got %q", topology)
 	}
@@ -218,7 +218,7 @@ func TestDetectMemoryTopology(t *testing.T) {
 		t.Fatalf("expected memory class 4 for Apple M3 Max, got %d", class)
 	}
 
-	topology, class = detectMemoryTopology("linux", "amd64", "AMD Ryzen 9")
+	topology, class = DetectMemoryTopology("linux", "amd64", "AMD Ryzen 9")
 	if topology != "standard" {
 		t.Fatalf("expected standard topology, got %q", topology)
 	}
