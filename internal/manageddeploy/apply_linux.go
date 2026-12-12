@@ -3,6 +3,7 @@
 package manageddeploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -64,6 +65,11 @@ func readApplyRequest(planPath, decisionPath, signaturePath string) (Request, er
 	}
 	if len(signature) != ed25519.SignatureSize {
 		return Request{}, fmt.Errorf("%w: expected a raw detached Ed25519 signature", ErrApproval)
+	}
+	// The server refuses an empty envelope without a result frame, which the
+	// client would report as a transport loss worth replaying.
+	if len(bytes.TrimSpace(plan)) == 0 || len(bytes.TrimSpace(decision)) == 0 {
+		return Request{}, fmt.Errorf("%w: engine plan and approval decision must not be empty", ErrApproval)
 	}
 	return Request{Plan: plan, Decision: decision, Signature: signature}, nil
 }

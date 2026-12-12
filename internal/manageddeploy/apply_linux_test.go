@@ -3,7 +3,9 @@
 package manageddeploy
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"net"
@@ -137,5 +139,27 @@ func TestApplyServerRelistensOverAStaleSocket(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("clean close left the socket: %v", err)
+	}
+}
+
+func TestApplyClientRefusesAnEmptyPlanOrDecision(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	plan, decision := write("plan.json", []byte(`{"schema":"x"}`)), write("decision.json", []byte(`{"schema":"y"}`))
+	empty := write("empty.json", []byte("\n"))
+	signature := write("decision.sig", bytes.Repeat([]byte{1}, ed25519.SignatureSize))
+	for _, paths := range [][2]string{{empty, decision}, {plan, empty}} {
+		if _, err := readApplyRequest(paths[0], paths[1], signature); !errors.Is(err, ErrApproval) {
+			t.Fatalf("empty input %v reached the transport: %v", paths, err)
+		}
+	}
+	if _, err := readApplyRequest(plan, decision, signature); err != nil {
+		t.Fatalf("well-formed inputs refused: %v", err)
 	}
 }

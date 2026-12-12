@@ -415,18 +415,45 @@ func encodeLedgerSnapshot(entries []*Entry) ([]byte, error) {
 	return data, nil
 }
 
-// loadEntriesLocked replaces the in-memory entries and reclaims stale leases
-// in memory only. It writes nothing: a caller bound to a directory descriptor
-// persists the result through that binding.
-func (l *Ledger) loadEntriesLocked(entries []*Entry) (int, []repairs.RepairEvent, []*Entry) {
+// loadEntriesQuietLocked replaces the in-memory entries and drops inactive
+// leases without logging or counting them, for a caller that commits later.
+func (l *Ledger) loadEntriesQuietLocked(entries []*Entry) ([]repairs.RepairEvent, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.setEntriesLocked(entries)
+	_, receipts, mb := l.dropInactiveLocked(false)
+	return receipts, mb
+}
+
+// requireBoundEntries refuses managed admission while any loaded lease lacks
+// a physical target.
+func (l *Ledger) requireBoundEntries() error {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	for _, e := range l.entries {
+		if !boundEntry(*e) {
+			return fmt.Errorf("%w: persisted ledger contains an unbound, invalid or duplicate commitment", ErrManagedHold)
+		}
+	}
+	return nil
+}
+
+func (l *Ledger) setEntriesLocked(entries []*Entry) {
 	l.entries = make(map[string]*Entry)
 	l.totalReserved = 0
 	for _, e := range entries {
 		l.entries[e.ID] = e
 		l.totalReserved += e.RAMMB
 	}
+}
+
+// loadEntriesLocked replaces the in-memory entries and reclaims stale leases
+// in memory only. It writes nothing: a caller bound to a directory descriptor
+// persists the result through that binding.
+func (l *Ledger) loadEntriesLocked(entries []*Entry) (int, []repairs.RepairEvent, []*Entry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.setEntriesLocked(entries)
 	reclaimed, receipts := l.reclaimInMemoryLocked()
 	var snap []*Entry
 	if reclaimed > 0 {
