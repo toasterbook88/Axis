@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
 )
@@ -114,6 +116,8 @@ func exchangeLinuxApply(ctx context.Context, path string, request Request, owner
 // activation broker must run independently and outlive individual requests.
 type LinuxApplyServer struct {
 	listener         *net.UnixListener
+	path             string
+	bound            unix.Stat_t
 	applier          *Applier
 	operationTimeout time.Duration
 	// peerUID is the only client uid served: 0 (root) in the service.
@@ -133,18 +137,20 @@ func listenLinuxApply(path string, applier *Applier) (*LinuxApplyServer, error) 
 	if err := verifyLinuxApplyParent(path); err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	// A socket left by an unclean exit is removed only when nothing answers it.
+	listener, bound, err := bindActivationSocket(path, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: listen: %w", errApplyTransport, err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		_ = listener.Close()
+		_ = closeActivationSocket(listener, path, bound)
 		return nil, fmt.Errorf("%w: protect socket: %w", errApplyTransport, err)
 	}
-	return &LinuxApplyServer{listener: listener, applier: applier, operationTimeout: applyTimeLimit, frameDeadline: applyFrameDeadline}, nil
+	return &LinuxApplyServer{listener: listener, path: path, bound: bound, applier: applier,
+		operationTimeout: applyTimeLimit, frameDeadline: applyFrameDeadline}, nil
 }
 
-func (s *LinuxApplyServer) Close() error { return s.listener.Close() }
+func (s *LinuxApplyServer) Close() error { return closeActivationSocket(s.listener, s.path, s.bound) }
 
 // ServeNext handles one request. The service serializes these calls and keeps
 // accepting requests after an individual timeout, refusal, or lost result.

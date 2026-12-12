@@ -99,3 +99,43 @@ func TestApplyServerKeepsPartialReceiptAfterTimeoutAndOversize(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyServerRelistensOverAStaleSocket(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned socket qualification requires a root test namespace or disposable guest")
+	}
+	t.Setenv(persist.AxisHomeEnv, t.TempDir())
+	fixture := newFixtureAt(t, models.AcceleratorCUDA, time.Now().UTC())
+	p := fixture.open(t, routeCheck(func(context.Context, RouteScope) error { return nil }))
+	ledger, _ := fixtureCapacity(t, fixture, models.AcceleratorCUDA)
+	applier, err := NewApplier(p, ledger, capacityProbe(func(context.Context, string, reservation.ManagedClaim) (reservation.ManagedObservation, error) {
+		return reservation.ManagedObservation{}, nil
+	}), &testSupervisor{state: SupervisorState{NeverAccepted: true}}, fixtureLaunchInputs(fixture.target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(protectedTemp(t), "apply.sock")
+	live, err := listenLinuxApply(path, applier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listenLinuxApply(path, applier); err == nil {
+		t.Fatal("a second server took over a live apply socket")
+	}
+	// An unclean exit leaves the socket file behind.
+	live.listener.SetUnlinkOnClose(false)
+	_ = live.listener.Close()
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("fixture did not leave a stale socket: %v", err)
+	}
+	next, err := listenLinuxApply(path, applier)
+	if err != nil {
+		t.Fatalf("restart after an unclean exit: %v", err)
+	}
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("clean close left the socket: %v", err)
+	}
+}
