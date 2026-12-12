@@ -232,8 +232,14 @@ func launchKey(d Decision, r Prepared) LaunchKey {
 	base := digest([]byte(d.Target.Namespace + "\x00" + d.DeploymentID))[len("sha256:"):]
 	uid := strconv.FormatUint(uint64(d.Target.UID), 10)
 	unit, domain := "axis-managed-"+base[:32]+".service", "user/"+uid
-	if d.Target.Supervisor == "launchd" {
+	switch d.Target.Supervisor {
+	case "launchd":
 		unit, domain = "org.axismcp.managed."+base[:32], "gui/"+uid
+	case models.SupervisorSystemdSystem:
+		// Every system-scope target on a host shares the system slice, so
+		// the payload UID joins the unit name to keep two accounts apart.
+		scoped := digest([]byte(d.Target.Namespace + "\x00" + d.DeploymentID + "\x00" + uid))[len("sha256:"):]
+		unit, domain = "axis-managed-"+scoped[:32]+".service", "system"
 	}
 	return LaunchKey{EffectID: digest([]byte("axis.engine-start/v1\x00" + r.DecisionHash + "\x00" + strconv.FormatUint(r.Generation, 10))),
 		DeploymentID: d.DeploymentID, OperationID: d.OperationID, Generation: r.Generation, DecisionSHA256: r.DecisionHash, ManifestSHA256: d.ManifestSHA256,
@@ -256,7 +262,7 @@ func observeInvocation(ctx context.Context, supervisor ManagedSupervisor, key La
 	}
 	inv := state.Invocation
 	if state.NeverAccepted || inv == nil || inv.Key != key || inv.PID < 1 || !validID(inv.ManagerIdentity) ||
-		!validID(inv.InvocationID) || !validID(inv.ProcessStart) || (key.Supervisor == "systemd-user" && !validID(inv.Cgroup)) ||
+		!validID(inv.InvocationID) || !validID(inv.ProcessStart) || (isLinuxSystemd(key.Supervisor) && !validID(inv.Cgroup)) ||
 		inv.ExecutableSHA256 != manifest.Engine.SHA256 || inv.ArtifactSHA256 != manifest.Artifact.SHA256 ||
 		!slices.Equal(inv.Argv, manifest.Argv) || !matchesEnvironment(manifest, inv.Environment) {
 		return nil, fmt.Errorf("%w: missing or incompatible invocation identity", ErrLaunchState)

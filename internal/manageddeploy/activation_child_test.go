@@ -144,3 +144,20 @@ func recordKey(t *testing.T, r preparedRecord) LaunchKey {
 	}
 	return launchKey(d, r.Receipt)
 }
+
+// Two system-scope targets that share a namespace and deployment ID but run
+// as different payload accounts must not share a transient unit.
+func TestSystemScopeUnitNameKeepsPayloadAccountsApart(t *testing.T) {
+	d := Decision{DeploymentID: "example-deployment", Target: Target{Namespace: "example-managed", UID: 1601,
+		Supervisor: models.SupervisorSystemdSystem}}
+	other := d
+	other.Target.UID = 1602
+	if a, b := launchKey(d, Prepared{}).Unit, launchKey(other, Prepared{}).Unit; a == b {
+		t.Fatalf("system-scope units collide across payload accounts: %s", a)
+	}
+	user, otherUser := d, other
+	user.Target.Supervisor, otherUser.Target.Supervisor = "systemd-user", "systemd-user"
+	if launchKey(user, Prepared{}).Domain == launchKey(otherUser, Prepared{}).Domain {
+		t.Fatal("user-scope keys lost their per-account domain")
+	}
+}

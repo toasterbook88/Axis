@@ -394,8 +394,12 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 	var fingerprint string
 	var vramMB int64
 	if accelerator == models.AcceleratorCUDA {
-		target.Supervisor = "systemd-user"
-		profile.Supervisor, profile.DeviceSelector, profile.SplitMode = target.Supervisor, "CUDA0", "none"
+		if target.Supervisor != "systemd-user" && target.Supervisor != models.SupervisorSystemdSystem {
+			target.Supervisor = models.SupervisorSystemdSystem
+			target.GID = target.UID
+			target.SupplementaryGroupsSHA256, _ = SupplementaryGroupsDigest([]uint32{target.GID})
+		}
+		profile.Supervisor, profile.DeviceSelector, profile.SplitMode = models.SupervisorSystemdSystem, "CUDA0", "none"
 		fingerprint, vramMB = models.NVIDIADeviceFingerprint(target.NodeID, fixtureGPUUUID), 1024
 		device = &modelplan.DeviceMeasurement{Fingerprint: fingerprint, Index: new(int), TotalMB: 4096, FreeMB: new(int64(4096)), ObservedAt: observed}
 		node.OS, node.Resources.MemoryTopology = "linux", models.MemoryTopologyStandard
@@ -424,6 +428,11 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 	plan, err := modelplan.PlanEngine(intent, evidence, snapshot, plannedAt)
 	if err != nil || plan.Status != "qualified" {
 		t.Fatalf("planner fixture did not qualify: %v, %+v", err, plan)
+	}
+	if target.Supervisor == "systemd-user" {
+		// Exercise the historical user-scope records without issuing new
+		// user-scope qualifications through the real planner.
+		plan.Selected.Profile.Supervisor = target.Supervisor
 	}
 	planData := marshal(t, plan)
 	preview, err := PreviewManifest(planData, target)
@@ -513,6 +522,7 @@ func (f *approvalFixture) open(t *testing.T, gateway GatewayAdmission) *Preparer
 		t.Fatal(err)
 	}
 	p.now = func() time.Time { return f.now }
+	p.allowUserSystemdFixture = f.target.Supervisor == "systemd-user"
 	return p
 }
 

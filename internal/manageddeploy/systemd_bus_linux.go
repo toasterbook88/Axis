@@ -16,6 +16,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 const (
@@ -46,18 +48,23 @@ type linuxSystemdManager struct {
 
 func (s *LinuxSystemdObserver) openManager(ctx context.Context) (*linuxSystemdManager, error) {
 	uid := s.history.target.UID
-	user, err := openLinuxSystemdPeer(ctx, s.runtimeDir+"/systemd/private", uid)
+	endpoint := s.runtimeDir + "/systemd/private"
+	systemScope := s.history.target.Supervisor == models.SupervisorSystemdSystem
+	if systemScope {
+		endpoint, uid = linuxSystemdPrivateSocket, 0
+	}
+	peer, err := openLinuxSystemdPeer(ctx, endpoint, uid)
 	if err != nil {
 		return nil, err
 	}
-	manager := &linuxSystemdManager{linuxSystemdPeer: user, uid: uid}
+	manager := &linuxSystemdManager{linuxSystemdPeer: peer, uid: uid}
 	verified := false
 	defer func() {
 		if !verified {
 			manager.close()
 		}
 	}()
-	manager.start, err = linuxUserManagerIdentity(manager.pid, uid)
+	manager.start, err = manager.processStart()
 	if err != nil {
 		return nil, fmt.Errorf("%w: systemd manager ownership: %w", ErrLaunchState, err)
 	}
@@ -68,9 +75,11 @@ func (s *LinuxSystemdObserver) openManager(ctx context.Context) (*linuxSystemdMa
 	if s.payloadGID != 0 {
 		manager.programPath, manager.program, err = readSystemdManagerProgram(manager.pid)
 		if err != nil {
-			return nil, fmt.Errorf("%w: verify the user manager executable: %w", ErrLaunchState, err)
+			return nil, fmt.Errorf("%w: verify the manager executable: %w", ErrLaunchState, err)
 		}
-		manager.system, err = openLinuxSystemdPeer(ctx, "/run/systemd/private", 0)
+	}
+	if s.payloadGID != 0 && !systemScope {
+		manager.system, err = openLinuxSystemdPeer(ctx, linuxSystemdPrivateSocket, 0)
 		if err != nil {
 			return nil, fmt.Errorf("%w: connect to the system manager: %w", ErrLaunchState, err)
 		}
@@ -83,11 +92,18 @@ func (s *LinuxSystemdObserver) openManager(ctx context.Context) (*linuxSystemdMa
 	}
 	// Corroborate the unprivileged peer before exchanging any D-Bus messages
 	// with it. A matching socket owner or delegated cgroup is insufficient.
-	if err := user.authenticate(ctx); err != nil {
+	if err := peer.authenticate(ctx); err != nil {
 		return nil, err
 	}
 	verified = true
 	return manager, nil
+}
+
+func (m *linuxSystemdManager) processStart() (string, error) {
+	if m.pid == 1 {
+		return linuxSystemManagerIdentity()
+	}
+	return linuxUserManagerIdentity(m.pid, m.uid)
 }
 
 func openLinuxSystemdPeer(ctx context.Context, endpoint string, uid uint32) (*linuxSystemdPeer, error) {
@@ -211,11 +227,11 @@ func (m *linuxSystemdManager) check(ctx context.Context) error {
 			return err
 		}
 	}
-	start, err := linuxUserManagerIdentity(m.pid, m.uid)
+	start, err := m.processStart()
 	if err != nil || start != m.start || !livePeerPIDFD(m.pidfd) {
 		return fmt.Errorf("%w: authenticated systemd manager identity changed", ErrLaunchState)
 	}
-	if m.system != nil {
+	if m.program != nil {
 		if err := m.checkProgram(); err != nil {
 			return err
 		}
@@ -224,14 +240,14 @@ func (m *linuxSystemdManager) check(ctx context.Context) error {
 }
 
 func readSystemdManagerProgram(pid int) (string, os.FileInfo, error) {
-	process, err := openLinuxPID(pid)
+	process, err := openLinuxManagerPID(pid)
 	if err != nil {
 		return "", nil, err
 	}
 	defer unix.Close(process)
 	programPath, err := readLinuxLink(process, "exe")
 	if err != nil || path.Base(programPath) != "systemd" {
-		return "", nil, fmt.Errorf("the user manager is not executing systemd")
+		return "", nil, fmt.Errorf("the manager is not executing systemd")
 	}
 	program, err := openProtectedPath(programPath, 0, false)
 	if err != nil {
@@ -240,7 +256,7 @@ func readSystemdManagerProgram(pid int) (string, os.FileInfo, error) {
 	defer program.Close()
 	published, err := program.Stat()
 	if err != nil || published.Mode().Perm()&0o111 == 0 {
-		return "", nil, fmt.Errorf("the user manager does not have a protected executable")
+		return "", nil, fmt.Errorf("the manager does not have a protected executable")
 	}
 	if err := verifyExecutableContinuity(process, programPath, program); err != nil {
 		return "", nil, err

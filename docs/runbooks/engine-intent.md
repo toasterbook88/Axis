@@ -104,7 +104,9 @@ PYTHON
 
 Use the approved policy digest in receipts even when an intent tightens a threshold. The planner records both approved and effective digests.
 
-For a CUDA receipt, use accelerator `cuda`, supervisor `systemd-user`, `device_selector: "CUDA0"`, and `split_mode: "none"`. Include `peak_vram_mb` and a `device` object with `fingerprint`, `index`, `free_mb`, `total_mb`, and `observed_at`. The index records the original NVIDIA observation. The plan binds the fingerprint across observations.
+For a CUDA receipt, use accelerator `cuda`, supervisor `systemd-system`, `device_selector: "CUDA0"`, and `split_mode: "none"`. Include `peak_vram_mb` and a `device` object with `fingerprint`, `index`, `free_mb`, `total_mb`, and `observed_at`. The index records the original NVIDIA observation. The plan binds the fingerprint across observations.
+
+The managed CUDA target declaration adds a nonroot numeric `gid` and `supplementary_groups_sha256`. The digest is SHA-256 of the compact JSON array of the account’s sorted, distinct numeric supplementary group IDs, written as `sha256:` and the lowercase hex digest. Include the primary group if the Linux service adds it to the effective supplementary set. The target's installer must provision a dedicated account and capture its actual group set before operator approval. Existing user-manager evidence must be requalified for the system manager.
 
 ## Interpret the result
 

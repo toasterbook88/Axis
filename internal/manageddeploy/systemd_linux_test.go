@@ -243,6 +243,38 @@ func TestSystemdAuthenticationWaitsForPeerToConsumeBegin(t *testing.T) {
 	}
 }
 
+func TestExpiredLinuxGuardCannotEnterPayload(t *testing.T) {
+	dispatch := LaunchDispatch{DispatchBefore: time.Now().Add(-time.Second)}
+	if err := executeLinuxGrant(t.Context(), dispatch); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired launch continued into payload processing: %v", err)
+	}
+}
+
+func TestSystemUnitRequiresExactCredentials(t *testing.T) {
+	groups, err := SupplementaryGroupsDigest([]uint32{44, 1601})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := Target{UID: 1601, GID: 1601, SupplementaryGroupsSHA256: groups}
+	const expected = "Uid:\t1601 1601 1601 1601\nGid:\t1601 1601 1601 1601\nGroups:\t1601 44\nNoNewPrivs:\t1\n" +
+		"CapInh:\t00000000\nCapPrm:\t00000000\nCapEff:\t00000000\nCapBnd:\t00000000\nCapAmb:\t00000000\n"
+	if err := verifySystemUnitCredentials([]byte(expected), target); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct{ old, new string }{
+		{"Gid:\t1601", "Gid:\t1602"},
+		{"Groups:\t1601 44", "Groups:\t1601 44 998"},
+		{"Groups:\t1601 44", "Groups:\t1601 44 0"},
+		{"NoNewPrivs:\t1", "NoNewPrivs:\t0"},
+		{"CapAmb:\t00000000", "CapAmb:\t00000001"},
+	} {
+		status := strings.Replace(expected, change.old, change.new, 1)
+		if err := verifySystemUnitCredentials([]byte(status), target); err == nil {
+			t.Fatalf("accepted unexpected kernel credentials %q", status)
+		}
+	}
+}
+
 func TestArtifactMapVerifiesFileIdentityAlongsidePath(t *testing.T) {
 	const mapping = "1000-2000 r--p 00000000 08:0F 31 /fixture/model file.gguf\n"
 	if !hasArtifactMapping([]byte(mapping), "/fixture/model file.gguf", 8, 15, 31) ||

@@ -7,14 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/toasterbook88/axis/internal/facts"
+	"github.com/toasterbook88/axis/internal/models"
 )
 
-// LinuxSystemdObserver reads the dedicated target account's local user
-// manager. It corroborates each running service with kernel process evidence.
+// LinuxSystemdObserver corroborates native jobs with kernel process evidence.
 type LinuxSystemdObserver struct {
 	history    *NativeStartHistory
 	runtimeDir string
@@ -24,16 +28,19 @@ type LinuxSystemdObserver struct {
 // NewProtectedLinuxSystemdObserver keeps the protected owner separate from
 // the unprivileged payload and authenticates the target's private manager.
 func NewProtectedLinuxSystemdObserver(history *NativeStartHistory, payloadGID uint32) (*LinuxSystemdObserver, error) {
-	if history == nil || history.target.Supervisor != "systemd-user" || os.Geteuid() != 0 || payloadGID == 0 || history.target.UID == 0 {
-		return nil, fmt.Errorf("%w: protected owner and unprivileged payload credentials are required", ErrLaunchState)
+	if history == nil || history.target.Supervisor != models.SupervisorSystemdSystem || !validTarget(history.target) ||
+		os.Geteuid() != 0 || payloadGID != history.target.GID {
+		return nil, fmt.Errorf("%w: protected system manager and approved unprivileged credentials are required", ErrLaunchState)
 	}
 	return openLinuxSystemdObserver(history, payloadGID)
 }
 
 func openLinuxSystemdObserver(history *NativeStartHistory, payloadGID uint32) (*LinuxSystemdObserver, error) {
 	runtimeDir := fmt.Sprintf("/run/user/%d", history.target.UID)
-	if err := checkPrivateOwner(runtimeDir, history.target.UID, true, false); err != nil {
-		return nil, fmt.Errorf("%w: user manager runtime directory: %w", ErrLaunchState, err)
+	if history.target.Supervisor == "systemd-user" {
+		if err := checkPrivateOwner(runtimeDir, history.target.UID, true, false); err != nil {
+			return nil, fmt.Errorf("%w: user manager runtime directory: %w", ErrLaunchState, err)
+		}
 	}
 	return &LinuxSystemdObserver{history: history, runtimeDir: runtimeDir, payloadGID: payloadGID}, nil
 }
@@ -51,6 +58,10 @@ type systemdUnitState struct {
 // that is pending, exited, or unobservable. A ready state must retain the
 // expected process between two native manager reads.
 func (s *LinuxSystemdObserver) Observe(ctx context.Context, key LaunchKey) (SupervisorState, error) {
+	return s.observe(ctx, key, nil)
+}
+
+func (s *LinuxSystemdObserver) observe(ctx context.Context, key LaunchKey, guard *LinuxGuardProgram) (SupervisorState, error) {
 	target := s.history.target
 	identity := facts.LocalNodeIdentity(ctx)
 	if !validNativeKey(key, target) || identity == nil || identity.StableID != target.NodeID {
@@ -88,9 +99,10 @@ func (s *LinuxSystemdObserver) Observe(ctx context.Context, key LaunchKey) (Supe
 		return SupervisorState{}, nil
 	}
 	dispatch := record.Dispatch
-	invocation, err := linuxInvocation(ctx, key, before, dispatch.Manifest, dispatch.PublisherUID, manager.pid)
-	if err != nil {
-		return SupervisorState{}, fmt.Errorf("%w: process corroboration: %w", ErrLaunchState, err)
+	invocation, observationErr := linuxInvocation(ctx, key, before, dispatch.Manifest, dispatch.PublisherUID, manager.pid)
+	if observationErr != nil && (guard == nil || record.Activation == nil || !s.history.now().Before(dispatch.DispatchBefore) ||
+		!activatedLinuxChildInFlight(ctx, manager, before, *record.Activation, dispatch.Manifest, *guard)) {
+		return SupervisorState{}, fmt.Errorf("%w: process corroboration: %w", ErrLaunchState, observationErr)
 	}
 	after, err := manager.unitState(ctx, key.Unit)
 	if err != nil {
@@ -99,10 +111,59 @@ func (s *LinuxSystemdObserver) Observe(ctx context.Context, key LaunchKey) (Supe
 	if after != before {
 		return SupervisorState{}, fmt.Errorf("%w: systemd unit changed during the ownership read", ErrLaunchState)
 	}
+	if observationErr != nil {
+		if !s.history.now().Before(dispatch.DispatchBefore) {
+			return SupervisorState{}, fmt.Errorf("%w: process corroboration: %w", ErrLaunchState, observationErr)
+		}
+		return SupervisorState{Pending: true}, nil
+	}
 	if record.Activation != nil && !record.Activation.matchesInvocation(*invocation) {
 		return SupervisorState{}, fmt.Errorf("%w: observed process differs from the activated child", ErrLaunchState)
 	}
 	return SupervisorState{Invocation: invocation}, nil
+}
+
+func activatedLinuxChildInFlight(ctx context.Context, manager *linuxSystemdManager, unit systemdUnitState, receipt ActivationReceipt,
+	manifest LaunchManifest, guard LinuxGuardProgram) bool {
+	if receipt.PID != unit.mainPID || receipt.ManagerIdentity != manager.identity() ||
+		receipt.InvocationID != unit.invocation || receipt.Cgroup != unit.cgroup {
+		return false
+	}
+	pid, err := openLinuxPID(unit.mainPID)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(pid)
+	stat, err := readLinuxProcessStat(pid)
+	if err != nil || stat.parent != manager.pid ||
+		manager.boot+"/"+stat.start+"/"+strconv.FormatUint(unit.execStarted, 10) != receipt.ProcessStart ||
+		verifyManagedLinuxProcess(pid, manifest.Target, unit.cgroup) != nil {
+		return false
+	}
+	// Choose the expected image from the process as it is now: the guard may
+	// exec the engine between the first observation and this read.
+	current, err := readLinuxProcessList(pid, "cmdline")
+	if err != nil {
+		return false
+	}
+	executable, digest := guard.Path, guard.SHA256
+	switch {
+	case slices.Equal(current, append([]string{guard.Path}, guard.arguments(receipt.Key)...)):
+	case slices.Equal(current, manifest.Argv):
+		executable, digest = manifest.Engine.Path, manifest.Engine.SHA256
+		if env, err := readLinuxProcessList(pid, "environ"); err != nil || !matchesEnvironment(manifest, env) {
+			return false
+		}
+	default:
+		return false
+	}
+	file, err := verifiedRunningExecutable(ctx, pid, executable, digest)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	after, err := readLinuxProcessStat(pid)
+	return err == nil && after == stat && verifyExecutableContinuity(pid, executable, file) == nil
 }
 
 func ownedSocket(info os.FileInfo, uid uint32) bool {
@@ -121,6 +182,12 @@ func (s systemdUnitState) activatingFor(key LaunchKey, job NativeJob) bool {
 
 func (s systemdUnitState) ownedFor(key LaunchKey) bool {
 	base := systemdUserService(key.UID) + "/"
+	if key.Supervisor == models.SupervisorSystemdSystem {
+		base = "/system.slice/"
+		if s.cgroup != base+key.Unit {
+			return false
+		}
+	}
 	return s.load == "loaded" && s.transient &&
 		s.mainPID > 1 && s.execStarted > 0 && validHexID(s.invocation) &&
 		strings.HasPrefix(s.cgroup, base) && path.Clean(s.cgroup) == s.cgroup && path.Base(s.cgroup) == key.Unit

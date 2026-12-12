@@ -29,7 +29,7 @@ type ActivationGrant struct {
 
 func (a ActivationReceipt) matches(key LaunchKey) bool {
 	return a.Key == key && a.PID > 1 && validID(a.ManagerIdentity) && validID(a.InvocationID) && validID(a.ProcessStart) &&
-		(key.Supervisor != "systemd-user" || validID(a.Cgroup)) && !a.ActivatedAt.IsZero()
+		(!isLinuxSystemd(key.Supervisor) || validID(a.Cgroup)) && !a.ActivatedAt.IsZero()
 }
 
 func (a ActivationReceipt) matchesInvocation(inv Invocation) bool {

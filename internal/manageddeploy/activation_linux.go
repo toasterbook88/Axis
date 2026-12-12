@@ -26,7 +26,7 @@ import (
 type LinuxGuardProgram struct {
 	Path      string
 	SHA256    string
-	Arguments func(LaunchKey) []string
+	arguments func(LaunchKey) []string
 }
 
 // LinuxActivationBroker owns the root-controlled Unix listener and the one
@@ -52,7 +52,7 @@ type activationResponse struct {
 func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *LinuxSystemdObserver,
 	guard LinuxGuardProgram, inputs LaunchInputs) (*LinuxActivationBroker, error) {
 	if preparer == nil || observer == nil || observer.payloadGID == 0 || os.Geteuid() != 0 ||
-		preparer.target != observer.history.target || !validDigest(guard.SHA256) || guard.Arguments == nil {
+		preparer.target != observer.history.target || !validDigest(guard.SHA256) || guard.arguments == nil {
 		return nil, ErrChildActivation
 	}
 	if err := requireRootSocketParent(socketPath); err != nil {
@@ -331,7 +331,7 @@ func (s *LinuxSystemdObserver) observeGuard(ctx context.Context, key LaunchKey, 
 	}
 	defer manager.close()
 	if manager.identity() != job.ManagerIdentity {
-		return none, fmt.Errorf("%w: the pending job belongs to a different user manager", ErrChildActivation)
+		return none, fmt.Errorf("%w: the pending job belongs to a different manager", ErrChildActivation)
 	}
 	before, err := manager.unitState(ctx, key.Unit)
 	if err != nil || !before.activatingFor(key, job) || before.mainPID != peerPID {
@@ -346,10 +346,10 @@ func (s *LinuxSystemdObserver) observeGuard(ctx context.Context, key LaunchKey, 
 	if err != nil || stat.parent != manager.pid {
 		return none, fmt.Errorf("%w: the child is not owned by the verified manager", ErrChildActivation)
 	}
-	if err := verifyLinuxOwnership(pid, key.UID, before.cgroup); err != nil {
-		return none, err
+	if err := verifyManagedLinuxProcess(pid, s.history.target, before.cgroup); err != nil {
+		return none, fmt.Errorf("%w: %w", ErrChildActivation, err)
 	}
-	args := append([]string{guard.Path}, guard.Arguments(key)...)
+	args := append([]string{guard.Path}, guard.arguments(key)...)
 	if actual, err := readLinuxProcessList(pid, "cmdline"); err != nil || !slices.Equal(actual, args) {
 		return none, fmt.Errorf("%w: child guard arguments differ from the installed protocol", ErrChildActivation)
 	}

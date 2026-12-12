@@ -5,9 +5,12 @@ package manageddeploy
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -19,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
 	"github.com/toasterbook88/axis/internal/facts"
@@ -34,9 +38,26 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			os.Exit(2)
 		}
+		if strings.HasSuffix(filepath.Base(os.Args[2]), "delayed-map.gguf") {
+			for attempts := 0; attempts < 400; attempts++ {
+				if _, err := os.Stat(os.Args[2] + ".map-ready"); err == nil {
+					break
+				}
+				if attempts == 399 {
+					os.Exit(4)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
 		region, err := unix.Mmap(int(file.Fd()), 0, 1024, unix.PROT_READ, unix.MAP_SHARED)
 		if err != nil || len(region) != 1024 {
 			os.Exit(3)
+		}
+		if filepath.Base(os.Args[2]) == "system-delayed-map.gguf" {
+			if err := serveIsolatedModelFixture(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(5)
+			}
 		}
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -44,38 +65,91 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func serveIsolatedModelFixture() error {
+	paths := []string{linuxSystemdPrivateSocket, "/run/dbus/system_bus_socket",
+		fmt.Sprintf("/run/user/%d/systemd/private", os.Geteuid()), fmt.Sprintf("/run/user/%d/bus", os.Geteuid())}
+	for _, path := range paths {
+		conn, err := net.DialTimeout("unix", path, time.Second)
+		if err == nil {
+			_ = conn.Close()
+			return fmt.Errorf("native control socket was reachable from the model fixture")
+		}
+	}
+	for i, arg := range os.Args[:len(os.Args)-1] {
+		if arg == "--port" {
+			listener, err := net.Listen("tcp", "127.0.0.1:"+os.Args[i+1])
+			if err != nil {
+				return err
+			}
+			defer listener.Close()
+			server := http.Server{
+				ReadHeaderTimeout: 2 * time.Second,
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/health" {
+						http.NotFound(w, r)
+						return
+					}
+					_, _ = io.WriteString(w, "isolated fixture ready")
+				}),
+			}
+			return server.Serve(listener)
+		}
+	}
+	return fmt.Errorf("fixture port is missing")
+}
+
+type protectedGuestCase struct {
+	packaged    string
+	systemScope bool
+	fault       string
+}
+
 type protectedSystemdFixture struct {
 	*LinuxSystemdSupervisor
-	wrongJobProof bool
+	fault string
 }
 
 func (s protectedSystemdFixture) Start(ctx context.Context, dispatch LaunchDispatch) error {
-	if !s.wrongJobProof {
+	if s.fault == "" {
 		return s.LinuxSystemdSupervisor.Start(ctx, dispatch)
 	}
 	return s.schedule(ctx, dispatch, func(ctx context.Context, manager *linuxSystemdManager, accepted LaunchDispatch) (NativeJob, error) {
-		job, err := s.queue(ctx, manager, accepted)
-		job.JobID++
+		properties, err := s.startProperties(accepted)
+		if err != nil {
+			return NativeJob{}, err
+		}
+		for i, property := range properties {
+			if s.fault == "mask" && property.Name == "InaccessiblePaths" {
+				properties[i].Value = dbus.MakeVariant([]string{"/run/user", "/run/dbus"})
+			}
+			if s.fault == "capabilities" && property.Name == "CapabilityBoundingSet" {
+				properties[i].Value = dbus.MakeVariant(uint64(1 << unix.CAP_NET_RAW))
+			}
+		}
+		job, err := queueSystemdStart(ctx, manager, accepted.Key, properties)
+		if s.fault == "job" {
+			job.JobID++
+		}
 		return job, err
 	})
 }
 
-func (s protectedSystemdFixture) userManagerCommand(ctx context.Context, executable string, args ...string) error {
-	_, err := s.userManagerOutput(ctx, executable, args...)
-	return err
-}
-
-func (s protectedSystemdFixture) userManagerOutput(ctx context.Context, executable string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, executable, args...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"LANG=C", "LC_ALL=C", "XDG_RUNTIME_DIR=" + s.runtimeDir,
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + s.runtimeDir + "/bus"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: s.history.target.UID, Gid: s.payloadGID}}
-	data, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, data)
+func (s protectedSystemdFixture) stop(ctx context.Context, unit string) error {
+	scope := "--user"
+	if s.history.target.Supervisor == models.SupervisorSystemdSystem {
+		scope = "--system"
 	}
-	return data, nil
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", scope, "stop", "--", unit)
+	cmd.Dir = "/"
+	cmd.Env = []string{"LANG=C", "LC_ALL=C"}
+	if scope == "--user" {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+s.runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path="+s.runtimeDir+"/bus")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: s.history.target.UID, Gid: s.payloadGID}}
+	}
+	if data, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, data)
+	}
+	return nil
 }
 
 // Run only in the network-restricted guest with a dedicated payload account
@@ -87,11 +161,22 @@ func TestProtectedSystemdActivationInDisposableVM(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("isolated fixture driver requires the protected owner account")
 	}
-	t.Run("exact job", func(t *testing.T) { testProtectedSystemdActivation(t, false) })
-	t.Run("different job", func(t *testing.T) { testProtectedSystemdActivation(t, true) })
+	t.Run("user exact job", func(t *testing.T) { testProtectedSystemdActivation(t, protectedGuestCase{}) })
+	t.Run("user different job", func(t *testing.T) { testProtectedSystemdActivation(t, protectedGuestCase{fault: "job"}) })
+	packaged := os.Getenv("AXIS_MANAGED_GUARD_TEST_BINARY")
+	if packaged != "" {
+		t.Run("system packaged guard", func(t *testing.T) {
+			testProtectedSystemdActivation(t, protectedGuestCase{packaged: packaged, systemScope: true})
+		})
+		for _, fault := range []string{"job", "mask", "groups", "capabilities"} {
+			t.Run("system wrong "+fault, func(t *testing.T) {
+				testProtectedSystemdActivation(t, protectedGuestCase{packaged: packaged, systemScope: true, fault: fault})
+			})
+		}
+	}
 }
 
-func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
+func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -107,6 +192,17 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 	}
 	target := Target{NodeID: identity.StableID, UID: uint32(uid), Supervisor: "systemd-user",
 		Namespace: "guarded-qualification", Bind: netip.MustParseAddr("127.0.0.1")}
+	if trial.systemScope {
+		target.Supervisor, target.GID = models.SupervisorSystemdSystem, uint32(gid)
+		groups := []uint32{target.GID}
+		if trial.fault == "groups" {
+			groups = append(groups, target.GID+1)
+		}
+		target.SupplementaryGroupsSHA256, err = SupplementaryGroupsDigest(groups)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -122,11 +218,25 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 	guardPath := filepath.Join(publication, "axis-fixture-guard")
 	runtimePath := filepath.Join(publication, "axis-fixture-runtime")
 	artifactPath := filepath.Join(publication, "fixture.gguf")
-	artifact := bytes.Repeat([]byte("w"), 1024)
-	for _, name := range []string{guardPath, runtimePath} {
-		if err := os.WriteFile(name, binary, 0o555); err != nil {
+	guardBinary := binary
+	if trial.packaged == "" {
+		requireStaticGuardFixture(t, binary)
+	}
+	if trial.packaged != "" {
+		guardBinary, err = os.ReadFile(trial.packaged)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if trial.fault == "" {
+			artifactPath = filepath.Join(publication, "system-delayed-map.gguf")
+		}
+	}
+	artifact := bytes.Repeat([]byte("w"), 1024)
+	if err := os.WriteFile(guardPath, guardBinary, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runtimePath, binary, 0o555); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(artifactPath, artifact, 0o444); err != nil {
 		t.Fatal(err)
@@ -145,11 +255,22 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observer, err := NewProtectedLinuxSystemdObserver(history, uint32(gid))
+	var observer *LinuxSystemdObserver
+	if trial.systemScope {
+		observer, err = NewProtectedLinuxSystemdObserver(history, uint32(gid))
+		if _, bad := NewProtectedLinuxSystemdObserver(history, uint32(gid)+1); !errors.Is(bad, ErrLaunchState) {
+			t.Fatalf("unapproved payload GID accepted: %v", bad)
+		}
+	} else {
+		if _, bad := NewProtectedLinuxSystemdObserver(history, uint32(gid)); !errors.Is(bad, ErrLaunchState) {
+			t.Fatalf("historical user scope accepted for managed deployment: %v", bad)
+		}
+		observer, err = openLinuxSystemdObserver(history, uint32(gid))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !wrongJobProof {
+	if trial.fault == "" && !trial.systemScope {
 		testSystemdManagerWitness(t, ctx, observer)
 		testUntrustedSystemdSocket(t, *observer)
 	}
@@ -158,11 +279,18 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 		t.Fatal(err)
 	}
 	socketPath := filepath.Join(socketDir, "activate.sock")
+	releaseGuard := filepath.Join(publication, "allow-guard-exec")
 	guardArgs := func(key LaunchKey) []string {
-		return []string{"-test.run=^TestProtectedActivationGuardProcess$", "--", socketPath, key.EffectID, historyPath, "${HOME}"}
+		return []string{"-test.run=^TestProtectedActivationGuardProcess$", "--", socketPath, key.EffectID, historyPath, "${HOME}", releaseGuard}
 	}
 	inputs := LaunchInputs{PublisherUID: 0, CUDAUUIDs: fixtureLaunchInputs(target).CUDAUUIDs}
-	guard := LinuxGuardProgram{Path: guardPath, SHA256: digest(binary), Arguments: guardArgs}
+	guard := LinuxGuardProgram{Path: guardPath, SHA256: digest(guardBinary), arguments: guardArgs}
+	if trial.packaged != "" {
+		guard, err = NewLinuxGuardProgram(guardPath, digest(guardBinary), socketPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	scheduler, err := NewLinuxSystemdSupervisor(observer, guard)
 	if err != nil {
 		t.Fatal(err)
@@ -172,45 +300,50 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = broker.Close() })
-	server := make(chan error, 2)
-	go func() {
-		server <- broker.ServeNext(ctx)
-		if !wrongJobProof {
-			server <- broker.ServeNext(ctx)
-		}
-	}()
-	supervisor := protectedSystemdFixture{LinuxSystemdSupervisor: scheduler, wrongJobProof: wrongJobProof}
 	journal, err := preparer.readJournal()
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := launchKey(fixture.decision, journal.Operations[fixture.decision.OperationID].Receipt)
-	if !wrongJobProof {
+	if trial.packaged != "" && trial.fault == "" {
+		testDirectPackagedGuard(t, ctx, broker, guard, key, uint32(gid))
+	}
+	server := make(chan error, 2)
+	go func() {
+		server <- broker.ServeNext(ctx)
+		if trial.fault == "" && trial.packaged == "" {
+			server <- broker.ServeNext(ctx)
+		}
+	}()
+	supervisor := protectedSystemdFixture{LinuxSystemdSupervisor: scheduler, fault: trial.fault}
+	if trial.fault == "" && !trial.systemScope {
 		testMissingSystemdWitnessBlocksDispatch(t, ctx, *scheduler, key)
 		testGuardPreflightFailures(t, ctx, preparer, request, *scheduler, history, key, inputs)
 	}
 	t.Cleanup(func() {
 		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		_ = supervisor.userManagerCommand(stopCtx, "/usr/bin/systemctl", "--user", "stop", "--", key.Unit)
+		_ = supervisor.stop(stopCtx, key.Unit)
 	})
 	_, startErr := preparer.Start(ctx, request, supervisor, inputs)
 	scheduled, lookupErr := history.lookupRecord(key)
 	if lookupErr != nil || scheduled == nil || scheduled.Scheduled == nil {
 		t.Fatalf("guard job was not durably correlated: start %v, read %v", startErr, lookupErr)
 	}
-	if wrongJobProof {
-		if !errors.Is(startErr, ErrLaunchState) {
-			t.Fatalf("mismatched job was not classified as unknown: %v", startErr)
+	if trial.fault != "" {
+		brokerErr := <-server
+		wants := map[string]string{
+			"mask": "is not masked", "groups": "differ from the approved group set",
+			"capabilities": "capability set CapBnd is not empty",
 		}
-		if err := <-server; !errors.Is(err, ErrChildActivation) {
-			t.Fatalf("a different native start job received a child activation: %v", err)
+		if !errors.Is(brokerErr, ErrChildActivation) || (wants[trial.fault] != "" && !strings.Contains(brokerErr.Error(), wants[trial.fault])) {
+			t.Fatalf("wrong %s did not produce a specific child refusal: %v", trial.fault, brokerErr)
 		}
 		record, err := history.lookupRecord(key)
 		if err != nil || record == nil || record.Activation != nil {
-			t.Fatalf("mismatched native job consumed its acceptance: %v", err)
+			t.Fatalf("wrong %s consumed the native acceptance: %v", trial.fault, err)
 		}
-		t.Log("rejected the guarded child after a different job ID was recorded")
+		t.Logf("rejected the guarded child for wrong %s", trial.fault)
 		return
 	}
 	if !errors.Is(startErr, ErrLaunchPending) {
@@ -219,8 +352,13 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 	if err := <-server; err != nil {
 		t.Fatalf("trusted child was denied: %v", err)
 	}
-	if err := <-server; !errors.Is(err, ErrChildActivation) {
-		t.Fatalf("replayed child request was accepted: %v", err)
+	if trial.packaged == "" {
+		if err := <-server; !errors.Is(err, ErrChildActivation) {
+			t.Fatalf("replayed child request was accepted: %v", err)
+		}
+		testGuardBeforeExec(t, ctx, preparer, request, supervisor, inputs, key, releaseGuard)
+	} else {
+		testPackagedEngineBeforeMapping(t, ctx, preparer, request, supervisor, inputs, history, key, runtimePath, artifactPath)
 	}
 	var launched *Invocation
 	for attempt := 0; attempt < 20 && launched == nil; attempt++ {
@@ -236,9 +374,127 @@ func testProtectedSystemdActivation(t *testing.T, wrongJobProof bool) {
 		t.Fatalf("activation was not bound to the executing native child: %+v, %v, %v", launched, err, loadErr)
 	}
 	t.Logf("protected activation consumed once by native invocation %s, PID %d", launched.InvocationID, launched.PID)
-	if err := supervisor.userManagerCommand(ctx, "/usr/bin/systemctl", "--user", "stop", "--", key.Unit); err != nil {
+	if trial.systemScope {
+		assertIsolatedFixtureEndpoint(t, ctx, accepted.Dispatch.Manifest.Profile.Port)
+	}
+	if err := supervisor.stop(ctx, key.Unit); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertIsolatedFixtureEndpoint(t *testing.T, ctx context.Context, port int) {
+	t.Helper()
+	client := http.Client{Timeout: time.Second, Transport: &http.Transport{}}
+	address := "http://127.0.0.1:" + strconv.Itoa(port) + "/health"
+	for attempts := 0; attempts < 40; attempts++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response, err := client.Do(req); err == nil {
+			body, readErr := io.ReadAll(io.LimitReader(response.Body, 128))
+			_ = response.Body.Close()
+			if readErr == nil && response.StatusCode == http.StatusOK && string(body) == "isolated fixture ready" {
+				t.Log("the unprivileged system unit refused native control sockets and served its loopback fixture endpoint")
+				return
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("isolated synthetic model endpoint did not respond")
+}
+
+func testDirectPackagedGuard(t *testing.T, ctx context.Context, broker *LinuxActivationBroker,
+	guard LinuxGuardProgram, key LaunchKey, gid uint32) {
+	t.Helper()
+	denied := make(chan error, 1)
+	go func() { denied <- broker.ServeNext(ctx) }()
+	cmd := exec.CommandContext(ctx, guard.Path, guard.arguments(key)...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "HOME=/unavailable-axis-guard-home", "NOTIFY_SOCKET=/unavailable-axis-notify"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: key.UID, Gid: gid}}
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), ErrChildActivation.Error()) {
+		t.Fatalf("direct packaged command did not refuse an unaccepted child: %v, %s", err, output)
+	}
+	var brokerErr error
+	select {
+	case brokerErr = <-denied:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if !errors.Is(brokerErr, ErrChildActivation) {
+		t.Fatalf("direct invocation escaped the protected broker check: %v", brokerErr)
+	}
+	t.Log("the packaged guard refused direct invocation through the genuine broker without a native job")
+}
+
+func testGuardBeforeExec(t *testing.T, ctx context.Context, preparer *Preparer, request Request,
+	supervisor protectedSystemdFixture, inputs LaunchInputs, key LaunchKey, releaseGuard string) {
+	t.Helper()
+	manager, err := supervisor.openManager(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.close()
+	notified := false
+	for attempts := 0; attempts < 40; attempts++ {
+		state, err := manager.unitState(ctx, key.Unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.runningFor(key) {
+			notified = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !notified {
+		t.Fatal("guard did not notify its user manager before waiting")
+	}
+	if invocation, err := preparer.Start(ctx, request, supervisor, inputs); invocation != nil || !errors.Is(err, ErrLaunchPending) {
+		t.Fatalf("notified guard awaiting exec was not pending: %+v, %v", invocation, err)
+	}
+	if err := os.WriteFile(releaseGuard, []byte("allow fixture exec"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("notified guard stayed pending before exec")
+}
+
+func testPackagedEngineBeforeMapping(t *testing.T, ctx context.Context, preparer *Preparer, request Request,
+	supervisor protectedSystemdFixture, inputs LaunchInputs, history *NativeStartHistory, key LaunchKey, runtimePath, artifactPath string) {
+	t.Helper()
+	record, err := history.lookupRecord(key)
+	if err != nil || record == nil || record.Activation == nil {
+		t.Fatalf("read packaged activation receipt: %v", err)
+	}
+	process, err := openLinuxPID(record.Activation.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(process)
+	replaced := false
+	for attempts := 0; attempts < 120; attempts++ {
+		if executable, err := readLinuxLink(process, "exe"); err == nil && executable == runtimePath {
+			replaced = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !replaced {
+		t.Fatal("published AXIS guard did not execute the approved image")
+	}
+	if got, err := preparer.Start(ctx, request, supervisor, inputs); got != nil || !errors.Is(err, ErrLaunchPending) {
+		t.Fatalf("exact engine awaiting its model mapping was not pending: %+v, %v", got, err)
+	}
+	journal, err := preparer.readJournal()
+	if err != nil || journal.Operations[key.OperationID].Started != nil {
+		t.Fatalf("premature engine receipt: %v", err)
+	}
+	if err := os.WriteFile(artifactPath+".map-ready", []byte("map approved artifact"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("packaged AXIS guard executed the approved image with no start receipt until its model mapped")
 }
 
 func testSystemdManagerWitness(t *testing.T, ctx context.Context, observer *LinuxSystemdObserver) {
@@ -293,6 +549,74 @@ func testGuardPreflightFailures(t *testing.T, ctx context.Context, preparer *Pre
 	if record, err := history.lookupRecord(key); err != nil || record != nil {
 		t.Fatalf("incorrect guard digest consumed the native effect: %v", err)
 	}
+
+	dynamicGuard := scheduler
+	dynamicImage, err := os.ReadFile("/usr/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dynamicGuard.guard.Path = filepath.Join(protectedTemp(t), "axis-dynamic-guard")
+	if err := os.WriteFile(dynamicGuard.guard.Path, dynamicImage, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	dynamicGuard.guard.SHA256 = digest(dynamicImage)
+	if _, err := preparer.Start(ctx, request, &dynamicGuard, inputs); !errors.Is(err, ErrLaunchState) ||
+		!strings.Contains(err.Error(), "statically linked") {
+		t.Fatalf("correctly hashed dynamic guard did not fail before scheduling: %v", err)
+	}
+	if record, err := history.lookupRecord(key); err != nil || record != nil {
+		t.Fatalf("dynamic guard consumed the native effect: %v", err)
+	}
+	t.Log("rejected a correctly hashed dynamically linked guard before native acceptance")
+
+	journal, err := preparer.readJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, approved, err := preparer.verify(journal.Operations[key.OperationID].Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := approved.manifest.Artifact.Path
+	if err := os.Chmod(model, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, startErr := preparer.Start(ctx, request, &scheduler, inputs)
+	if err := os.Chmod(model, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(startErr, ErrLaunchState) || !strings.Contains(startErr.Error(), "deployment asset is writable") {
+		t.Fatalf("writable model was not refused before scheduling: %v", startErr)
+	}
+	if record, err := history.lookupRecord(key); err != nil || record != nil {
+		t.Fatalf("writable model consumed the native effect: %v", err)
+	}
+	t.Log("rejected a writable model before native acceptance")
+
+	verified, err := openPublishedLinuxAsset(model, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer verified.Close()
+	content, err := os.ReadFile(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := model + ".original"
+	if err := os.Rename(model, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(model, content, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	err = checkModelPublication(model, verified)
+	if restoreErr := os.Rename(backup, model); restoreErr != nil {
+		t.Fatal(restoreErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "path was replaced") {
+		t.Fatalf("identical bytes at a replacement inode escaped the final publication check: %v", err)
+	}
+	t.Log("rejected a replacement model inode during activation")
 
 	unitDir := filepath.Join(scheduler.runtimeDir, "systemd", "user")
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
@@ -352,7 +676,7 @@ func testUntrustedSystemdSocket(t *testing.T, observer LinuxSystemdObserver) {
 }
 
 func TestProtectedActivationGuardProcess(t *testing.T) {
-	if filepath.Base(os.Args[0]) != "axis-fixture-guard" || len(os.Args) != 7 || os.Args[2] != "--" {
+	if filepath.Base(os.Args[0]) != "axis-fixture-guard" || len(os.Args) != 8 || os.Args[2] != "--" {
 		t.Skip("native guest guard process entry point")
 	}
 	if os.Args[6] != "${HOME}" {
@@ -393,10 +717,33 @@ func TestProtectedActivationGuardProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for time.Now().Before(grant.Dispatch.DispatchBefore) {
+		if _, err := os.Stat(os.Args[7]); err == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if !time.Now().Before(grant.Dispatch.DispatchBefore) {
 		t.Fatal("activation expired before exec")
 	}
 	if err := unix.Exec(grant.Dispatch.Manifest.Engine.Path, grant.Dispatch.Manifest.Argv, grant.Dispatch.Environment); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// requireStaticGuardFixture names the build flag the guest run needs: the
+// controller accepts only a statically linked guard, so the user-scope cases
+// that reuse this test binary need it built with CGO_ENABLED=0.
+func requireStaticGuardFixture(t *testing.T, binary []byte) {
+	t.Helper()
+	program, err := elf.NewFile(bytes.NewReader(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer program.Close()
+	for _, segment := range program.Progs {
+		if segment.Type == elf.PT_INTERP {
+			t.Fatal("the guard fixture is dynamically linked; build the guest test binary with CGO_ENABLED=0 go test -c")
+		}
 	}
 }
