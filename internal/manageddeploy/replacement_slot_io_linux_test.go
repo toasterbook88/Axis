@@ -170,6 +170,11 @@ func TestReplacementSlotShortKernelWrites(t *testing.T) {
 			t.Run(stage, func(t *testing.T) {
 				child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReplacementSlotShortKernelWrites$")
 				child.Env = append(os.Environ(), "AXIS_TEST_SLOT_SHORT_WRITE="+stage)
+				// Scope the disk-backed temp directory to this subprocess.
+				// Other tests need short Unix socket paths.
+				if dir := os.Getenv("AXIS_TEST_RECEIPT_TMPDIR"); dir != "" {
+					child.Env = append(child.Env, "TMPDIR="+dir)
+				}
 				if out, err := child.CombinedOutput(); err != nil {
 					t.Fatalf("short write: %v: %s", err, out)
 				}

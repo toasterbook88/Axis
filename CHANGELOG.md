@@ -46,6 +46,8 @@
 * Add an advisory job summary for failing CI gates, update pinned Actions,
   and give the slow-stream regression more scheduling margin (#707, #715,
   #732).
+* Hardware Validation runs mount and ownership tests in a disposable Linux VM
+  and uses disk-backed scratch space for direct-I/O receipt tests (#734).
 
 ## v0.32.0 (2026-12-09)
 
