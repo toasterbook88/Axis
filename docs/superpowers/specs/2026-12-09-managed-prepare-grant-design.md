@@ -106,3 +106,36 @@ Questions:
 - Where is the private registry trial? open: the artifact remains outside this review's independent verification.
 
 Note: Namespace fencing, migration and freshness findings were fixed in adb4408ed292fd639a2a3d1096539942c815487e. Downstream durability was fixed in 98fe517edd8f67198776c5f9ae6b3d916a0d3aa5. Focused baseline tests passed in a fresh clone.
+
+Kind: diff
+Reviewer: fresh-context subagent (prepare grant protocol)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 5c9d34b50f4c5ce4e129b75775bdc02b341f664c
+Head: ec856f261628459d72b371b333581ecc6d8c1ac4 (before the rebase onto 26fa91d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. The finish-window margin was taken before the ledger check and the durable write, so a slow commit could start its finish closer to expiry than the rule allows. Fixed in b9e4008e9d6d66e79a7f6fc40b6d3a2b0142e839 (the margin is taken again just before the write; the write's own time remains, see the questions).
+2. A stale intent aborts only when its original request is replayed, so a deployment whose caller lost the request stays blocked on that target. Declined: recovery without the original caller belongs to the composition change, and the question below records it.
+
+Questions:
+- Can a stale intent be aborted without its original caller? open: the journal holds the stored request, so recordPrepareIntent or an explicit recovery entry point could run the abort and finish from it; the composition change decides.
+- What clock skew between target and gateway does the finish margin assume? open: the margin compares the target clock with the decision's expiry, while the owner's hold lapses on the gateway clock; a documented skew allowance or an owner-returned hold deadline would settle it.
+- Does the owner still close a success outcome whose finish arrives after the hold lapsed? verified: owner guarantee 3 in the gateway owner transport spec accepts and records the exact finish after expiry, so the target can still recover its closure.
+- Is owner idempotency on the intent ID enforced for a replayed hold? open: a second HoldPrepare that returns a different grant ID is not detected; the composition change enforces the contract.
+
+Kind: diff
+Reviewer: fresh-context subagent (downstream gates, bound store, reserve)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 5c9d34b50f4c5ce4e129b75775bdc02b341f664c
+Head: ec856f261628459d72b371b333581ecc6d8c1ac4 (before the rebase onto 26fa91d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. The deadcode gate failed on writePrepareResolution. Fixed in b9e4008e9d6d66e79a7f6fc40b6d3a2b0142e839.
+2. The resolution reserve depended on the writer's mode, so an ungated controller on the same journal could take an open record's room. Fixed in b9e4008e9d6d66e79a7f6fc40b6d3a2b0142e839.
+
+Questions:
+- Do the idempotent capacity and Start branches need the bound directory sync? open: they call the path-based parent sync after requirePrepareClosure has already synced through the bound directory; a test that replaces the directory between the two would settle it.
+- Does composition depend on ErrJournal wrapping of raw bound-store errors? open: no caller outside the package classifies on ErrJournal today.
+- Is gated Start and activation covered end to end? open: the acceptance tests call checkNativeFence directly; the composition change adds the end-to-end test.
