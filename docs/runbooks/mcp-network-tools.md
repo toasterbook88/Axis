@@ -16,8 +16,9 @@ go run ./cmd/axis mcp serve
 
 - Resource: `cluster://snapshot`
 
-**Read-only diagnostic tools (23, all carry `readOnlyHint: true`):**
+**Read-only diagnostic tools (24, all carry `readOnlyHint: true`):**
 
+- Tool: `axis_network_audit`: local TCP binding observations, explicit unknowns; no remote reachability or authentication claim
 - Tool: `cluster_snapshot`
 - Tool: `placement_decision`
 - Tool: `simulate_workload_plan`
@@ -48,7 +49,7 @@ go run ./cmd/axis mcp serve
 - Tool: `triangle_release_lease`
 - Tool: `triangle_heartbeat_lease` (TTL refresh only: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 
-Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/reservations.go` (2 read tools), `internal/mcp/terminals.go` (3 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
+Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/network_audit.go`, `internal/mcp/reservations.go` (2 read tools), `internal/mcp/terminals.go` (3 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
 
 External-agent recipe: `docs/runbooks/external-agent-substrate.md`.
 
@@ -62,6 +63,6 @@ go run ./cmd/axis mcp serve --transport stdio
 
 ## Safety
 
-- 23 of 26 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
+- 24 of 27 tools are read-only; the 3 `triangle_*_lease` tools are advisory lease primitives that write to the local reservation ledger and are not marked read-only.
 - No MCP execution bypass; no secrets are exposed.
 - AXIS still uses the same discovery, snapshot, placement, and SSH transport code paths.

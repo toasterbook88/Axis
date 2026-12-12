@@ -90,9 +90,9 @@ Support              internal/config internal/models internal/buildinfo internal
                      internal/state internal/events internal/capability internal/procutil
 ```
 
-`cmd/axis/` — Cobra CLI, one file per subcommand (31 commands).
+`cmd/axis/` — Cobra CLI, one file per subcommand (32 commands).
 `internal/transport` is SSH; host-key verification must stay on.
-`internal/mcp`: 26 tools (23 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
+`internal/mcp`: 27 tools (24 read-only diagnostics + 3 advisory lease primitives); list in `docs/runbooks/mcp-network-tools.md`.
 
 **Live wiring (do not describe as scaffolding):** `internal/mesh` runs from `axis serve` via the daemon
 (`WatchMesh`) and is exposed by `axis mesh` and HTTP handlers. `internal/reservation` backs the daemon
@@ -112,10 +112,11 @@ diagnostic only, never the sort key (`docs/decisions/placement-selection-contrac
 allocatable RAM → empirical observation → resident model locality → preferred backend → GPU score →
 effective headroom → TurboQuant → unified memory → pressure → model warmth → reservation ratio/share → node name.
 
-## 5. CLI (31 top-level commands registered in `cmd/axis/main.go`)
+## 5. CLI (32 top-level commands registered in `cmd/axis/main.go`)
 
 | Command | Purpose |
 | --- | --- |
+| `axis network` | Local TCP audit and digest-approved runtime-only loopback guard: plan, apply, verify, rollback |
 | `axis update` | Self-update from GitHub Releases, SHA-256 verified |
 | `axis version` | Version, commit, date, go, platform |
 | `axis facts` | Local node facts (alias of `axis node facts`); `--hardware` / `-hw` adds detailed hardware specifications and live load |
