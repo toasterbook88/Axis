@@ -107,7 +107,34 @@ Before any Linux listener stop or eviction action, the target checks the host-vi
 
 Qualify the generated target commands against a live managed unit in a disposable Linux guest. Port and generation stops, stop/freeze/force eviction, and resume must leave the managed unit untouched. Include an omitted supervisor, a mixed target batch, and a look-alike unmanaged process. Exercise canonical aliases, masked alias refusal, verified force-resume of an unmanaged unit, pattern and ancestor-slice refusal, and missing or namespace-relative cgroup evidence. The shell guard reduces the legacy mutation surface. Production still needs the target's unprivileged legacy identity or an atomic process signal primitive where the same caller could affect a managed generation. Darwin port-only mutation also needs a qualified native ownership witness before enabling managed launchd deployment. [Linux cgroup process membership](https://man7.org/linux/man-pages/man7/cgroups.7.html) · [systemctl unit inspection](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html)
 
+### Protected first apply entry point
+
+The target controller accepts one `Request` containing the exact plan, decision and detached signature bytes. Verify the signature and exact manifest projection, then verify the local target identity before claiming a generation. The controller takes the target journal, operator key, gateway authority, canonical capacity authority, supervisor and launch inputs from its protected startup wiring. The request cannot supply or select any of these dependencies. Before enrollment, the platform installer and site service owner provision a fixed, protected service environment and qualify `reservation.Path()` from that environment against the path shared by all supported writers. A root account's default or inherited AXIS home is insufficient evidence of canonical ledger ownership. The controller binds the startup ledger path and refuses if runtime path resolution differs. With first-generation support, `Apply` runs the existing preparation, capacity and native-start steps in order. Each step revalidates or reconciles its own durable intent. It stops at the first failure and preserves a known hold for reconciliation. It does not attempt an unapproved stop or release. `Apply` reports the latest stage verified by this call (`prepared`, `reserved`, `start_pending`, `started`) and its receipts. An error or lost response is not evidence that an effect was absent. Retry uses the same signed bytes and operation ID. `started` means that the supervisor and payload identity were verified. Listener, readiness and route mutations remain separate stages.
+
+On Linux, `axis model apply --plan <file> --decision <file> --signature <file>` reads bounded regular files and submits only their bytes to the local protected controller. The signature file supplies the raw detached Ed25519 signature. The client bypasses ordinary AXIS startup and uses a fixed pathname socket. The target controller accepts a size-limited, strictly decoded JSON request over its own root-owned socket, authenticates each local peer with kernel credentials, and sends one bounded result with any known receipts. The client authenticates the root peer before sending its approval. Bound accept, read, write and operation time so a stalled client cannot occupy the service indefinitely. The installation must reserve a root-controlled parent and permit only an authorized root client for this initial interface. It serves the native child activation broker independently of submission handling and maintains that broker after returning a pending receipt or losing the client. No agent, MCP, ordinary daemon HTTP or legacy SSH path invokes apply. No caller-selected socket path, gateway URL, settings or keys are exposed as flags. A missing controller is a refusal. This checkpoint adds the request path and qualification harness. Production service activation depends on a qualified gateway adapter and ledger writer set, which remain separate from the transport. The command does not provision or substitute them. The daemon reports `ledger-unavailable` and is not ready while the reservation ledger fails to load, because a daemon that serves without its committed ledger could grant against an empty pool. A socket left by an unclean controller exit is removed only when nothing answers it. [Linux UNIX socket permissions and peer credentials](https://man7.org/linux/man-pages/man7/unix.7.html)
+
+`axis model launch-manifest --plan <file> --target <file>` is the read-only preview an operator signs against. It reads the saved plan and a target declaration, runs the same manifest projection that apply uses, and prints the manifest with the plan ID, plan digest and manifest digest. It contacts no controller, socket, gateway or ledger and writes nothing. The projection refuses a selection whose candidate key does not match its full typed profile, so an edited launch setting cannot reuse a qualification measured for another configuration. Test that the preview and apply derive the same manifest digest from one plan, that a malformed plan or target is refused, and that an edited slot split or batch size is refused.
+
+Bind the controller's provisioned ledger directory and permanent writer lock by filesystem identity at startup. A managed grant holds that lock and uses the same open directory for reads, atomic publication and sync. Verify that the canonical path still reaches the bound directory and lock before confirming a grant or relying on its hold for a native effect. All qualified writers must respect that lock. Stops for maintenance and explicit requalification cover a directory or lock replacement. [Go directory-rooted file operations](https://pkg.go.dev/os#Root)
+
+An expired prepared record still occupies its deployment generation, even if reservation was refused. An exact replay may only reconcile prior effects, and a new operation cannot replace that record. A later, explicitly authorized reconciliation must establish absence or fence and recover prior effects before releasing the generation.
+
+Test altered inputs, wrong physical target, a changed ledger path, denied gateway, and conflicting generations before reservation and native start. Record a reservation failure without a launch and verify that an expired prepared operation cannot be bypassed by a newly signed request. Test an accepted but pending start, a lost or delayed client response, and an exact retry with one reservation and one dispatch. Reuse the native activation regression to distinguish a pending job from an independently verified process. Verify that malformed or unauthorized transport input cannot invoke the controller, a stalled client is bounded and leaves the next request serviceable, a missing or untrusted listener cannot receive approval bytes, and the CLI preserves both partial progress and the error status.
+
 ## Review
+
+Kind: spec
+Reviewer: Codex fresh-context protected apply reviewer
+Model: GPT-6.2
+Base: 048dfbd5687f60b27b735948c1a027b6f41b838d
+Head: 17abe4d2ec0efaa1281140a54208e3a2776ed78e
+Date: 2026-12-09
+Verdict: approve-with-changes
+
+1. Define the fence for an expired operation that never obtained capacity, and test it. Fixed in 7ea4017359f24af1fd2dfdcd68378db7d5f03fb8.
+
+Questions:
+- Does the packaged CLI exercise the submission socket and independent activation broker in the same guest after a client disconnect? Open: verify through the disposable-guest qualification harness.
 
 Kind: spec
 Reviewer: Codex fresh-context deployment reviewer
@@ -414,3 +441,35 @@ Verdict: approve-with-changes
 Questions:
 
 - Can a container root cgroup named init.scope pass the witness? open: carried from review 2; needs a cgroup namespace probe.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #723 diff review 1 of 2 (apply transport and Applier)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 2dc65ba504d5dbf5d90c9857d7c4863c4e208629
+Head: 7a32a9e578a109ce547c220cdc367f9720d06467 (before the rebase onto 23dd9a3; same changes as 08e1adacbb15081e796106646e3adc44c278313a)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: an empty plan or decision file reached the server, which refused it without a result frame, so the client reported a transport loss and suggested a replay. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the client refuses empty inputs before it dials.
+2. Minor: daemon readiness now depends on the reservation ledger loading, which the spec did not describe. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the protected apply paragraph records the ledger-unavailable state and why.
+
+Questions:
+
+- Can a real plan exceed what the client's write deadline can send to a busy server? open: real plans are a few KB today; measure once plans carry larger artifact lists.
+- Where is the service loop that retries after the idle accept timeout and stops on cancellation? open: it belongs to the managed target service, a later PR in this stack.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #723 diff review 2 of 2 (reservation ledger, admission, selection keys)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 2dc65ba504d5dbf5d90c9857d7c4863c4e208629
+Head: 7a32a9e578a109ce547c220cdc367f9720d06467 (before the rebase onto 23dd9a3; same changes as 08e1adacbb15081e796106646e3adc44c278313a)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: a refused managed admission logged and counted reclamations that it never committed. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the managed read reclaims quietly, and the grant logs and counts after its write succeeds.
+2. Minor: a managed grant reclaimed a dead bound lease but refused on a dead unbound one, so one dead lease from an unverified node blocked admission until an ordinary sweep ran. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the ledger is decoded leniently, reclaimed, and refused only while a live unbound lease remains, with TestManagedAdmissionReclaimsAStaleUnboundLease.
+
+Questions:
+
+- AdmissionForClaim receives the ledger pathname; can an authority re-read it outside the bound directory? open: no production authority exists yet; the qualified capacity authority must read through the binding.
+- Does an exact retry queued behind a running request end with one dispatch? open: the disposable-guest harness must exercise that order.

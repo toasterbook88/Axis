@@ -86,6 +86,9 @@ func (p *Preparer) activateChild(ctx context.Context, h *NativeStartHistory, eff
 	if err := ctx.Err(); err != nil {
 		return grant, err
 	}
+	if err := p.ledger.Check(); err != nil {
+		return grant, err
+	}
 	record.Activation = &activation
 	state.Effects[effectID] = record
 	if err := h.write(state); err != nil {

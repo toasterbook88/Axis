@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
-	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/repairs"
 )
 
@@ -281,36 +280,81 @@ func (l *Ledger) Reserve(req Entry) (*Entry, error) {
 	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
 		return nil, ErrManagedHold
 	}
-	return l.reserve(context.Background(), req, time.Time{}, nil)
+	return l.reserve(context.Background(), Path(), req, time.Time{}, nil, nil)
 }
 
-func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Time, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
+func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBefore time.Time,
+	store *ManagedLedger, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
+	var root *os.Root
+	if store != nil {
+		var err error
+		root, err = store.open()
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+	}
 	wasLocked := l.lockFile != nil
+	if store == nil && wasLocked && l.lockFile.Name() != path+".lock" {
+		return nil, fmt.Errorf("reservation: existing lock belongs to another ledger")
+	}
 	if !wasLocked {
 		lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if err := l.lockFileLocked(lockCtx); err != nil {
+		var err error
+		if store != nil {
+			err = l.lockManagedStore(lockCtx, store, root)
+		} else {
+			err = l.lockFileAtLocked(lockCtx, path)
+		}
+		if err != nil {
 			return nil, err
 		}
 		defer l.unlockFileLocked()
 	}
-	if err := l.reloadLocked(); err != nil {
-		return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
-	}
 	var observation ManagedObservation
-	if managedAdmission != nil {
+	var reclaimReceipts []repairs.RepairEvent
+	var reclaimedMB int64
+	if store == nil {
+		if err := l.reloadAtLocked(path); err != nil {
+			return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
+		}
+	} else {
+		if err := store.verifyHeldLock(l.lockFile); err != nil {
+			return nil, err
+		}
 		// An absent, ambiguous or historic unbound commitment cannot serve as
 		// an empty pool. Read the same committed ledger under the writer lock.
-		if _, err := ReadAdmission(); err != nil {
+		data, err := store.read(root)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
 		}
-		var err error
+		records, managed, err := ledgerRecords(data, true)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid persisted ledger: %w", ErrManagedHold, err)
+		}
+		entries, err := decodeManagedEntries(records, managed, false)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
+		}
+		// Reclaim in memory only, unannounced. The grant below persists the
+		// result through the bound directory and only then logs and counts
+		// it; nothing is written by pathname here.
+		reclaimReceipts, reclaimedMB = l.loadEntriesQuietLocked(entries)
+		// A dead unbound lease is reclaimed like any other; a live one keeps
+		// admission unavailable until it is released or reclaimed.
+		if err := l.requireBoundEntries(); err != nil {
+			return nil, err
+		}
 		observation, err = managedAdmission(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrManagedHold, err)
+		}
+		if err := store.Check(); err != nil {
+			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -468,16 +512,22 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		return result, err
 	}
 	if replay {
-		if err := persist.SyncParentStrict(Path()); err != nil {
+		if err := store.sync(root); err != nil {
 			return nil, fmt.Errorf("reservation: sync managed hold: %w", err)
 		}
 		return result, nil
 	}
 
 	// An unwritten lease would vanish at the next reload while its task runs.
-	writeErr := l.writeSnapshot(snap)
-	if writeErr == nil && managedAdmission != nil {
-		writeErr = persist.SyncParentStrict(Path())
+	var writeErr error
+	if store == nil {
+		writeErr = l.writeSnapshotAt(path, snap)
+	} else {
+		var data []byte
+		data, writeErr = encodeLedgerSnapshot(snap)
+		if writeErr == nil {
+			writeErr = writeManagedLedger(store, root, data)
+		}
 	}
 	if writeErr != nil {
 		l.mu.Lock()
@@ -487,6 +537,14 @@ func (l *Ledger) reserve(ctx context.Context, req Entry, dispatchBefore time.Tim
 		l.mu.Unlock()
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
 		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
+	}
+	// Leases reclaimed by the bound read are now persisted with the grant.
+	repairs.EmitAll(l.logger, reclaimReceipts)
+	if len(reclaimReceipts) > 0 {
+		l.mu.Lock()
+		l.totalReclaimed += reclaimedMB
+		l.mu.Unlock()
+		l.logger.Info("reservations reclaimed with managed grant", "count", len(reclaimReceipts), "ram_mb", reclaimedMB)
 	}
 	l.mu.Lock()
 	l.granted[req.ID] = l.now()
@@ -678,22 +736,34 @@ func (l *Ledger) Prune() int {
 // and returns the count reclaimed. The caller must hold l.mu and is responsible
 // for persisting a snapshot afterwards (outside l.mu).
 func (l *Ledger) reclaimInMemoryLocked() (int, []repairs.RepairEvent) {
+	reclaimed, receipts, mb := l.dropInactiveLocked(true)
+	l.totalReclaimed += mb
+	return reclaimed, receipts
+}
+
+// dropInactiveLocked removes stale and expired entries from memory. With
+// announce false it neither logs nor counts them, for a caller that has not
+// committed the result yet; the returned MB lets it count them after commit.
+func (l *Ledger) dropInactiveLocked(announce bool) (int, []repairs.RepairEvent, int64) {
 	now := l.now().UTC()
 	reclaimed := 0
+	var mb int64
 	var receipts []repairs.RepairEvent
 	for id, e := range l.entries {
 		liveness := e.ClassifyLiveness(now, l.limits)
 		if liveness == LivenessExpired || liveness == LivenessStale {
-			l.totalReclaimed += e.RAMMB
+			mb += e.RAMMB
 			delete(l.entries, id)
 			delete(l.granted, id)
 			reclaimed++
-			l.logger.Info("reservation reclaimed",
-				"id", id,
-				"node", e.Node,
-				"ram_mb", e.RAMMB,
-				"reason", string(liveness),
-			)
+			if announce {
+				l.logger.Info("reservation reclaimed",
+					"id", id,
+					"node", e.Node,
+					"ram_mb", e.RAMMB,
+					"reason", string(liveness),
+				)
+			}
 			receipts = append(receipts, repairs.RepairEvent{
 				Timestamp:       now,
 				Severity:        repairs.SeverityWarning,
@@ -706,7 +776,7 @@ func (l *Ledger) reclaimInMemoryLocked() (int, []repairs.RepairEvent) {
 			})
 		}
 	}
-	return reclaimed, receipts
+	return reclaimed, receipts, mb
 }
 
 // AllocatableRAM returns the allocatable RAM on a node after subtracting

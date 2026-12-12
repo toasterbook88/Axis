@@ -60,6 +60,7 @@ type SnapshotCache interface {
 }
 
 type Metadata struct {
+	LedgerUnavailable  bool      `json:"ledger_unavailable,omitempty"`
 	Source             string    `json:"source"`
 	Ready              bool      `json:"ready"`
 	PublicationID      string    `json:"publication_id,omitempty"`
@@ -95,6 +96,7 @@ type Metadata struct {
 }
 
 type daemonMetadata struct {
+	ledgerUnavailable   bool
 	ready               bool
 	publicationID       string
 	freshness           *models.DiscoveryFreshness
@@ -135,13 +137,14 @@ type Daemon struct {
 	writeSnapshotCache func(string, *models.ClusterSnapshot) error
 	snapshotGeneration uint64 // protected by mu; invalidation fences older collections
 
-	snapshot         *models.ClusterSnapshot
-	collectedAt      time.Time
-	nextRefreshAt    time.Time
-	lastTrigger      string
-	lastConfigAt     time.Time
-	lastError        string
-	discoveryWarning string
+	snapshot          *models.ClusterSnapshot
+	collectedAt       time.Time
+	nextRefreshAt     time.Time
+	lastTrigger       string
+	lastConfigAt      time.Time
+	lastError         string
+	discoveryWarning  string
+	ledgerUnavailable bool
 
 	// Phase 3: refresh metrics
 	refreshCount        int64
@@ -334,6 +337,7 @@ func New(interval time.Duration, collector Collector) *Daemon {
 	d.pid = os.Getpid()
 	d.commit = buildinfo.ResolvedCommit()
 	if err := d.ledger.Load(); err != nil {
+		d.ledgerUnavailable = true
 		err = fmt.Errorf("load reservation ledger: %w", err)
 		d.lastError = err.Error()
 		slog.Error("failed to load reservation ledger", "error", err)
@@ -766,7 +770,11 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	var admission *models.PublicationAdmission
 	if err == nil {
 		if d.ledger != nil {
-			if loadErr := d.ledger.Load(); loadErr != nil {
+			loadErr := d.ledger.Load()
+			d.mu.Lock()
+			d.ledgerUnavailable = loadErr != nil
+			d.mu.Unlock()
+			if loadErr != nil {
 				err = fmt.Errorf("load reservation ledger: %w", loadErr)
 				slog.Error("failed to reload reservation ledger during refresh", "error", err)
 			} else if snap != nil {
@@ -1107,6 +1115,7 @@ func (d *Daemon) Meta() Metadata {
 	meta := Metadata{
 		Source:             "daemon-cache",
 		Ready:              metaState.ready,
+		LedgerUnavailable:  metaState.ledgerUnavailable,
 		PublicationID:      metaState.publicationID,
 		RefreshIntervalSec: int(metaState.interval / time.Second),
 		LastRefreshTrigger: metaState.lastTrigger,
@@ -1175,7 +1184,8 @@ func (d *Daemon) publishMetadataLocked() {
 		}
 	}
 	d.metaPublished.Store(&daemonMetadata{
-		ready:               ready,
+		ready:               ready && !d.ledgerUnavailable,
+		ledgerUnavailable:   d.ledgerUnavailable,
 		publicationID:       publicationID,
 		freshness:           freshness,
 		interval:            d.interval,

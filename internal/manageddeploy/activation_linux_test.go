@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"debug/elf"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,8 @@ import (
 	"github.com/toasterbook88/axis/internal/facts"
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
+	"github.com/toasterbook88/axis/internal/reservation"
 )
 
 func TestMain(m *testing.M) {
@@ -248,7 +251,19 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	// All GPU measurements are synthetic. This test verifies the native
 	// controller and child boundary with the actual guest identities.
 	fixture.decision.DeploymentID = "activation-fixture-" + strconv.FormatInt(now.UnixNano(), 10)
-	preparer, request := reserveFixture(t, models.AcceleratorCUDA, fixture)
+	packagedApply := trial.systemScope && trial.packaged != "" && trial.fault == ""
+	var preparer *Preparer
+	var request Request
+	var ledger *reservation.Ledger
+	var authority capacityProbe
+	if packagedApply {
+		t.Setenv(persist.AxisHomeEnv, t.TempDir())
+		preparer = fixture.open(t, routeCheck(func(context.Context, RouteScope) error { return nil }))
+		request = fixture.sign(t)
+		ledger, authority = fixtureCapacity(t, fixture, models.AcceleratorCUDA)
+	} else {
+		preparer, request = reserveFixture(t, models.AcceleratorCUDA, fixture)
+	}
 	historyPath := filepath.Join(protectedTemp(t), "native-starts.json")
 	provisionTestHistory(t, historyPath, target)
 	history, err := NewNativeStartHistory(historyPath, target)
@@ -304,17 +319,24 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := launchKey(fixture.decision, journal.Operations[fixture.decision.OperationID].Receipt)
+	prepared := journal.Operations[fixture.decision.OperationID].Receipt
+	if packagedApply {
+		prepared = Prepared{DecisionHash: digest(request.Decision), Generation: 1}
+	}
+	key := launchKey(fixture.decision, prepared)
 	if trial.packaged != "" && trial.fault == "" {
 		testDirectPackagedGuard(t, ctx, broker, guard, key, uint32(gid))
 	}
 	server := make(chan error, 2)
-	go func() {
+	serveBroker := func() {
 		server <- broker.ServeNext(ctx)
 		if trial.fault == "" && trial.packaged == "" {
 			server <- broker.ServeNext(ctx)
 		}
-	}()
+	}
+	if !packagedApply {
+		go serveBroker()
+	}
 	supervisor := protectedSystemdFixture{LinuxSystemdSupervisor: scheduler, fault: trial.fault}
 	if trial.fault == "" && !trial.systemScope {
 		testMissingSystemdWitnessBlocksDispatch(t, ctx, *scheduler, key)
@@ -325,7 +347,18 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 		defer stop()
 		_ = supervisor.stop(stopCtx, key.Unit)
 	})
-	_, startErr := preparer.Start(ctx, request, supervisor, inputs)
+	start := func() (*Invocation, error) { return preparer.Start(ctx, request, supervisor, inputs) }
+	if packagedApply {
+		applier, err := NewApplier(preparer, ledger, authority, supervisor, inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start = connectPackagedApply(t, ctx, applier, request, guardPath)
+	}
+	_, startErr := start()
+	if packagedApply {
+		go serveBroker()
+	}
 	scheduled, lookupErr := history.lookupRecord(key)
 	if lookupErr != nil || scheduled == nil || scheduled.Scheduled == nil {
 		t.Fatalf("guard job was not durably correlated: start %v, read %v", startErr, lookupErr)
@@ -362,7 +395,7 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	}
 	var launched *Invocation
 	for attempt := 0; attempt < 20 && launched == nil; attempt++ {
-		launched, err = preparer.Start(ctx, request, supervisor, inputs)
+		launched, err = start()
 		if launched == nil {
 			t.Logf("awaiting activated runtime: %v", err)
 			time.Sleep(250 * time.Millisecond)
@@ -377,9 +410,148 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	if trial.systemScope {
 		assertIsolatedFixtureEndpoint(t, ctx, accepted.Dispatch.Manifest.Profile.Port)
 	}
+	if packagedApply {
+		entries, err := reservation.ReadDiskEntries()
+		if err != nil || len(entries) != 1 || entries[0].Managed.Owner.OperationID != fixture.decision.OperationID {
+			t.Fatalf("packaged apply did not preserve exactly one hold: %+v, %v", entries, err)
+		}
+		t.Log("packaged apply reconciled the same accepted effect and one reservation after the submitter disconnected")
+	}
 	if err := supervisor.stop(ctx, key.Unit); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func connectPackagedApply(t *testing.T, ctx context.Context, applier *Applier, request Request, binary string) func() (*Invocation, error) {
+	t.Helper()
+	dir := filepath.Dir(linuxApplySocket)
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	server, err := NewLinuxApplyServer(applier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	testApplySubmissionRefusals(t, ctx, server)
+
+	// Leave an authenticated request incomplete. The bounded server returns,
+	// and the subsequent request can still be accepted in the same process.
+	stalled, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: linuxApplySocket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalledCtx, cancelStalled := context.WithTimeout(ctx, 250*time.Millisecond)
+	err = server.ServeNext(stalledCtx)
+	cancelStalled()
+	_ = stalled.Close()
+	if err == nil {
+		t.Fatal("an incomplete frame reached the apply controller")
+	}
+	assertNoClaim(t, applier.preparer)
+
+	// Deliberately discard the response to the first valid submission. The
+	// native child broker can authorize the already accepted job separately.
+	disconnected, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: linuxApplySocket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	discarded := make(chan error, 1)
+	go func() { discarded <- server.ServeNext(ctx) }()
+	if err := writeApplyFrame(disconnected, request, applyRequestMax); err != nil {
+		t.Fatal(err)
+	}
+	if err := disconnected.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	_ = disconnected.Close()
+	<-discarded // The client deliberately abandoned its reply.
+
+	inputs := t.TempDir()
+	plan, decision, signature := filepath.Join(inputs, "plan"), filepath.Join(inputs, "decision"), filepath.Join(inputs, "signature")
+	for name, data := range map[string][]byte{plan: request.Plan, decision: request.Decision, signature: request.Signature} {
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() (*Invocation, error) {
+		served := make(chan error, 1)
+		go func() { served <- server.ServeNext(ctx) }()
+		cmd := exec.CommandContext(ctx, binary, "model", "apply", "--plan", plan, "--decision", decision, "--signature", signature)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if serveErr := <-served; serveErr != nil {
+			return nil, serveErr
+		}
+		var receipt ApplyReceipt
+		if decodeErr := json.Unmarshal(out, &receipt); decodeErr != nil {
+			return nil, fmt.Errorf("decode packaged apply receipt: %w, CLI %v, %s", decodeErr, err, stderr.String())
+		}
+		if receipt.Stage == ApplyStartPending && err != nil && strings.Contains(stderr.String(), ErrLaunchPending.Error()) {
+			return nil, ErrLaunchPending
+		}
+		if err != nil || receipt.Stage != ApplyStarted || receipt.Invocation == nil {
+			return nil, fmt.Errorf("unexpected packaged apply stage %q: %v, %s", receipt.Stage, err, stderr.String())
+		}
+		return receipt.Invocation, nil
+	}
+}
+
+func testApplySubmissionRefusals(t *testing.T, ctx context.Context, server *LinuxApplyServer) {
+	t.Helper()
+	// This is a disposable guest. Let the payload account reach the socket
+	// briefly to verify that the kernel peer check independently refuses it.
+	dir := filepath.Dir(linuxApplySocket)
+	for _, access := range []struct {
+		path string
+		open os.FileMode
+		base os.FileMode
+	}{{filepath.Dir(dir), 0o701, 0o700}, {dir, 0o701, 0o700}, {linuxApplySocket, 0o602, 0o600}} {
+		if err := os.Chmod(access.path, access.open); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Chmod(access.path, access.base); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.ServeNext(ctx) }()
+	target := server.applier.preparer.target
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-c", "import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1]); assert s.recv(1)==b''", linuxApplySocket)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: target.UID, Gid: target.GID}}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("payload probe did not reach the submission socket: %v, %s", err, out)
+	}
+	if err := <-served; !errors.Is(err, errApplyTransport) || !strings.Contains(err.Error(), "peer credentials") {
+		t.Fatalf("unexpected unauthorized submission result: %v", err)
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: linuxApplySocket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	go func() { served <- server.ServeNext(ctx) }()
+	if _, err := io.WriteString(conn, "null"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-served; !errors.Is(err, errApplyTransport) || !strings.Contains(err.Error(), "invalid request envelope") {
+		t.Fatalf("structurally invalid request reached the controller: %v", err)
+	}
+	assertNoClaim(t, server.applier.preparer)
+	t.Log("submission refused an authenticated malformed envelope and a nonroot peer before claiming a generation")
 }
 
 func assertIsolatedFixtureEndpoint(t *testing.T, ctx context.Context, port int) {

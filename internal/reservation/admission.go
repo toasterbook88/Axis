@@ -15,20 +15,17 @@ import (
 )
 
 const maxAdmissionLedgerBytes = 8 << 20
+const ledgerReadFlags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 
 // ReadAdmission reads the last committed ledger without locking, reclaiming,
 // or modifying it. The writer replaces the file atomically, so the opened
 // descriptor supplies one version even when another process replaces it.
 func ReadAdmission() (*models.PublicationAdmission, error) {
-	data, err := readCommittedLedger()
+	data, err := readCommittedLedger(Path())
 	if err != nil {
 		return nil, err
 	}
-	records, managed, err := ledgerRecords(data, true)
-	if err != nil {
-		return nil, fmt.Errorf("invalid persisted ledger: %w", err)
-	}
-	entries, err := decodeManagedEntries(records, managed, true)
+	entries, err := decodeAdmissionEntries(data)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +63,11 @@ func ReadAdmission() (*models.PublicationAdmission, error) {
 	return &models.PublicationAdmission{Digest: digest, Nodes: totals, ReservationNames: leaseNames}, nil
 }
 
-func readCommittedLedger() ([]byte, error) {
-	file, err := os.OpenFile(Path(), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func readCommittedLedger(path string) ([]byte, error) {
+	return readLedgerFile(os.OpenFile(path, ledgerReadFlags, 0))
+}
+
+func readLedgerFile(file *os.File, err error) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open persisted ledger: %w", err)
 	}
@@ -87,6 +87,14 @@ func readCommittedLedger() ([]byte, error) {
 		return nil, fmt.Errorf("persisted ledger exceeds admission read limit")
 	}
 	return data, nil
+}
+
+func decodeAdmissionEntries(data []byte) ([]*Entry, error) {
+	records, managed, err := ledgerRecords(data, true)
+	if err != nil {
+		return nil, fmt.Errorf("invalid persisted ledger: %w", err)
+	}
+	return decodeManagedEntries(records, managed, true)
 }
 
 // decodeManagedEntries decodes ledger records. Admission requires every
