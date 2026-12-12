@@ -5,6 +5,7 @@ package manageddeploy
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
@@ -218,6 +219,9 @@ func testProtectedSystemdActivation(t *testing.T, trial protectedGuestCase) {
 	runtimePath := filepath.Join(publication, "axis-fixture-runtime")
 	artifactPath := filepath.Join(publication, "fixture.gguf")
 	guardBinary := binary
+	if trial.packaged == "" {
+		requireStaticGuardFixture(t, binary)
+	}
 	if trial.packaged != "" {
 		guardBinary, err = os.ReadFile(trial.packaged)
 		if err != nil {
@@ -724,5 +728,22 @@ func TestProtectedActivationGuardProcess(t *testing.T) {
 	}
 	if err := unix.Exec(grant.Dispatch.Manifest.Engine.Path, grant.Dispatch.Manifest.Argv, grant.Dispatch.Environment); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// requireStaticGuardFixture names the build flag the guest run needs: the
+// controller accepts only a statically linked guard, so the user-scope cases
+// that reuse this test binary need it built with CGO_ENABLED=0.
+func requireStaticGuardFixture(t *testing.T, binary []byte) {
+	t.Helper()
+	program, err := elf.NewFile(bytes.NewReader(binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer program.Close()
+	for _, segment := range program.Progs {
+		if segment.Type == elf.PT_INTERP {
+			t.Fatal("the guard fixture is dynamically linked; build the guest test binary with CGO_ENABLED=0 go test -c")
+		}
 	}
 }

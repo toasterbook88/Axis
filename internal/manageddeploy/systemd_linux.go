@@ -4,7 +4,6 @@ package manageddeploy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -102,7 +101,7 @@ func (s *LinuxSystemdObserver) observe(ctx context.Context, key LaunchKey, guard
 	dispatch := record.Dispatch
 	invocation, observationErr := linuxInvocation(ctx, key, before, dispatch.Manifest, dispatch.PublisherUID, manager.pid)
 	if observationErr != nil && (guard == nil || record.Activation == nil || !s.history.now().Before(dispatch.DispatchBefore) ||
-		!activatedLinuxChildInFlight(ctx, manager, before, *record.Activation, dispatch.Manifest, *guard, observationErr)) {
+		!activatedLinuxChildInFlight(ctx, manager, before, *record.Activation, dispatch.Manifest, *guard)) {
 		return SupervisorState{}, fmt.Errorf("%w: process corroboration: %w", ErrLaunchState, observationErr)
 	}
 	after, err := manager.unitState(ctx, key.Unit)
@@ -125,7 +124,7 @@ func (s *LinuxSystemdObserver) observe(ctx context.Context, key LaunchKey, guard
 }
 
 func activatedLinuxChildInFlight(ctx context.Context, manager *linuxSystemdManager, unit systemdUnitState, receipt ActivationReceipt,
-	manifest LaunchManifest, guard LinuxGuardProgram, observationErr error) bool {
+	manifest LaunchManifest, guard LinuxGuardProgram) bool {
 	if receipt.PID != unit.mainPID || receipt.ManagerIdentity != manager.identity() ||
 		receipt.InvocationID != unit.invocation || receipt.Cgroup != unit.cgroup {
 		return false
@@ -141,16 +140,21 @@ func activatedLinuxChildInFlight(ctx context.Context, manager *linuxSystemdManag
 		verifyManagedLinuxProcess(pid, manifest.Target, unit.cgroup) != nil {
 		return false
 	}
+	// Choose the expected image from the process as it is now: the guard may
+	// exec the engine between the first observation and this read.
+	current, err := readLinuxProcessList(pid, "cmdline")
+	if err != nil {
+		return false
+	}
 	executable, digest := guard.Path, guard.SHA256
-	argv := append([]string{guard.Path}, guard.arguments(receipt.Key)...)
-	if errors.Is(observationErr, errLinuxArtifactNotMapped) {
+	switch {
+	case slices.Equal(current, append([]string{guard.Path}, guard.arguments(receipt.Key)...)):
+	case slices.Equal(current, manifest.Argv):
 		executable, digest = manifest.Engine.Path, manifest.Engine.SHA256
-		argv = manifest.Argv
 		if env, err := readLinuxProcessList(pid, "environ"); err != nil || !matchesEnvironment(manifest, env) {
 			return false
 		}
-	}
-	if current, err := readLinuxProcessList(pid, "cmdline"); err != nil || !slices.Equal(current, argv) {
+	default:
 		return false
 	}
 	file, err := verifiedRunningExecutable(ctx, pid, executable, digest)
