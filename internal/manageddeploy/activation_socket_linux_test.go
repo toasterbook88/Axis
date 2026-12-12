@@ -8,8 +8,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A broker killed without a clean Close leaves its socket file behind. The
@@ -59,6 +62,92 @@ func TestRemoveStaleSocketRefusesForeignFiles(t *testing.T) {
 	}
 	if err := removeStaleSocket(filepath.Join(dir, "missing.sock"), 0); err != nil {
 		t.Fatalf("missing path: %v", err)
+	}
+}
+
+// A broker that is still accepting must not be orphaned by a second one.
+func TestRemoveStaleSocketRefusesALiveBroker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activation.sock")
+	live, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if err := removeStaleSocket(path, uint32(os.Geteuid())); !errors.Is(err, ErrChildActivation) {
+		t.Fatalf("live socket: got %v, want ErrChildActivation", err)
+	}
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("live broker became unreachable: %v", err)
+	}
+	_ = conn.Close()
+}
+
+// An old broker that closes after a successor bound the path must leave the
+// successor's socket in place.
+func TestBrokerCloseLeavesASuccessorSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activation.sock")
+	old, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.SetUnlinkOnClose(false)
+	var oldBound unix.Stat_t
+	if err := unix.Lstat(path, &oldBound); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Unlink(path); err != nil {
+		t.Fatal(err)
+	}
+	successor, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer successor.Close()
+	_ = old.Close()
+	unlinkIfSameSocket(path, oldBound)
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("successor became unreachable after the old broker closed: %v", err)
+	}
+	_ = conn.Close()
+	var successorBound unix.Stat_t
+	if err := unix.Lstat(path, &successorBound); err != nil {
+		t.Fatal(err)
+	}
+	unlinkIfSameSocket(path, successorBound)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("own socket was not removed on close: %v", err)
+	}
+}
+
+// queue keeps waiting for a slow fork while the dispatch deadline allows it,
+// even past the default bound used when the caller gives no deadline.
+func TestPendingJobWaitOutlastsTheDefaultBoundInsideTheDeadline(t *testing.T) {
+	saved := defaultPendingJobWait
+	defaultPendingJobWait = 50 * time.Millisecond
+	defer func() { defaultPendingJobWait = saved }()
+	key := LaunchKey{UID: 1601, Unit: "example.service"}
+	invocation := strings.Repeat("a", 32)
+	pending := systemdUnitState{load: "loaded", active: "activating", sub: "start", serviceType: "notify",
+		notifyAccess: "main", transient: true, job: 25, invocation: invocation,
+		cgroup: "/user.slice/user-1601.slice/user@1601.service/app.slice/example.service"}
+	forkAt := time.Now().Add(250 * time.Millisecond)
+	read := func(context.Context) (systemdUnitState, error) {
+		state := pending
+		if time.Now().After(forkAt) {
+			state.mainPID, state.execStarted = 299, 100
+		}
+		return state, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	job, err := waitForPendingJob(ctx, key, 25, "manager", read)
+	if err != nil {
+		t.Fatalf("slow fork inside the dispatch deadline: %v", err)
+	}
+	if job.JobID != 25 || job.InvocationID != invocation || job.ManagerIdentity != "manager" {
+		t.Fatalf("job = %+v", job)
 	}
 }
 

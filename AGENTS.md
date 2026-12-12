@@ -172,7 +172,7 @@ Exit codes (`cmd/axis/exit.go`): 0 `ExitOK` · 1 `ExitErrGeneric` · 2 `ExitErrC
 - Tests first for bugs: reproduce with a failing test, then fix. Tests use stub seams with a restore
   pattern (`restore := stubX(v); defer restore()`); `cmd/axis` tests stub SSH; contract tests use golden files.
 - No hidden authority paths, no guessed cluster truth, no new heavy dependencies without a strong reason
-  (15 direct dependencies; `go.mod` is authoritative).
+  (17 direct dependencies; `go.mod` is authoritative).
 - When wiring changes, update `docs/current-state.md` and pass `verify-repo-truth.sh` / `verify-doc-facts.sh`.
 - Say "suspect" until a test or probe confirms a cause.
 

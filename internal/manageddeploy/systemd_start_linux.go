@@ -101,20 +101,29 @@ func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystem
 	if !hasPrefix || err != nil || id == 0 || path != systemdJobPath(uint32(id)) {
 		return NativeJob{}, fmt.Errorf("%w: invalid systemd start job path", ErrLaunchState)
 	}
+	return waitForPendingJob(ctx, key, uint32(id), manager.identity(), func(ctx context.Context) (systemdUnitState, error) {
+		return manager.unitState(ctx, key.Unit)
+	})
+}
+
+// waitForPendingJob polls the unit until the submitted job has forked the
+// guard. The wait follows the caller's deadline (see pendingJobContext).
+func waitForPendingJob(ctx context.Context, key LaunchKey, id uint32, identity string,
+	read func(context.Context) (systemdUnitState, error)) (NativeJob, error) {
 	ctx, cancel := pendingJobContext(ctx)
 	defer cancel()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		state, err := manager.unitState(ctx, key.Unit)
+		state, err := read(ctx)
 		if err != nil {
 			return NativeJob{}, err
 		}
-		job := NativeJob{JobID: id, InvocationID: state.invocation, ManagerIdentity: manager.identity()}
+		job := NativeJob{JobID: uint64(id), InvocationID: state.invocation, ManagerIdentity: identity}
 		if state.activatingFor(key, job) {
 			return job, nil
 		}
-		if uint64(state.job) != id {
+		if state.job != id {
 			return NativeJob{}, fmt.Errorf("%w: submitted systemd job is no longer pending for the unit", ErrLaunchState)
 		}
 		select {
@@ -127,7 +136,7 @@ func (s *LinuxSystemdSupervisor) queue(ctx context.Context, manager *linuxSystem
 
 // defaultPendingJobWait bounds the wait for a scheduled unit to fork when the
 // caller gave no deadline.
-const defaultPendingJobWait = 5 * time.Second
+var defaultPendingJobWait = 5 * time.Second
 
 // pendingJobContext bounds the wait for the guard to fork. The caller's
 // deadline (the dispatch's DispatchBefore) wins, because native acceptance is

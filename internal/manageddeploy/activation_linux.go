@@ -33,6 +33,8 @@ type LinuxGuardProgram struct {
 // method by which a native child can consume an accepted start.
 type LinuxActivationBroker struct {
 	listener *net.UnixListener
+	path     string
+	bound    unix.Stat_t
 	preparer *Preparer
 	observer *LinuxSystemdObserver
 	guard    LinuxGuardProgram
@@ -68,6 +70,14 @@ func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *L
 	if err != nil {
 		return nil, err
 	}
+	// Close removes the path only while it is still this listener's socket,
+	// so a broker that closes after a successor bound does not orphan it.
+	listener.SetUnlinkOnClose(false)
+	var bound unix.Stat_t
+	if err := unix.Lstat(socketPath, &bound); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
 	if err := os.Chown(socketPath, 0, int(observer.payloadGID)); err != nil {
 		_ = listener.Close()
 		return nil, err
@@ -76,10 +86,23 @@ func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *L
 		_ = listener.Close()
 		return nil, err
 	}
-	return &LinuxActivationBroker{listener: listener, preparer: preparer, observer: observer, guard: guard, inputs: inputs}, nil
+	return &LinuxActivationBroker{listener: listener, path: socketPath, bound: bound, preparer: preparer, observer: observer, guard: guard, inputs: inputs}, nil
 }
 
-func (b *LinuxActivationBroker) Close() error { return b.listener.Close() }
+func (b *LinuxActivationBroker) Close() error {
+	err := b.listener.Close()
+	unlinkIfSameSocket(b.path, b.bound)
+	return err
+}
+
+// unlinkIfSameSocket removes path only while it still names the socket
+// recorded in bound.
+func unlinkIfSameSocket(path string, bound unix.Stat_t) {
+	var now unix.Stat_t
+	if unix.Lstat(path, &now) == nil && now.Dev == bound.Dev && now.Ino == bound.Ino {
+		_ = unix.Unlink(path)
+	}
+}
 
 // ServeNext handles one local request. The site service serializes these
 // calls. The request carries an effect identifier and cannot provide its own
@@ -191,7 +214,8 @@ func requireRootSocketParent(socketPath string) error {
 
 // removeStaleSocket unlinks a socket left at path by a broker that did not
 // close cleanly (SIGKILL, OOM kill or a panic), so a restart can bind again.
-// Only a socket owned by owner is removed; any other file is refused. The
+// Only a socket owned by owner that refuses connections is removed; a live
+// socket or any other file is refused. The
 // parent directory is already verified as root-protected, so only root could
 // have created it.
 func removeStaleSocket(path string, owner uint32) error {
@@ -204,6 +228,16 @@ func removeStaleSocket(path string, owner uint32) error {
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Uid != owner {
 		return fmt.Errorf("%w: activation socket path holds a foreign file", ErrChildActivation)
+	}
+	// A socket that still accepts belongs to a running broker: refuse rather
+	// than orphan it. Only a refused connection proves the socket is stale.
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("%w: activation socket is in use", ErrChildActivation)
+	}
+	if !errors.Is(err, unix.ECONNREFUSED) {
+		return fmt.Errorf("%w: activation socket state is unknown: %w", ErrChildActivation, err)
 	}
 	if err := unix.Unlink(path); err != nil && !errors.Is(err, unix.ENOENT) {
 		return fmt.Errorf("%w: removing stale activation socket: %w", ErrChildActivation, err)
