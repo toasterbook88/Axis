@@ -25,8 +25,11 @@ The owner is supplied only by protected service construction. Its contract
 requires independently authenticated exact grants and closure responses
 from the same authority as the effective gateway writer. Issuance atomically
 compares the full alias vector and holds the namespace against every writer,
-revocation, and overlapping grant until terminal outcome. A missing or
-conflicting reply authorizes no local progress.
+revocation, and overlapping grant until terminal outcome or the decision's
+expiry, whichever comes first. The target commits success only while one
+bounded owner call still fits before that expiry, so its finish can reach the
+owner before the hold lapses; otherwise it records an expired abort. A
+missing or conflicting reply authorizes no local progress.
 
 Use one local journal lock for prepare, commit, recovery and abort. Provision
 its permanent lock separately. For grant-enabled operations pin the lock and

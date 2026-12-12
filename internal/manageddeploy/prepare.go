@@ -241,6 +241,18 @@ func (p *Preparer) checkFresh(verified verifiedRequest, now time.Time) error {
 }
 
 func (p *Preparer) writeJournal(state journal) error {
+	if p.grants != nil {
+		if err := reservePrepareResolution(state); err != nil {
+			return err
+		}
+	}
+	return p.writePrepareResolution(state)
+}
+
+// writePrepareResolution writes the journal without the resolution reserve
+// check. Only a prepare outcome or closure, which consume their own reserve,
+// use it directly.
+func (p *Preparer) writePrepareResolution(state journal) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrJournal, err)

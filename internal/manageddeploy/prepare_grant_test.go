@@ -114,6 +114,7 @@ func TestPrepareGrantAbortsAfterFreshnessWindow(t *testing.T) {
 		reason  string
 	}{
 		{"expiry", func(f *approvalFixture) { f.now = f.decision.ExpiresAt }, ErrExpired, "expired"},
+		{"finish window", func(f *approvalFixture) { f.now = f.decision.ExpiresAt.Add(-prepareOwnerCallTimeout / 2) }, ErrExpired, "expired"},
 		{"plan age", func(f *approvalFixture) { f.now = f.now.Add(2 * time.Hour) }, ErrStalePlan, "stale-plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

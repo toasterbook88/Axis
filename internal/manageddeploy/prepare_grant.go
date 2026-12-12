@@ -236,7 +236,7 @@ func (p *Preparer) prepareUnderGrant(ctx context.Context, v verifiedRequest, req
 		}
 		record.Closure = &closure
 		state.PrepareGrants[intent.OperationID] = record
-		if err := p.writeJournal(state); err != nil {
+		if err := p.writePrepareResolution(state); err != nil {
 			return Prepared{}, err
 		}
 	}
@@ -283,8 +283,11 @@ const prepareResolutionSlack = 16 << 10
 
 // reservePrepareResolution admits a journal only if every open prepare record
 // can still be resolved within the bound store limit. A successful outcome
-// writes the request again as the operation record, so each open record
-// reserves its encoded request plus a fixed slack until its closure.
+// writes the request again as the operation record, so a record without an
+// outcome reserves its encoded request plus a fixed slack, and a record with
+// an outcome but no closure reserves the slack. Every grant-enabled journal
+// write except a resolution itself is checked, so capacity and Start writes
+// cannot consume the promised room.
 func reservePrepareResolution(state journal) error {
 	data, err := json.Marshal(state)
 	if err != nil {
@@ -295,11 +298,15 @@ func reservePrepareResolution(state journal) error {
 		if record.Closure != nil {
 			continue
 		}
+		need += prepareResolutionSlack
+		if record.Outcome != nil {
+			continue
+		}
 		request, err := json.Marshal(record.Request)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrJournal, err)
 		}
-		need += len(request) + prepareResolutionSlack
+		need += len(request)
 	}
 	if need > maxReplacementStoreBytes {
 		return fmt.Errorf("%w: journal has no room to resolve another prepare", ErrJournal)
@@ -330,6 +337,11 @@ func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, reco
 	if fresh == nil {
 		fresh = p.checkFresh(v, now)
 	}
+	// The owner's hold lapses at the decision's expiry. Commit success only
+	// while one bounded finish call can still reach the owner before then.
+	if fresh == nil && !now.Add(prepareOwnerCallTimeout).Before(v.decision.ExpiresAt) {
+		fresh = ErrExpired
+	}
 	switch {
 	case errors.Is(fresh, ErrExpired):
 		outcome.Abort = "expired"
@@ -348,7 +360,7 @@ func (p *Preparer) commitPrepareOutcome(ctx context.Context, state journal, reco
 	}
 	record.Outcome = &outcome
 	state.PrepareGrants[intent.OperationID] = *record
-	return p.writeJournal(state)
+	return p.writePrepareResolution(state)
 }
 
 func copyPrepareIntent(intent PrepareGrantIntent) PrepareGrantIntent {

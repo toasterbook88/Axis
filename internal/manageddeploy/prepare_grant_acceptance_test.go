@@ -353,3 +353,49 @@ func TestPrepareGrantIntentReservesRoomForItsResolution(t *testing.T) {
 		t.Fatal("an intent was recorded that its closure could not finish")
 	}
 }
+
+// Capacity, Start and other journal writers cannot take the room an open
+// prepare record reserved for its resolution. Only the outcome and closure
+// writes, which consume that reserve, skip the check.
+func TestPrepareGrantReserveBindsEveryJournalWriter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a journal near its 128 MiB limit")
+	}
+	f := newFixture(t, models.AcceleratorMetal)
+	req := f.sign(t)
+	p := grantPreparer(t, f, grantingOwner())
+	state, err := p.readJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := prepareIntent(req, f.decision, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := prepareGrantRecord{Request: req, Intent: intent, StoreIdentity: p.grants.store.owners[0].identity()}
+	basePlan, baseDecision := f.plan, f.decision
+	budget := maxReplacementStoreBytes - 1024
+	state.PrepareGrants = map[string]prepareGrantRecord{intent.OperationID: open}
+	for i := 0; ; i++ {
+		id := fmt.Sprintf("legacy-%d", i)
+		room := (budget - len(marshal(t, state))) * 3 / 4
+		if room < len(basePlan)+4096 {
+			break
+		}
+		f.plan = append(append([]byte(nil), basePlan...), bytes.Repeat([]byte(" "), min(room-len(basePlan)-4096, maxPlanBytes-len(basePlan)))...)
+		f.decision.OperationID, f.decision.DeploymentID, f.decision.PlanSHA256 = id, id, digest(f.plan)
+		r := f.sign(t)
+		state.Operations[id] = preparedRecord{Request: r,
+			Receipt: Prepared{OperationID: id, DeploymentID: id, Generation: 1, DecisionHash: digest(r.Decision), ClaimedAt: f.now}}
+	}
+	f.plan, f.decision = basePlan, baseDecision
+	if len(marshal(t, state)) > maxReplacementStoreBytes {
+		t.Fatal("fixture journal exceeds the store limit")
+	}
+	if err := p.writeJournal(state); !errors.Is(err, ErrJournal) {
+		t.Fatalf("a non-resolution write consumed the open record's reserve: %v", err)
+	}
+	if err := p.writePrepareResolution(state); err != nil {
+		t.Fatalf("a resolution write was refused: %v", err)
+	}
+}
