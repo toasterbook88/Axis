@@ -337,3 +337,31 @@ Questions:
 - Is a symlinked or writable-ancestor guard path refused? verified by reading: verifyPublishedGuard opens the path with openProtectedPath, the same rule dispatch applies; the runbook path /usr/local/libexec/axis/axis has root-owned ancestors on a standard install. open: not statted on a live node, which stays behind the production-activation block.
 
 Note: The finding is fixed and every question is closed. make ci-preflight passed for db3385d1 on a clean tree (evidence/preflight-db3385d1.log outside the repository).
+
+Kind: diff
+Reviewer: fresh-context subagent A (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: f15b12dc5e23cc9a448990bf2b0e93abb380c036
+Head: ae5bdc86df8f67691fdf30bf2f60f13337e4c432 (before the rebase onto b08ec0d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+Questions:
+- Should Compose close the broker listener when NewServer fails after NewBroker succeeded? open: the next start removes the socket as stale, so recovery is automatic.
+- Should the stale-socket errors on the apply path stop saying "activation socket"? open: the wording is cosmetic.
+
+Note: The rebase onto main dropped this change's own removeStaleSocket in favour of the one already on main, which bindActivationSocket calls for both listeners, and removed the broker's second call. The pre-review's two minors are fixed in 3889286: the uid refusal test sets the checked uid and passes as root, and acceptance 11 names the fixture variables and lists its two unshown cases as open. F1 (minor) fixed in 297d70b: TestBindActivationSocketReplacesOnlyADeadSocket drives the stale and live cases through the shared bind and fails as a non-root user when the stale-socket removal is dropped. F2 (minor) fixed in 297d70b: the broker ServeNext doc comment is back on the method. F3 (minor) fixed in 297d70b: signals are registered before Compose opens the listeners, so a SIGTERM in that window takes the drain path. The acceptance 11 disposable-VM run was not repeated for this review; the review host has no virtualization, so the two unshown cases stay open.
+
+Kind: diff
+Reviewer: fresh-context subagent B (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: f15b12dc5e23cc9a448990bf2b0e93abb380c036
+Head: ae5bdc86df8f67691fdf30bf2f60f13337e4c432 (before the rebase onto b08ec0d; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+Questions:
+- Is the deadcode gate Linux-only by policy? open: CI runs it on Linux, and on Darwin it already failed before this change; entries for symbols reached only through the Linux composition were removed here.
+- Which change composes the replacement store symbols whose allowlist rationale still names a later PR? open: the stack plan does not settle it.
+
+Note: F1 (minor) fixed in 297d70b: the runbook says the guard must be statically linked, built with `make build` or `CGO_ENABLED=0`, marks `ledger.json` and `native-starts.json` as one link, and says `--check` creates the runtime directories. F2 (minor) fixed in 297d70b: TestManagedServeCommandPassesConfigAndCheck records the path and the check flag the command passes. F3 (minor) fixed in 297d70b: the unused non-Linux stub is removed.
