@@ -2262,6 +2262,9 @@ func classifyModelStop(out string, err error) (modelStopDisposition, error) {
 		return modelStopStopped, nil
 	}
 	if err != nil {
+		if output := strings.TrimSpace(out); output != "" {
+			return "", fmt.Errorf("%w (output: %s)", err, output)
+		}
 		return "", err
 	}
 	return "", fmt.Errorf("model stop produced no recognizable result marker")

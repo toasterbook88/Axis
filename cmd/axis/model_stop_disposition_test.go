@@ -148,6 +148,10 @@ func TestClassifyModelStopRejectsUnmarkedSuccess(t *testing.T) {
 	if _, err := classifyModelStop("", errors.New("boom")); err == nil {
 		t.Fatal("expected the underlying error to surface")
 	}
+	if _, err := classifyModelStop("kill: permission denied\n", errors.New("boom")); err == nil ||
+		!strings.Contains(err.Error(), "kill: permission denied") {
+		t.Fatalf("target output must stay in the error: %v", err)
+	}
 }
 
 // The SSH executor returns stdout only, so the stop script must carry its
