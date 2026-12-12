@@ -441,3 +441,35 @@ Verdict: approve-with-changes
 Questions:
 
 - Can a container root cgroup named init.scope pass the witness? open: carried from review 2; needs a cgroup namespace probe.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #723 diff review 1 of 2 (apply transport and Applier)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 2dc65ba504d5dbf5d90c9857d7c4863c4e208629
+Head: 7a32a9e578a109ce547c220cdc367f9720d06467 (before the rebase onto 23dd9a3; same changes as 08e1adacbb15081e796106646e3adc44c278313a)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: an empty plan or decision file reached the server, which refused it without a result frame, so the client reported a transport loss and suggested a replay. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the client refuses empty inputs before it dials.
+2. Minor: daemon readiness now depends on the reservation ledger loading, which the spec did not describe. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the protected apply paragraph records the ledger-unavailable state and why.
+
+Questions:
+
+- Can a real plan exceed what the client's write deadline can send to a busy server? open: real plans are a few KB today; measure once plans carry larger artifact lists.
+- Where is the service loop that retries after the idle accept timeout and stops on cancellation? open: it belongs to the managed target service, a later PR in this stack.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #723 diff review 2 of 2 (reservation ledger, admission, selection keys)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 2dc65ba504d5dbf5d90c9857d7c4863c4e208629
+Head: 7a32a9e578a109ce547c220cdc367f9720d06467 (before the rebase onto 23dd9a3; same changes as 08e1adacbb15081e796106646e3adc44c278313a)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: a refused managed admission logged and counted reclamations that it never committed. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the managed read reclaims quietly, and the grant logs and counts after its write succeeds.
+2. Minor: a managed grant reclaimed a dead bound lease but refused on a dead unbound one, so one dead lease from an unverified node blocked admission until an ordinary sweep ran. Fixed in af32fd2127a56e882f6fd0ed00e476b816a9ff3a: the ledger is decoded leniently, reclaimed, and refused only while a live unbound lease remains, with TestManagedAdmissionReclaimsAStaleUnboundLease.
+
+Questions:
+
+- AdmissionForClaim receives the ledger pathname; can an authority re-read it outside the bound directory? open: no production authority exists yet; the qualified capacity authority must read through the binding.
+- Does an exact retry queued behind a running request end with one dispatch? open: the disposable-guest harness must exercise that order.
