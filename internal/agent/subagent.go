@@ -218,6 +218,10 @@ func (a *Agent) dispatchSubagent(ctx context.Context, args json.RawMessage) (str
 	answer, outcome := subAgentResult(ctx, child, runErr)
 	nested := a.foldNestedTasks(ctx, child, child.spawnID)
 	o := child.LastRunOutcome()
+	// A synchronous child's scope refusals are part of the parent's turn.
+	for _, tool := range o.ScopeRefused {
+		a.noteScopeRefused(tool)
+	}
 	receipt := subAgentReceipt(child.spawnID, "", false, target, scope, child.subAgentDepth, maxTurns, &o)
 	if outcome != nil {
 		return "", &receiptError{receipt: receipt, nested: nested, err: outcome}
