@@ -31,12 +31,14 @@ func RunManagedServe(ctx context.Context, euid int, configPath string, check boo
 		deps.NewBroker = NewLinuxActivationBroker
 		deps.NewServer = NewLinuxApplyServer
 	}
+	// Register signals before Compose opens the listeners, so a SIGTERM in
+	// that window takes the drain path instead of the default exit.
+	signalCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 	composed, err := ComposeManagedTarget(ctx, cfg, deps, check)
 	if err != nil || check {
 		return err
 	}
-	signalCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	return serveManagedTarget(signalCtx, managedServeListeners{
 		Apply:       composed.Server.ServeNext,
 		Broker:      composed.Broker.ServeNext,

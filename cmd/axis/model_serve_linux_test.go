@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"path/filepath"
@@ -51,5 +52,32 @@ func TestManagedServeCommandRefusesNonRootBeforeConfigOrParentPreRun(t *testing.
 	}
 	if !registered {
 		t.Fatal("model command does not register managed-serve")
+	}
+}
+
+func TestManagedServeCommandPassesConfigAndCheck(t *testing.T) {
+	original := runManagedServe
+	t.Cleanup(func() { runManagedServe = original })
+	for _, tc := range []struct {
+		args  []string
+		check bool
+	}{
+		{[]string{"managed-serve", "--config", "/etc/x.json", "--check"}, true},
+		{[]string{"managed-serve", "--config", "/etc/x.json"}, false},
+	} {
+		var gotPath string
+		var gotCheck bool
+		runManagedServe = func(_ context.Context, _ int, path string, check bool) error {
+			gotPath, gotCheck = path, check
+			return nil
+		}
+		parent := &cobra.Command{Use: "axis"}
+		addManagedServeCommand(parent)
+		parent.SetOut(io.Discard)
+		parent.SetErr(io.Discard)
+		parent.SetArgs(tc.args)
+		if err := parent.Execute(); err != nil || gotPath != "/etc/x.json" || gotCheck != tc.check {
+			t.Fatalf("%v: path %q check %v err %v", tc.args, gotPath, gotCheck, err)
+		}
 	}
 }

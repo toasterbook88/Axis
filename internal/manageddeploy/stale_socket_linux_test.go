@@ -75,3 +75,25 @@ func TestRemoveStaleSocketRemovesOnlyDeadOwnedSockets(t *testing.T) {
 		t.Fatalf("foreign socket removed: %v", err)
 	}
 }
+
+// Acceptance 4 through the shared bind both listeners use: a restart binds
+// over a dead socket and refuses a live one.
+func TestBindActivationSocketReplacesOnlyADeadSocket(t *testing.T) {
+	owner := uint32(os.Geteuid())
+	path := filepath.Join(t.TempDir(), "s.sock")
+	dead, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.SetUnlinkOnClose(false)
+	_ = dead.Close()
+	listener, bound, err := bindActivationSocket(path, owner)
+	if err != nil {
+		t.Fatalf("bind over a dead socket refused: %v", err)
+	}
+	defer func() { _ = closeActivationSocket(listener, path, bound) }()
+	if second, _, err := bindActivationSocket(path, owner); err == nil {
+		_ = second.Close()
+		t.Fatal("bind replaced a live socket")
+	}
+}

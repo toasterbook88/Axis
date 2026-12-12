@@ -10,8 +10,12 @@ import (
 	"github.com/toasterbook88/axis/internal/manageddeploy"
 )
 
-// managedServeEUID is the effective uid the command checks; tests replace it.
-var managedServeEUID = os.Geteuid
+// The effective uid the command checks and the service entry point; tests
+// replace both.
+var (
+	managedServeEUID = os.Geteuid
+	runManagedServe  = manageddeploy.RunManagedServe
+)
 
 func addManagedServeCommand(model *cobra.Command) {
 	var configPath string
@@ -24,7 +28,7 @@ func addManagedServeCommand(model *cobra.Command) {
 		// cluster configuration, a Cortex token, or webhook settings.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return manageddeploy.RunManagedServe(cmd.Context(), managedServeEUID(), configPath, check)
+			return runManagedServe(cmd.Context(), managedServeEUID(), configPath, check)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "/etc/axis/managed-target.json", "Root-owned managed target configuration")

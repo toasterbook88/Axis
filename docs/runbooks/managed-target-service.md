@@ -64,13 +64,13 @@ Provision everything below once, owned by root. The service never creates a miss
 | `.../journal/operations.json` | `0600`, one link | `{"schema":"axis.engine-operations/v1","target":<target>,"gateway_id":<gateway.id>,"operations":{}}` |
 | `/var/lib/axis-managed/ledger/` | no group or other write | |
 | `.../ledger/ledger.json.lock` | `0600`, one link | empty |
-| `.../ledger/ledger.json` | `0600` | `{"entries":[]}` |
+| `.../ledger/ledger.json` | `0600`, one link | `{"entries":[]}` |
 | `/var/lib/axis-managed/history/` | `0700` | |
-| `.../history/native-starts.json` | `0600` | `{"schema":"axis.engine-native-starts/v1","target":<target>,"effects":{}}` |
+| `.../history/native-starts.json` | `0600`, one link | `{"schema":"axis.engine-native-starts/v1","target":<target>,"effects":{}}` |
 
 Ancestors of these directories may grant group or other read and search, but never write.
 
-Install the guard executable as root with mode `0555`: `install -o root -g root -m 0555 axis /usr/local/libexec/axis/axis`. Every dispatch refuses a guard file with any write bit, the owner's included, so a `0755` binary that `go build` or `make install-system` leaves fails every start. Its `sha256` is the digest of the installed file.
+The guard must be statically linked with no dynamic libraries, so build it with `make build` or `CGO_ENABLED=0 go build`; a default `go build` with cgo available produces a dynamically linked binary that `--check` refuses. Install the guard executable as root with mode `0555`: `install -o root -g root -m 0555 axis /usr/local/libexec/axis/axis`. Every dispatch refuses a guard file with any write bit, the owner's included, so a `0755` binary that `go build` or `make install-system` leaves fails every start. Its `sha256` is the digest of the installed file.
 
 `<target>` is the configuration's `target` object, byte for byte in meaning: the decoders compare it field by field.
 
@@ -87,12 +87,12 @@ The service never changes the mode of an existing directory. It refuses one with
 sudo axis model managed-serve --config /etc/axis/managed-target.json --check
 ```
 
-`--check` does all of the following and opens no socket:
+`--check` does all of the following and opens no socket. It does create the `/run/axis-managed` runtime directories:
 - loads the configuration;
 - verifies the local node identity;
 - checks each persistent state item and decodes the documents;
 - verifies the policy digest;
-- verifies the installed guard the way every dispatch does: root-owned, no write bit, the configured `sha256`, and an ELF executable;
+- verifies the installed guard the way every dispatch does: root-owned, no write bit, the configured `sha256`, and a statically linked ELF executable with no dynamic libraries;
 - builds the controller through the applier.
 
 It names the first problem it finds.

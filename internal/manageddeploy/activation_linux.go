@@ -119,9 +119,6 @@ func unlinkIfSameSocket(path string, bound unix.Stat_t) {
 	}
 }
 
-// ServeNext handles one local request. The site service serializes these
-// calls. The request carries an effect identifier and cannot provide its own
-// credentials, invocation identity, command, or environment.
 // Broker windows. Waiting for a guard does not spend its request budget, which
 // matches the guard's own 30-second client timeout. Tests shorten both.
 var (
@@ -129,6 +126,9 @@ var (
 	brokerRequestBudget = 30 * time.Second
 )
 
+// ServeNext handles one local request. The site service serializes these
+// calls. The request carries an effect identifier and cannot provide its own
+// credentials, invocation identity, command, or environment.
 func (b *LinuxActivationBroker) ServeNext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
