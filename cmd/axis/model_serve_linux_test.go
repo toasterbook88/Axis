@@ -13,6 +13,10 @@ import (
 )
 
 func TestManagedServeCommandRefusesNonRootBeforeConfigOrParentPreRun(t *testing.T) {
+	// Run the non-root case whatever user runs the tests.
+	original := managedServeEUID
+	managedServeEUID = func() int { return 1000 }
+	t.Cleanup(func() { managedServeEUID = original })
 	parent := &cobra.Command{
 		Use: "axis",
 		PersistentPreRunE: func(*cobra.Command, []string) error {

@@ -209,12 +209,13 @@ Composing the controller makes the qualification-only symbols reachable. The imp
 8. A race-detector test runs both `ServeNext` loops at once against one fixture preparer and start history, the way the service shares them, and checks that the journal and history locks serialize them. In the test, an apply and a child activation for the same operation never both commit conflicting state. The apply server refuses a peer that is not root, so a non-root test cannot drive an apply through `LinuxApplyServer.ServeNext`. The hermetic test therefore runs the apply path's journal-then-history lock sequence beside a real `activateChild` call while both loops serve. A real apply through the served socket, racing a guard's activation, is part of the disposable-VM qualification (acceptance 11).
 9. The command is registered only on Linux, refuses a non-root caller, and runs a no-op `PersistentPreRunE`: no configuration, token or webhook is read.
 10. The deadcode gate passes with the stale qualification-only entries removed. `docs/current-state.md` names the service and the production-activation block, and `verify-doc-facts.sh` and `verify-repo-truth.sh` pass.
-11. The disposable-VM qualification (`AXIS_PROTECTED_SYSTEMD_TEST=disposable-vm`) runs one apply end to end through an installed `managed-serve` process, not a test-built composition. It also covers:
+11. The disposable-VM qualification (its in-repo tooling is selected by `AXIS_MANAGED_SERVE_FIXTURE=generate` for the guest fixture and `AXIS_MANAGED_SERVE_FIXTURE=gateway` for the stand-in owner) runs one apply end to end through an installed `managed-serve` process, not a test-built composition. It also covers:
     - a kill and a restart;
     - a SIGTERM during an apply;
     - a SIGTERM right after an apply returns `StartPending`, where the guard must still activate;
     - the guard's `requireRootSocketParent` check against the service-created activation directory, run as the payload user.
     - an apply served through the socket while a guard activates, under the same journal and history. Its evidence is recorded outside the repository.
+    Two cases are not yet shown and remain open, as the result below records: a SIGTERM between opening the listeners and registering the handler, and commit-level interleaving of an apply and an activation.
 
 ## Acceptance 11 result (2026-12-10)
 
