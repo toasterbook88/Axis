@@ -87,9 +87,11 @@ type evaluatedProfile struct {
 
 // worstMeasurement is the conservative current evidence for one launch.
 // Peaks use the higher figure. Performance uses the higher time to first
-// token and the lower decode rate, judged separately. A current receipt with
-// no benchmark leaves the launch unmeasured only when every present
-// measurement meets the operator thresholds. A recorded miss is kept.
+// token and the lower decode rate, judged separately, and only from
+// benchmarks that use the approved protocol. A missing benchmark or a
+// different protocol leaves the launch unmeasured only when every
+// approved-protocol measurement meets the operator thresholds. A recorded
+// miss is kept.
 type worstMeasurement struct {
 	peakRAM, peakVRAM, kv, scratch int64
 	peaksSet                       bool
@@ -110,23 +112,20 @@ func (w *worstMeasurement) fold(r ProfileReceipt, protocol string) {
 		w.scratch = max(w.scratch, r.RuntimeScratchMB)
 	}
 	stats := r.Performance
-	if stats == nil {
+	if stats == nil || stats.BenchmarkProtocolSHA256 != protocol {
 		w.perfMissing = true
 		return
 	}
 	if !w.perfSet {
 		w.ttft = stats.TTFTMS
 		w.decode = stats.DecodeTokensPerSec
-		w.protocol = stats.BenchmarkProtocolSHA256
+		w.protocol = protocol
 		w.perfSet = true
-	} else {
-		w.ttft = max(w.ttft, stats.TTFTMS)
-		if stats.DecodeTokensPerSec < w.decode {
-			w.decode = stats.DecodeTokensPerSec
-		}
+		return
 	}
-	if stats.BenchmarkProtocolSHA256 != protocol {
-		w.protocol = stats.BenchmarkProtocolSHA256
+	w.ttft = max(w.ttft, stats.TTFTMS)
+	if stats.DecodeTokensPerSec < w.decode {
+		w.decode = stats.DecodeTokensPerSec
 	}
 }
 
@@ -383,6 +382,9 @@ func applyWorstCurrentMeasurement(evaluated *evaluatedProfile, worst worstMeasur
 		}
 		receipt.Performance = perf
 		q.Performance = perf
+	} else if worst.perfMissing {
+		receipt.Performance = nil
+		q.Performance = nil
 	}
 	evaluated.candidate.Status, evaluated.candidate.Reason = qualifyProfile(&evaluated.candidate, receipt, intent, evaluated.nodes, admission, policy, approved, now, evaluated.deviceLimit)
 	// An omitted benchmark blocks production only after the present numbers

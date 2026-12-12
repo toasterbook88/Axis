@@ -403,6 +403,52 @@ func TestPlanEngineMissingBenchmarkDoesNotHideThresholdMiss(t *testing.T) {
 	requireNoConflict(t, plan)
 }
 
+// A current receipt on a different benchmark protocol must not relabel an
+// approved-protocol miss or turn that miss into a canary.
+func TestPlanEngineForeignProtocolDoesNotHideThresholdMiss(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	i.AllowedNodeIDs = []string{"physical-cuda"}
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	approved := e.Receipts[cuda].Performance.BenchmarkProtocolSHA256
+	miss := *e.Receipts[cuda].Performance
+	miss.TTFTMS = 800
+	miss.DecodeTokensPerSec = 10
+	e.Receipts[cuda].Performance = &miss
+	other := e.Receipts[cuda]
+	other.ID = "receipt-cuda-other"
+	other.CapturedAt = now.Add(-time.Millisecond)
+	other.ExpiresAt = now.Add(2 * time.Minute)
+	otherDevice := *e.Receipts[cuda].Device
+	otherDevice.ObservedAt = other.CapturedAt
+	other.Device = &otherDevice
+	foreign := miss
+	foreign.BenchmarkProtocolSHA256 = fixtureDigest("3")
+	foreign.TTFTMS = 100
+	foreign.DecodeTokensPerSec = 80
+	other.Performance = &foreign
+	later := other
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	laterDevice := *e.Receipts[cuda].Device
+	laterDevice.ObservedAt = later.CapturedAt
+	later.Device = &laterDevice
+	later.Performance = nil
+	e.Receipts = append(e.Receipts, other, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineRefused || got.Reason != "measured performance does not meet operator thresholds" {
+		t.Fatalf("a different protocol must not hide a threshold miss: %+v, %v", got, err)
+	}
+	perf := got.Qualification.Performance
+	if perf == nil || perf.BenchmarkProtocolSHA256 != approved || perf.TTFTMS != 800 || perf.DecodeTokensPerSec != 10 {
+		t.Fatalf("want the approved-protocol miss kept, got %+v", perf)
+	}
+	if plan.Selected != nil {
+		t.Fatalf("the refused launch was selected: %+v", plan.Selected)
+	}
+	requireNoConflict(t, plan)
+}
+
 // The lower free-VRAM reading counts even when the newer receipt measured more.
 func TestPlanEngineKeepsLowerCurrentFreeVRAM(t *testing.T) {
 	i, e, s, now := enginePlanFixture(t)
