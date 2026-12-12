@@ -52,6 +52,7 @@ type Preparer struct {
 	gateway   GatewayAdmission
 	policy    AdmissionPolicy
 	now       func() time.Time
+	grants    *prepareGrantAuthority
 
 	// Historical user-scope guest fixtures exercise native reconciliation.
 	// allowUserSystemdFixture is set only by package tests that drive the
@@ -78,10 +79,11 @@ type preparedRecord struct {
 }
 
 type journal struct {
-	Schema     string                    `json:"schema"`
-	Target     Target                    `json:"target"`
-	GatewayID  string                    `json:"gateway_id"`
-	Operations map[string]preparedRecord `json:"operations"`
+	Schema        string                        `json:"schema"`
+	Target        Target                        `json:"target"`
+	GatewayID     string                        `json:"gateway_id"`
+	Operations    map[string]preparedRecord     `json:"operations"`
+	PrepareGrants map[string]prepareGrantRecord `json:"prepare_grants,omitempty"`
 }
 
 // NewPreparer takes its trust roots and journal directory from the target
@@ -117,6 +119,9 @@ func (p *Preparer) Prepare(ctx context.Context, req Request) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
+	if p.grants != nil {
+		return p.prepareUnderGrant(ctx, verified, req)
+	}
 	if receipt, err := p.claim(ctx, verified, req, false); err != nil || receipt.Generation != 0 {
 		return receipt, err
 	}
@@ -136,6 +141,9 @@ func (p *Preparer) claim(ctx context.Context, verified verifiedRequest, req Requ
 	state, err := p.readJournal()
 	if err != nil {
 		return Prepared{}, err
+	}
+	if len(state.PrepareGrants) != 0 {
+		return Prepared{}, ErrGateway
 	}
 	hash := digest(req.Decision)
 	if previous, exists := state.Operations[d.OperationID]; exists {
@@ -201,6 +209,13 @@ func (p *Preparer) lockJournal(ctx context.Context) (func(), error) {
 	}
 	// A held journal lock must not outlive the caller's deadline: another
 	// holder may be waiting on the gateway inside ReserveCapacity.
+	if p.grants != nil {
+		f, err := p.grants.store.owners[0].acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return func() { _ = f.Close() }, nil
+	}
 	unlock, err := persist.LockFileContext(ctx, p.path)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -226,9 +241,26 @@ func (p *Preparer) checkFresh(verified verifiedRequest, now time.Time) error {
 }
 
 func (p *Preparer) writeJournal(state journal) error {
+	// The reserve follows the journal's open records, not the writer's mode,
+	// so an ungated controller on the same journal cannot take the room.
+	if p.grants != nil || len(state.PrepareGrants) != 0 {
+		if err := reservePrepareResolution(state); err != nil {
+			return err
+		}
+	}
+	return p.writePrepareResolution(state)
+}
+
+// writePrepareResolution writes the journal without the resolution reserve
+// check. Only a prepare outcome or closure, which consume their own reserve,
+// use it directly.
+func (p *Preparer) writePrepareResolution(state journal) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrJournal, err)
+	}
+	if p.grants != nil {
+		return p.grants.store.writeBound(p.path, data)
 	}
 	if err := persist.WritePrivateFileAtomic(p.path, data); err != nil {
 		return fmt.Errorf("%w: %w", ErrJournal, err)
@@ -248,6 +280,9 @@ func (p *Preparer) readJournal() (journal, error) {
 }
 
 func (p *Preparer) readJournalBytes() ([]byte, error) {
+	if p.grants != nil {
+		return p.grants.store.read(p.path)
+	}
 	// Require explicit journal provisioning. A lost journal must never be
 	// interpreted as a new target with no prior operations.
 	if err := checkPrivate(p.path, false, false); err != nil {
@@ -289,7 +324,7 @@ func (p *Preparer) decodeJournal(data []byte) (journal, error) {
 		}
 		deployments[r.DeploymentID] = true
 	}
-	return state, nil
+	return state, p.validatePrepareGrants(state)
 }
 
 func checkPrivate(path string, directory, allowMissing bool) error {

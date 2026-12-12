@@ -54,7 +54,7 @@ type replacementPair struct {
 }
 
 type replacementStore struct {
-	owners     [2]storeOwner
+	boundStores
 	p          *Preparer
 	h          *NativeStartHistory
 	write      func(string, []byte) error
@@ -66,12 +66,12 @@ func (p *Preparer) replacementStore(historyPath string) (replacementStore, error
 		return replacementStore{}, ErrJournal
 	}
 	s := replacementStore{p: p, h: &NativeStartHistory{path: historyPath, target: p.target}}
-	for i, path := range []string{p.path, historyPath} {
+	for _, path := range []string{p.path, historyPath} {
 		owner, err := bindStoreOwner(path)
 		if err != nil {
 			return replacementStore{}, err
 		}
-		s.owners[i] = owner
+		s.owners = append(s.owners, owner)
 	}
 	s.write = s.writeBound
 	s.syncParent = s.syncStoreParent
@@ -311,6 +311,11 @@ func (s replacementStore) project(sel replacementSelector, controller, native []
 	ops, err := s.p.decodeJournal(controller)
 	if err != nil {
 		return zero, err
+	}
+	for _, prepare := range ops.PrepareGrants {
+		if prepare.Closure == nil || prepare.StoreIdentity != s.owners[0].identity() {
+			return zero, ErrJournal
+		}
 	}
 	history, err := s.h.decode(native)
 	if err != nil {

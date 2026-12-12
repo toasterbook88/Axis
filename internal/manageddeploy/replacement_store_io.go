@@ -96,7 +96,13 @@ func (o storeOwner) acquire(ctx context.Context) (*os.File, error) {
 	return f, nil
 }
 
-func (s replacementStore) checkOwners() error {
+type boundStores struct{ owners []storeOwner }
+
+// syncBoundDirectory makes a bound store's directory entries durable. Tests
+// replace it to fail after a rename has already made a write visible.
+var syncBoundDirectory = func(dir *os.File) error { return dir.Sync() }
+
+func (s boundStores) checkOwners() error {
 	for _, o := range s.owners {
 		root, err := o.open()
 		if err != nil {
@@ -107,7 +113,7 @@ func (s replacementStore) checkOwners() error {
 	return nil
 }
 
-func (s replacementStore) fileRoot(path string) (*os.Root, error) {
+func (s boundStores) fileRoot(path string) (*os.Root, error) {
 	for _, o := range s.owners {
 		if path == o.path || (filepath.Dir(path) == filepath.Dir(o.path) && strings.HasPrefix(path, o.path+".")) {
 			return o.open()
@@ -116,7 +122,7 @@ func (s replacementStore) fileRoot(path string) (*os.Root, error) {
 	return nil, ErrJournal
 }
 
-func (s replacementStore) syncStoreParent(path string) error {
+func (s boundStores) syncStoreParent(path string) error {
 	root, err := s.fileRoot(path)
 	if err != nil {
 		return err
@@ -127,13 +133,13 @@ func (s replacementStore) syncStoreParent(path string) error {
 		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := syncBoundDirectory(dir); err != nil {
 		return err
 	}
 	return s.checkOwners()
 }
 
-func (s replacementStore) read(path string) ([]byte, error) {
+func (s boundStores) read(path string) ([]byte, error) {
 	root, err := s.fileRoot(path)
 	if err != nil {
 		return nil, err
@@ -158,7 +164,7 @@ func (s replacementStore) read(path string) ([]byte, error) {
 	return data, s.checkOwners()
 }
 
-func (s replacementStore) writeBound(path string, data []byte) error {
+func (s boundStores) writeBound(path string, data []byte) error {
 	if len(data) > maxReplacementStoreBytes {
 		return ErrJournal
 	}
@@ -196,7 +202,7 @@ func (s replacementStore) writeBound(path string, data []byte) error {
 		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := syncBoundDirectory(dir); err != nil {
 		return err
 	}
 	return s.checkOwners()
