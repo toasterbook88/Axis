@@ -642,6 +642,48 @@ func TestReservationsDoctorHealthy(t *testing.T) {
 	}
 }
 
+func TestReservationsDoctorWarnsWhenLedgerUnreadable(t *testing.T) {
+	home := t.TempDir()
+	axisHome := filepath.Join(home, ".axis")
+	if err := os.MkdirAll(axisHome, 0755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AXIS_HOME", axisHome)
+
+	if err := os.WriteFile(filepath.Join(axisHome, "ledger.json"), []byte("not-json"), 0644); err != nil {
+		t.Fatalf("write ledger: %v", err)
+	}
+
+	cmd := reservationsDoctorCmd()
+	stdout, stderr, err := captureProcessOutput(t, func() error {
+		cmd.SetArgs([]string{"--format", "json"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("doctor unreadable ledger failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "reservation ledger could not be read") {
+		t.Fatalf("unreadable ledger was reported as empty: %s", stdout)
+	}
+
+	if err := os.Remove(filepath.Join(axisHome, "ledger.json")); err != nil {
+		t.Fatalf("remove ledger: %v", err)
+	}
+	cmd = reservationsDoctorCmd()
+	stdout, stderr, err = captureProcessOutput(t, func() error {
+		cmd.SetArgs([]string{"--format", "json"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("doctor missing ledger failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+	if strings.Contains(stdout, "reservation ledger could not be read") {
+		t.Fatalf("missing ledger was reported as unreadable: %s", stdout)
+	}
+}
+
 func TestReservationsDoctorPropagatesTextWriterFailures(t *testing.T) {
 	wantErr := errors.New("writer unavailable")
 	tests := []struct {

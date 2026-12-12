@@ -535,8 +535,10 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 
 	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
 
-	// 1. Read ledger file directly to inspect raw entries before Load cleans them
-	disk, _ := reservation.ReadDiskEntries()
+	// 1. Read ledger file directly to inspect raw entries before Load cleans them.
+	// A missing ledger is an empty one. Any other read error must stay visible:
+	// dropping it makes a corrupt ledger look like no reservations.
+	disk, diskErr := reservation.ReadDiskEntries()
 	var diskEntries []reservation.Entry
 	for _, entry := range disk {
 		diskEntries = append(diskEntries, *entry)
@@ -562,6 +564,13 @@ func runReservationsDoctor(cmd *cobra.Command, fix bool, format string, staleWin
 	now := time.Now()
 	var findings []DoctorFinding
 	var fixed []DoctorFinding
+	if diskErr != nil && !errors.Is(diskErr, os.ErrNotExist) {
+		findings = append(findings, DoctorFinding{
+			Type:     "ledger",
+			Severity: "warning",
+			Message:  "reservation ledger could not be read: " + diskErr.Error(),
+		})
+	}
 
 	nodesSet := make(map[string]bool)
 	for _, e := range diskEntries {
