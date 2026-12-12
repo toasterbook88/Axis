@@ -1,7 +1,5 @@
 # Apply an approved inference plan and reconcile the managed deployment
 
-Draft for independent review.
-
 Base: `82e0fb88702291d7def8528b5477faa9ba25418d`.
 
 ## Problem
@@ -102,3 +100,63 @@ Verdict: approve
 Questions:
 - Which installed gateway adapter can enforce comparison through every effective registry owner and worker, and attribute a request to the intended invocation? Open: the canary must qualify the actual adapter.
 - Which supervisor and canonical ledger writer protections work on both targets? Open: these require authorized runtime and mixed-writer qualification.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), review 1 of 2
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 97f899b73296203adaba92d1c2a55c7e1fbf9932
+Head: bbc02faf893d62519eb0f876c713cc9e6d01b5c5
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Major: the deadcode gate failed on the new persist.LockFileContext, whose only caller is the allowlisted lockJournal. Fixed in 3d698d03516e655e1cf5552691556b0b5da00bc0: allowlisted with the other qualification-only entry points; `hack/verify-deadcode.sh` passes.
+
+2. Minor: the snapshot overlay charged a lease to every node that proved its target, while Ledger.Summary kept it on the node that took it. Fixed in 3d698d03516e655e1cf5552691556b0b5da00bc0: the overlay routes a hold to the target only when exactly one node proves it; TestReservationOverlayChargesAmbiguousTargetOnEntryNodeOnly fails before the fix. 2faf06eed9c7891ec911f1765e4aa715e93f61ee makes the ledger apply the same rule.
+
+3. Minor: the diff delivers only the Prepared claim and the Reserved hold, and the spec did not say so. Fixed in 3d698d03516e655e1cf5552691556b0b5da00bc0: a Delivery section names this stage and the deferred launch, route, receipt, reconciliation, generation and release work.
+
+4. Minor: the spec changed after its recorded spec review, and that review cites commits this checkout does not have. Fixed in 2faf06eed9c7891ec911f1765e4aa715e93f61ee: the changed text has its own spec review below, and its finding is fixed.
+
+Questions:
+
+- Is the canary-only rule enforced on the supervisor namespace? open: the code checks the route mode only; namespace isolation is left to the gateway admission adapter and needs the target-service stage.
+
+- Should readCapacityReceipt compare the entry's node name? open: the receipt is matched by owner, target, device and capacity; a rename between grant and replay is not tested.
+
+- Does staticcheck pass? verified: `make lint` (gofmt, go vet, staticcheck) passed at 2faf06eed9c7891ec911f1765e4aa715e93f61ee's tree as a non-root user.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), review 2 of 2
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 97f899b73296203adaba92d1c2a55c7e1fbf9932
+Head: bbc02faf893d62519eb0f876c713cc9e6d01b5c5
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Major: the deadcode gate failed on persist.LockFileContext. Fixed in 3d698d03516e655e1cf5552691556b0b5da00bc0, as in review 1.
+
+2. Minor: the spec did not scope the Prepared and Reserved stage. Fixed in 3d698d03516e655e1cf5552691556b0b5da00bc0: the Delivery section, as in review 1.
+
+Questions:
+
+- Do the commits cited by the spec review exist? open: they predate this branch's history; the text changed in this PR has its own spec review below.
+
+- Should the first managed hold on a host with no ledger file be refused? open: ReserveManaged reads the committed ledger before admission and fails closed when it is absent (internal/reservation/ledger.go, the ReadAdmission call); no test pins it yet.
+
+- Does the coverage gate pass? open: the local run stops at TestCoordinatorSSHLocalShortCircuitBashForcedAndCacheReconciliation (internal/terminals), which this diff does not touch and which fails the same way on this host without it; GitHub CI runs the coverage gate on the pushed head.
+
+Kind: spec
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: badd0b5d968f5eae3e059bc5e28e5cbf114c287c
+Head: 3d698d03516e655e1cf5552691556b0b5da00bc0
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Major: a target proved by more than one node was treated as ambiguous only by Summary and the overlay; managed admission, ordinary grants and NodeSummaryFor still treated it as verified, so a cloned host could take a managed hold and the summary disagreed with grants. Fixed in 2faf06eed9c7891ec911f1765e4aa715e93f61ee: SetNodeLimits clears a target that more than one node proves, managed admission refuses it, and every view charges the entry node; TestTargetClaimedByTwoNodesIsUnverifiedForEveryGrant fails before the fix.
+
+Questions:
+
+- Can an ordinary grant on an unverified name overcommit a managed host that lost its identity and was renamed? open: attribution falls back to the node name, so a renamed machine with no identity cannot be matched to its earlier target; the supervisor, kernel and readiness probe remain the enforcement points the spec names.
+
+- Why does deadcode treat the reservation package's managed methods as live? open: not established; it does not affect the allowlisted manageddeploy entry points.
