@@ -436,3 +436,31 @@ func assertNoClaim(t *testing.T, p *Preparer) {
 		t.Fatalf("rejection changed the journal: %v, count %d", err, len(state.Operations))
 	}
 }
+
+func TestPrepareGivesUpOnAHeldJournalLockWhenContextEnds(t *testing.T) {
+	fixture := newFixture(t, models.AcceleratorCUDA)
+	p := fixture.open(t, routeCheck(func(context.Context, RouteScope) error { return nil }))
+	req := fixture.sign(t)
+	if _, err := p.Prepare(t.Context(), req); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	release, err := persist.LockFile(p.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = p.Prepare(ctx, req)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("held journal lock: %v", err)
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Fatalf("Prepare ignored its deadline for %s", waited)
+	}
+	release()
+	if _, err := p.Prepare(t.Context(), req); err != nil {
+		t.Fatalf("replay after the lock was released: %v", err)
+	}
+}

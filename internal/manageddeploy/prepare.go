@@ -183,8 +183,11 @@ func (p *Preparer) lockJournal(ctx context.Context) (func(), error) {
 	if err := checkPrivate(p.path+".lock", false, true); err != nil {
 		return nil, err
 	}
-	unlock, err := persist.LockFile(p.path)
+	unlock, err := persist.LockFileContext(ctx, p.path)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
 	if err := ctx.Err(); err != nil {

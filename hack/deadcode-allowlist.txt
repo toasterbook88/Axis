@@ -47,6 +47,8 @@ internal/mesh/mesh.go verifyHMAC
 internal/models/memory.go AllocatableRAMMB
 internal/models/types.go Error
 internal/netutil/url.go ResetInternalAllowlist
+internal/persist/lock.go acquire # qualification-only until the managed target service composes it (later PR in this stack)
+internal/persist/lock.go LockFileContext # qualification-only until the managed target service composes it (later PR in this stack)
 internal/placement/ranker.go Headroom
 internal/placement/ranker.go clusterPressurePenalty
 internal/safety/structured.go LearnAllow
