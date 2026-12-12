@@ -183,13 +183,14 @@ func (p *Preparer) lockJournal(ctx context.Context) (func(), error) {
 	if err := checkPrivate(p.path+".lock", false, true); err != nil {
 		return nil, err
 	}
-	unlock, err := persist.LockFile(p.path)
+	// A held journal lock must not outlive the caller's deadline: another
+	// holder may be waiting on the gateway inside ReserveCapacity.
+	unlock, err := persist.LockFileContext(ctx, p.path)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("%w: %w", ErrJournal, err)
-	}
-	if err := ctx.Err(); err != nil {
-		unlock()
-		return nil, err
 	}
 	return unlock, nil
 }

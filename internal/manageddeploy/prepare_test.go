@@ -167,6 +167,31 @@ func TestPrepareChecksGatewayAndRechecksExpiryBeforeClaiming(t *testing.T) {
 	assertNoClaim(t, p)
 }
 
+func TestPrepareJournalLockRespectsContext(t *testing.T) {
+	fixture := newFixture(t, models.AcceleratorCUDA)
+	check := routeCheck(func(context.Context, RouteScope) error { return nil })
+	p := fixture.open(t, check)
+	req := fixture.sign(t)
+	// Another holder, such as ReserveCapacity waiting on the gateway.
+	release, err := persist.LockFile(p.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := p.Prepare(ctx, req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("held journal lock: want deadline exceeded, got %v", err)
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Fatalf("journal lock ignored the deadline: %s", waited)
+	}
+	release()
+	if receipt, err := p.Prepare(t.Context(), req); err != nil || receipt.Generation != 1 {
+		t.Fatalf("claim after release: %+v, %v", receipt, err)
+	}
+}
+
 func TestPrepareRacingClaimsTakeOneGeneration(t *testing.T) {
 	for _, sameOperation := range []bool{false, true} {
 		name := "competing operations"

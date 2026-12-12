@@ -1,11 +1,14 @@
 package persist
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // LockFile acquires an exclusive advisory lock for the store at path, using a
@@ -22,6 +25,52 @@ import (
 // state.Update or skills.Update while holding a lock — including indirectly
 // via state.Load, which persists pending migrations through Update.
 func LockFile(path string) (release func(), err error) {
+	f, err := openLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
+	}
+	return releaser(f), nil
+}
+
+// lockPollInterval is how often LockFileContext retries a held lock.
+var lockPollInterval = 10 * time.Millisecond
+
+// LockFileContext acquires the same lock as LockFile, but stops waiting and
+// returns ctx's error when ctx is done first. flock has no deadline, so a
+// held lock is retried without blocking.
+func LockFileContext(ctx context.Context, path string) (release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := openLock(path)
+	if err != nil {
+		return nil, err
+	}
+	ticker := time.NewTicker(lockPollInterval)
+	defer ticker.Stop()
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return releaser(f), nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			f.Close()
+			return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func openLock(path string) (*os.File, error) {
 	if err := EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
@@ -29,15 +78,15 @@ func LockFile(path string) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening lock for %s: %w", filepath.Base(path), err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("locking %s: %w", filepath.Base(path), err)
-	}
+	return f, nil
+}
+
+func releaser(f *os.File) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 			_ = f.Close()
 		})
-	}, nil
+	}
 }
