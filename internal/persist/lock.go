@@ -63,6 +63,9 @@ func LockFileContext(ctx context.Context, path string) (release func(), err erro
 // waitForLock takes an exclusive flock on fd, retrying a held lock without
 // blocking until ctx is done.
 func waitForLock(ctx context.Context, fd int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 	for {

@@ -155,8 +155,9 @@ func verifyFullFSReceipts(t *testing.T, path string) {
 	}
 }
 
-// RLIMIT_FSIZE forces a real short positional write inside an already-sized
-// regular file. Run this in a child so the runner retains its own limits.
+// RLIMIT_FSIZE forces a kernel-limited positional write inside an
+// already-sized regular file. Run this in a child so the runner retains its
+// own limits.
 func TestReplacementSlotShortKernelWrites(t *testing.T) {
 	mode := os.Getenv("AXIS_TEST_SLOT_SHORT_WRITE")
 	if mode == "" {
@@ -197,29 +198,28 @@ func TestReplacementSlotShortKernelWrites(t *testing.T) {
 	if !errors.Is(writeErr, ErrReceiptAmbiguous) {
 		t.Fatalf("kernel-limited write reported %v", writeErr)
 	}
-	if _, err := readReplacementSlot(f, 0, testSlotBank, id); !errors.Is(err, ErrReceiptAmbiguous) {
-		t.Fatalf("short write yielded authoritative receipt: %v", err)
-	}
+	// Bank I/O bypasses the page cache, so the kernel cannot leave a
+	// sub-block fragment: the limited bank stays unwritten.
 	offset := int64(0)
 	if mode == "second" {
 		offset = testSlotBank
 	}
-	region := make([]byte, 64)
+	region := make([]byte, testSlotBank)
 	if _, err := f.ReadAt(region, offset); err != nil {
 		t.Fatal(err)
 	}
-	if string(region[:8]) != replacementSlotMagic || !zeroSlotBytes(region[32:]) {
-		t.Fatal("expected actual partial bank")
+	if !zeroSlotBytes(region) {
+		t.Fatal("a kernel-limited uncached write left a partial bank")
 	}
-	err := writeReplacementSlot(f, 0, testSlotBank, id, payload)
-	if mode == "first" {
-		if !errors.Is(err, ErrReceiptAmbiguous) {
-			t.Fatalf("torn first bank authorized a retry: %v", err)
-		}
-		return
+	out, err := readReplacementSlot(f, 0, testSlotBank, id)
+	if mode == "first" && (err != nil || out != nil) {
+		t.Fatalf("unwritten first bank read as %q, %v", out, err)
 	}
-	if err != nil {
-		t.Fatalf("could not recover the same prepared receipt: %v", err)
+	if mode == "second" && !errors.Is(err, ErrReceiptAmbiguous) {
+		t.Fatalf("unacknowledged first bank yielded authoritative receipt: %v", err)
+	}
+	if err := writeReplacementSlot(f, 0, testSlotBank, id, payload); err != nil {
+		t.Fatalf("could not retry the same prepared receipt: %v", err)
 	}
 	if out, err := readReplacementSlot(f, 0, testSlotBank, id); err != nil || !bytes.Equal(out, payload) {
 		t.Fatal("missing exact recovered receipt", err)

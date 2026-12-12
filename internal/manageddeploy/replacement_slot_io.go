@@ -25,7 +25,7 @@ var (
 )
 
 type receiptSlotBanks struct {
-	file     *os.File
+	file     *receiptSlotDevice
 	offset   int64
 	bankSize int64
 	identity [sha256.Size]byte
@@ -43,11 +43,17 @@ func openReceiptSlot(file *os.File, offset, bankSize int64, identity string) (re
 	if !info.Mode().IsRegular() || offset > info.Size()-2*bankSize {
 		return s, fmt.Errorf("%w: both reserved banks must exist", ErrReceiptAmbiguous)
 	}
+	device, err := openReceiptSlotDevice(file)
+	if err != nil {
+		return s, err
+	}
 	id, _ := hex.DecodeString(strings.TrimPrefix(identity, "sha256:"))
 	copy(s.identity[:], id)
-	s.file, s.offset, s.bankSize = file, offset, bankSize
+	s.file, s.offset, s.bankSize = device, offset, bankSize
 	return s, nil
 }
+
+func (s receiptSlotBanks) close() { _ = s.file.Close() }
 
 func slotChecksum(header, payload []byte) []byte {
 	h := sha256.New()
@@ -127,6 +133,7 @@ func readReplacementSlot(file *os.File, offset, bankSize int64, identity string)
 	if err != nil {
 		return nil, err
 	}
+	defer s.close()
 	first, second, err := s.readBanks()
 	if err != nil {
 		return nil, err
@@ -156,6 +163,7 @@ func writeReplacementSlot(file *os.File, offset, bankSize int64, identity string
 	if err != nil {
 		return err
 	}
+	defer s.close()
 	want, err := s.frame(payload)
 	if err != nil {
 		return err
