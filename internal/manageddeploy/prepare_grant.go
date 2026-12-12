@@ -326,7 +326,8 @@ func reservePrepareResolution(state journal) error {
 	}
 	need := len(data)
 	for _, record := range state.PrepareGrants {
-		if record.Closure != nil {
+		// A closed or reconciled record never writes again.
+		if record.Closure != nil || record.Reconciliation != nil {
 			continue
 		}
 		need += prepareResolutionSlack

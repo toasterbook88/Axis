@@ -476,3 +476,18 @@ func TestHandEditedReconciliationFailsJournalValidation(t *testing.T) {
 		}
 	})
 }
+
+// A reconciled record never writes again, so it reserves no resolution room.
+func TestReconciledPrepareReservesNoResolutionRoom(t *testing.T) {
+	open := prepareGrantRecord{Request: Request{Plan: bytes.Repeat([]byte("p"), 8<<10)}}
+	state := journal{GatewayID: strings.Repeat("g", maxReplacementStoreBytes-30<<10),
+		PrepareGrants: map[string]prepareGrantRecord{"open": open}}
+	if err := reservePrepareResolution(state); !errors.Is(err, ErrJournal) {
+		t.Fatalf("open record near the bound: %v", err)
+	}
+	open.Reconciliation = &ReconciledPrepare{Document: []byte("{}"), Signature: []byte("s")}
+	state.PrepareGrants["open"] = open
+	if err := reservePrepareResolution(state); err != nil {
+		t.Fatalf("reconciled record still reserved room: %v", err)
+	}
+}
