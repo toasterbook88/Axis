@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/agent"
 	"github.com/toasterbook88/axis/internal/chat"
+	"github.com/toasterbook88/axis/internal/procutil"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
@@ -66,6 +68,56 @@ func TestAgentCmdRecordsDeniedStep(t *testing.T) {
 	if d := decodeAgentDoc(t, stdout).Data; len(d.PendingApprovals) != 1 || d.PendingApprovals[0].Clears != "interactive approval" {
 		t.Fatalf("pending = %+v", d.PendingApprovals)
 	}
+}
+
+func TestRootAgentSubagentScopeRefusalExitsNine(t *testing.T) {
+	if os.Getenv("AXIS_TEST_SUBAGENT_SCOPE_REFUSAL") == "1" {
+		be := &scriptedBackend{steps: []chat.Message{
+			toolCall("root-spawn", "spawn_subagent", `{
+				"prompt": "handle the delegated task",
+				"objective": "check workspace write availability",
+				"output_format": "one sentence",
+				"sources": "the child tools",
+				"boundary": "leave the workspace unchanged"
+			}`),
+			toolCall("child-write", "write_file", `{"path":"example.txt","content":"example"}`),
+			answer("child answered"),
+			answer("parent answered"),
+		}}
+		loadAgentShellRuntime = func(context.Context) (*runtimectx.Context, error) { return readyRuntime(), nil }
+		agentStartupBackendFn = func(agentStartupBackendParams) (agentStartupBackendResult, error) {
+			return agentStartupBackendResult{ActiveTarget: ModelChoice{Model: "stub:1b"}, Backend: be}, nil
+		}
+		os.Args = []string{"axis", "agent", "-p", "--format", "json", "--autonomy", "default", "delegate"}
+		main()
+		os.Exit(ExitOK)
+	}
+
+	child := procutil.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRootAgentSubagentScopeRefusalExitsNine$")
+	child.Dir = t.TempDir()
+	child.Env = append(os.Environ(), "AXIS_TEST_SUBAGENT_SCOPE_REFUSAL=1", "HOME="+child.Dir, "AXIS_HOME=")
+	var stdout, stderr bytes.Buffer
+	child.Stdout, child.Stderr = &stdout, &stderr
+	err := child.Run()
+	if child.ProcessState == nil {
+		t.Fatalf("start root CLI: %v", err)
+	}
+	doc := decodeAgentDoc(t, stdout.String())
+	// The parent only reaches its answer if the child ran both of its rounds.
+	if doc.Data.FinalText != "parent answered" {
+		t.Fatalf("parent did not finish after delegation: %+v\nstderr:\n%s", doc.Data, stderr.String())
+	}
+	if got := child.ProcessState.ExitCode(); got != ExitErrAgentNeedsInput {
+		t.Fatalf("root CLI exit = %d (%s), want %d (needs_input)", got, doc.Data.Outcome, ExitErrAgentNeedsInput)
+	}
+	if doc.OK || doc.Status != "needs_input" || doc.Data.ExitCode != ExitErrAgentNeedsInput {
+		t.Fatalf("unexpected result: %+v", doc)
+	}
+	pending := doc.Data.PendingApprovals
+	if len(pending) != 1 || pending[0].Tool != "write_file" || pending[0].Clears != "--autonomy full" {
+		t.Fatalf("pending approvals = %+v", pending)
+	}
+	t.Logf("root CLI exit = %d (%s)", child.ProcessState.ExitCode(), doc.Status)
 }
 
 func TestAgentCmdJSONStartupFailureWritesDocument(t *testing.T) {
