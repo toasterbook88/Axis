@@ -30,6 +30,12 @@ Reserve RAM and the exact physical device's VRAM before launch in one canonical 
 
 Managed reservations survive a controller restart and an ordinary heartbeat timeout. The existing heartbeat-reclaim rule remains for ordinary reservations. A managed claim survives ordinary release, repair, stale cleanup and mixed-version writers only when all writers are upgraded or denied write access. Release requires generation authorization, a persisted prohibition on further starts, exact supervisor disable or unload, and verified absence of pending starts, processes and listeners. Observing a process exit during restart backoff cannot discharge a hold. Each supervised invocation checks the current generation permission and hold before launch. If the target is unreachable, preserve the hold and report unknown. Fail closed if the installed runtime cannot distinguish a durable managed claim from an ordinary lease.
 
+Fail closed for unverified identity (maintainer decision, 2026-12-12). While any managed hold exists in the ledger, every grant, ordinary or managed, needs the requested node to prove a canonical stable target identity, and every committed entry must be bound to one. An ordinary grant on a partial node, a node without identity, or a ledger that still carries an unbound entry is refused with the managed-hold error rather than charged to a guessed target. Ordinary grants keep their previous behavior while no managed hold exists. `TestManagedHoldFailsClosedForOrdinaryGrantWithoutVerifiedIdentity` pins both cases.
+
+A managed claim resolves its node by the signed stable target ID. When exactly one current node name proves that ID, the grant is charged to that name even if the plan named the host differently, so a rename inside the plan window does not refuse it. An ID no current node proves is refused. Ordinary requests keep the stale-plan refusal when their node name no longer proves the target they were planned against. Summary, per-node entry reads and `axis reservations doctor` credit each hold to the same name: the one node that currently proves its target, otherwise the name it was granted on.
+
+Taking the preparation journal lock honors the caller's context. A held lock no longer blocks Prepare or ReserveCapacity past their deadline or cancellation.
+
 ### Generation and route proof
 
 Track the following independent state values in an atomic private operation record.
