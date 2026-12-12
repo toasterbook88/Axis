@@ -9,6 +9,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/chzyer/readline v1.5.1
 	github.com/fatih/color v1.19.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
 	github.com/mark3labs/mcp-go v1.7.0
 	github.com/mattn/go-isatty v0.0.24

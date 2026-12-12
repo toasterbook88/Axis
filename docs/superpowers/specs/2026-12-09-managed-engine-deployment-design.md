@@ -14,7 +14,9 @@ Preserve the existing model start, stop, and legacy profile interfaces. Provisio
 
 ### Delivery
 
-The design lands in stages. The first stage verifies the signed approval, writes the first-generation Prepared claim (expected generation 0) and grants the atomic Reserved capacity hold. It schedules no launch. Nothing composes these entry points in production yet, so they stay on the deadcode allowlist. Launch, route mutation and receipts, reconciliation, later generations, and the fenced release or abandonment of a managed hold and of a lapsed first claim come in later stages. Until the release stage lands, a managed hold has no removal path and a deployment ID can be prepared once.
+The design lands in stages. The first stage verifies the signed approval, writes the first-generation Prepared claim (expected generation 0) and grants the atomic Reserved capacity hold. The second stage adds one guarded launch. It journals the launch intent before dispatch, records native acceptance of the deterministic effect in the protected owner's history, starts the Linux systemd user adapter's transient unit and its activation broker, and records a Started receipt from supervisor read-back, without a readiness probe. In this stage a unit accepts one effect, ever, and runs with `Restart=no`: the deployment closes after one accepted effect, including a lost activation. The unit name and the native history key derive from the namespace and deployment ID only, so the later-generations stage must qualify both by generation before a deployment can accept a second effect. The launchd adapter, readiness, route mutation and receipts, restart reconciliation, later generations, and the fenced release or abandonment of a managed hold and of a lapsed first claim come in later stages. Nothing composes these entry points in production yet, so they stay on the deadcode allowlist. Until the release stage lands, a managed hold has no removal path and a deployment ID can be prepared once.
+
+`axis model launch-manifest --plan <file> --target <file>` previews the launch manifest offline for operator review. It reads a saved `axis.engine-plan/v1` plan and a target declaration (stable node ID, UID, supervisor, namespace, bind IP), writes one JSON object with `plan_id`, `plan_sha256`, `manifest_sha256` and `manifest`, and exits 1 on any read or validation error. It starts no process, writes no state, and contacts neither the daemon nor the gateway. The target helper obtains its own trust configuration and never trusts the preview's declaration.
 
 ### Approval and enforcement
 
@@ -79,7 +81,9 @@ Exercise each interruption at the boundary of a persisted operation step.
 
 AXIS already derives legacy argv through `modellife.PlanStartProfile` and can recheck process identity through its generation-bound stop path. The current legacy model-run schema cannot carry the managed profile's slot count, approval and route generation. Reuse compatible validation and observation logic while keeping the managed schema distinct. [Legacy profile planner](https://github.com/toasterbook88/Axis/blob/fff718f/internal/modellife/plan.go) · [Generation-bound stops](https://github.com/toasterbook88/Axis/blob/fff718f/internal/modellife/stop.go)
 
-Use a declared systemd user service for the Linux target and a per-user launchd job for the Metal target. Verify the supervisor identity and exact effective process state independently of the service-start result. The design makes no performance claim. Both adapters need measured restart and rollback receipts. [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [Apple launch agents and daemons](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+Use a transient systemd user unit, created by the protected controller, for the Linux target and a per-user launchd job for the Metal target. Verify the supervisor identity and exact effective process state independently of the service-start result. The design makes no performance claim. Both adapters need measured restart and rollback receipts. [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [Apple launch agents and daemons](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+
+The Linux adapter uses systemd's private D-Bus sockets. It pins the user manager process and corroborates the socket credentials and process identity against the active user service reported by authenticated PID 1. It verifies the user manager's kernel-observed cgroup and root-owned executable before sending D-Bus messages and rechecks that ownership before committing to the user manager's results. The protected controller submits a transient notify unit with literal guard arguments. The native job returned by systemd must match the unit's pending job and invocation before the protected owner can authorize the child. The Go adapter uses a pinned D-Bus implementation and connects directly to both managers. It pins peers with `SO_PEERPIDFD`, so a qualified host runs Linux 6.5 or later; on an older kernel every observation, start and activation fails closed. [systemd D-Bus interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) · [systemd v255 transient command construction](https://github.com/systemd/systemd/blob/v255/src/run/run.c) · [godbus v5.2.4](https://github.com/godbus/dbus/releases/tag/v5.2.4)
 
 ## Review
 
@@ -160,3 +164,111 @@ Questions:
 - Can an ordinary grant on an unverified name overcommit a managed host that lost its identity and was renamed? open: attribution falls back to the node name, so a renamed machine with no identity cannot be matched to its earlier target; the supervisor, kernel and readiness probe remain the enforcement points the spec names.
 
 - Why does deadcode treat the reservation package's managed methods as live? open: not established; it does not affect the allowlisted manageddeploy entry points.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #720 review 1 of 2
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0dfc9c5f0ce49aad8cb7b322f043e7954d96db58
+Head: 4952143710906dd52a1a5380e2446d979468470c
+Date: 2026-12-12
+Verdict: revise
+
+1. Blocker: the deadcode gate failed on removeStaleSocket and pendingJobContext. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: both are allowlisted with the other qualification-only entry points, and `hack/verify-deadcode.sh` passes.
+
+2. Major: Delivery said this stage schedules no launch, and the one-effect and no-restart limits were unrecorded. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: Delivery describes the guarded launch stage, `Restart=no` and the one-effect rule; 0620a5a38267ca9aedbda2c37dbaeddc83ef461d scopes that rule to this stage.
+
+3. Major: the `axis model launch-manifest` preview had no spec text or current-state line. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: Delivery describes its inputs, output fields, exit code and offline scope, and docs/current-state.md lists it.
+
+4. Minor: broker startup unlinked a live broker's socket, and an old broker's Close unlinked its successor's. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: a socket that still accepts is refused, and Close removes the path only while it names its own inode; 0620a5a38267ca9aedbda2c37dbaeddc83ef461d routes the broker through the tested bind and close helpers. TestRemoveStaleSocketRefusesALiveBroker and TestBrokerCloseLeavesASuccessorSocket fail before the fix.
+
+5. Minor: no test covered the dispatch-deadline wait at the queue call site. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: queue calls waitForPendingJob, and TestPendingJobWaitOutlastsTheDefaultBoundInsideTheDeadline fails when the wait ignores the caller's deadline.
+
+6. Minor: AGENTS.md gave a stale direct-dependency count. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: 17.
+
+Questions:
+
+- Can a queued job that never forks hold the target journal lock until DispatchBefore? open: needs the disposable-VM fixture with a job that never forks while a second Prepare runs.
+
+- Does the guard reach READY before TimeoutStartUSec? open: the production guard is not in this stage.
+
+- Do the VM-gated systemd, D-Bus and PID 1 paths pass? open: TestNativeSystemdInDisposableVM, TestProtectedSystemdActivationInDisposableVM and TestProtectedActivationGuardProcess skip outside the disposable VM and were not run.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #720 review 2 of 2
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0dfc9c5f0ce49aad8cb7b322f043e7954d96db58
+Head: 4952143710906dd52a1a5380e2446d979468470c
+Date: 2026-12-12
+Verdict: revise
+
+1. Blocker: the deadcode gate failed on two helpers. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa, as review 1 finding 1.
+
+2. Major: the spec was not updated for the launch stage this diff delivers. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: Delivery names the launch intent, native acceptance, Linux adapter and broker, and Started receipt without readiness, and defers the launchd adapter, readiness, routes, receipts and release. A fresh spec review of that text follows.
+
+3. Minor: the preview subcommand had no spec or current-state entry. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa, as review 1 finding 3.
+
+4. Minor: one-shot activation and journal launch-receipt invariants were untested by the default suite. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa for activation and read-back: TestActivateChildRedeemsAScheduledEffectOnce, TestActivateChildRefusesUnscheduledOrForeignRequests and TestReadJournalRefusesContradictorySupervisorReceipts each fail under the mutations the review named. Declined for the Observe case of a running unit without an activation receipt: Observe opens a live systemd manager with no test seam in this stage, and only TestNativeSystemdInDisposableVM covers it, which was not run here.
+
+5. Minor: removeStaleSocket removed a live broker's socket. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa, as review 1 finding 4.
+
+6. Minor: the AGENTS.md dependency count drifted. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa.
+
+Questions:
+
+- Can a queued job hold the journal and history locks until the approval expires? open: as review 1; needs the VM fixture.
+
+- Does the guard send READY=1 before exec? open: the guard is not in this stage.
+
+- Does checkJournalDirectory refuse darwin's symlinked /var and /tmp? open: CI runs only Linux; needs a darwin run with the journal under a symlinked path.
+
+- Should `launch-manifest` exit with the I/O code for a missing file? open: the spec now states exit 1 for every read or validation error, matching the code.
+
+- Should read-back check Started's PID, IDs and hashes? open: Start already fails closed on a mismatch (launch.go); a read-back check is a later spec decision.
+
+Kind: spec
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #720 review 1 of 2
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0dfc9c5f0ce49aad8cb7b322f043e7954d96db58
+Head: 4952143710906dd52a1a5380e2446d979468470c
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Major: the Linux adapter paragraph's invariants had no test outside the disposable VM. Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: activateChild has hermetic tests with a stub observer for a missing queue receipt, a foreign publisher, a changed device mapping, an unknown effect and a second redemption. The disposable-VM receipt the Acceptance section asks for stays open below.
+
+2. Minor: the spec said both "declared systemd user service" and "transient notify unit". Fixed in aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa: the Linux target uses a transient user unit created by the protected controller.
+
+Questions:
+
+- How is the Linux 6.5 floor enforced for qualification? open: only an operator precondition today; a doctor or helper startup check would settle it.
+
+- Is a disposable-VM receipt recorded for this adapter? open: the VM run was not available in this environment.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #720 re-review of the fixed head
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0dfc9c5f0ce49aad8cb7b322f043e7954d96db58
+Head: aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: the broker's own bind and close path was untested; the successor test built its own listener. Fixed in 0620a5a38267ca9aedbda2c37dbaeddc83ef461d: NewLinuxActivationBroker and Close use bindActivationSocket and closeActivationSocket, and TestBrokerCloseLeavesASuccessorSocket fails when either SetUnlinkOnClose(false) or the inode check is removed.
+
+Questions:
+
+- Does the live-socket probe disturb a running broker's ServeNext loop? open: the probe connects as root and the broker returns ErrChildActivation for it; the composing loop is not in this stage.
+
+- Can two brokers starting together both see a socket as stale? open: needs two root brokers racing in the root-only directory; startup serialization is not in this stage.
+
+Kind: spec
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #720 re-review of the fixed head
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 0dfc9c5f0ce49aad8cb7b322f043e7954d96db58
+Head: aace9a9d6b456fc32e5fc0cf9a3f7c096fca3caa
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: Delivery made one effect per deployment permanent while listing later generations as future work. Fixed in 0620a5a38267ca9aedbda2c37dbaeddc83ef461d: the rule is scoped to this stage, and Delivery says the later-generations stage must qualify the unit name and history key by generation.
+
+Questions:
+
+- Does the later-generations stage need a new native history format? open: that stage is not in this PR.

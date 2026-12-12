@@ -62,10 +62,12 @@ type Prepared struct {
 }
 
 type preparedRecord struct {
-	Receipt             Prepared `json:"receipt"`
-	Request             Request  `json:"request"`
-	ReservationIntentID string   `json:"reservation_intent_id,omitempty"`
-	ReservationID       string   `json:"reservation_id,omitempty"`
+	Receipt             Prepared    `json:"receipt"`
+	Request             Request     `json:"request"`
+	ReservationIntentID string      `json:"reservation_intent_id,omitempty"`
+	ReservationID       string      `json:"reservation_id,omitempty"`
+	LaunchIntentID      string      `json:"launch_intent_id,omitempty"`
+	Started             *Invocation `json:"started,omitempty"`
 }
 
 type journal struct {
@@ -89,7 +91,7 @@ func NewPreparer(directory string, target Target, gatewayID string, operator ed2
 	if !cleanAbsolute(directory) || directory == string(filepath.Separator) {
 		return nil, fmt.Errorf("%w: journal directory must be an absolute private path", ErrJournal)
 	}
-	if err := checkPrivate(directory, true, false); err != nil {
+	if err := checkJournalDirectory(directory); err != nil {
 		return nil, err
 	}
 	return &Preparer{path: filepath.Join(directory, "operations.json"), target: target, gatewayID: gatewayID,
@@ -177,7 +179,7 @@ func (p *Preparer) lockJournal(ctx context.Context) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := checkPrivate(filepath.Dir(p.path), true, false); err != nil {
+	if err := checkJournalDirectory(filepath.Dir(p.path)); err != nil {
 		return nil, err
 	}
 	if err := checkPrivate(p.path+".lock", false, true); err != nil {
@@ -252,12 +254,20 @@ func (p *Preparer) readJournal() (journal, error) {
 			(record.ReservationID != "" && (record.ReservationID != reservationID || record.ReservationIntentID != reservationID)) {
 			return state, fmt.Errorf("%w: contradictory reservation effect receipt", ErrJournal)
 		}
+		if record.LaunchIntentID != "" && (record.ReservationID == "" || record.LaunchIntentID != launchKey(d, r).EffectID) ||
+			(record.Started != nil && (record.LaunchIntentID == "" || record.Started.Key != launchKey(d, r))) {
+			return state, fmt.Errorf("%w: contradictory supervisor effect receipt", ErrJournal)
+		}
 		deployments[r.DeploymentID] = true
 	}
 	return state, nil
 }
 
 func checkPrivate(path string, directory, allowMissing bool) error {
+	return checkPrivateOwner(path, uint32(os.Geteuid()), directory, allowMissing)
+}
+
+func checkPrivateOwner(path string, uid uint32, directory, allowMissing bool) error {
 	info, err := os.Lstat(path)
 	if allowMissing && errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -266,9 +276,18 @@ func checkPrivate(path string, directory, allowMissing bool) error {
 		return fmt.Errorf("%w: %w", ErrJournal, err)
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(owner.Uid) != os.Geteuid() || info.Mode().Perm()&0o077 != 0 ||
+	if !ok || owner.Uid != uid || info.Mode().Perm()&0o077 != 0 ||
 		(directory && !info.IsDir()) || (!directory && (!info.Mode().IsRegular() || owner.Nlink != 1)) {
 		return fmt.Errorf("%w: state path is not private, owned and of the expected type", ErrJournal)
 	}
 	return nil
+}
+
+func checkJournalDirectory(directory string) error {
+	dir, err := openProtectedPath(directory, uint32(os.Geteuid()), true)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrJournal, err)
+	}
+	defer dir.Close()
+	return checkPrivate(directory, true, false)
 }

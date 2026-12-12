@@ -2,9 +2,7 @@ package facts
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"runtime"
 	"strconv"
 	"strings"
@@ -294,24 +292,9 @@ func nvidiaSMIIndexedGPU(identity *models.NodeIdentity, parts []string) (models.
 		gpu.VRAMFreeMeasured = true
 	}
 	if len(parts) == 5 && identity != nil {
-		gpu.DeviceFingerprint = nvidiaFingerprint(identity.StableID, parts[4])
+		gpu.DeviceFingerprint = models.NVIDIADeviceFingerprint(identity.StableID, parts[4])
 	}
 	return gpu, true
-}
-
-// Hash the UUID with the node identity before retaining the observation.
-func nvidiaFingerprint(nodeID, uuid string) string {
-	nodeID = models.NormalizeStableID(nodeID)
-	uuid = strings.ToLower(strings.TrimSpace(uuid))
-	if nodeID == "" || !strings.HasPrefix(uuid, "gpu-") || len(uuid) != 40 ||
-		uuid[12] != '-' || uuid[17] != '-' || uuid[22] != '-' || uuid[27] != '-' {
-		return ""
-	}
-	if decoded, err := hex.DecodeString(strings.ReplaceAll(uuid[4:], "-", "")); err != nil || len(decoded) != 16 {
-		return ""
-	}
-	sum := sha256.Sum256([]byte("axis.nvidia-gpu/v1\x00" + nodeID + "\x00" + uuid))
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func localGPUsLspci(ctx context.Context) []models.GPUInfo {
