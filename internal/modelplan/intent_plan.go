@@ -76,10 +76,54 @@ type EngineSelection struct {
 }
 
 type evaluatedProfile struct {
-	candidate  EngineCandidate
-	selection  EngineSelection
-	capturedAt time.Time
-	current    bool
+	candidate   EngineCandidate
+	selection   EngineSelection
+	capturedAt  time.Time
+	current     bool
+	receipt     ProfileReceipt
+	nodes       []models.NodeFacts
+	deviceLimit *int64
+}
+
+// worstMeasurement is the conservative current evidence for one launch.
+// Peaks use the higher figure. Performance uses the higher time to first
+// token and the lower decode rate, judged separately.
+type worstMeasurement struct {
+	peakRAM, peakVRAM, kv, scratch int64
+	peaksSet                       bool
+	ttft, decode                   int64
+	protocol                       string
+	perfSet                        bool
+}
+
+func (w *worstMeasurement) fold(r ProfileReceipt, protocol string) {
+	if !w.peaksSet {
+		w.peakRAM, w.peakVRAM, w.kv, w.scratch = r.PeakRAMMB, r.PeakVRAMMB, r.KVCacheMB, r.RuntimeScratchMB
+		w.peaksSet = true
+	} else {
+		w.peakRAM = max(w.peakRAM, r.PeakRAMMB)
+		w.peakVRAM = max(w.peakVRAM, r.PeakVRAMMB)
+		w.kv = max(w.kv, r.KVCacheMB)
+		w.scratch = max(w.scratch, r.RuntimeScratchMB)
+	}
+	stats := r.Performance
+	if stats == nil {
+		return
+	}
+	if !w.perfSet {
+		w.ttft = stats.TTFTMS
+		w.decode = stats.DecodeTokensPerSec
+		w.protocol = stats.BenchmarkProtocolSHA256
+		w.perfSet = true
+	} else {
+		w.ttft = max(w.ttft, stats.TTFTMS)
+		if stats.DecodeTokensPerSec < w.decode {
+			w.decode = stats.DecodeTokensPerSec
+		}
+	}
+	if stats.BenchmarkProtocolSHA256 != protocol {
+		w.protocol = stats.BenchmarkProtocolSHA256
+	}
 }
 
 // PlanEngine selects one artifact, engine, node, and typed launch profile from
@@ -129,11 +173,19 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	}
 	deviceLimits := currentDeviceLimits(evidence.Receipts, nodes, effective, approved, now)
 	byKey := make(map[string]evaluatedProfile)
-	// Conflicts are found per launch configuration. The profile label and the
-	// receipt timestamps are not part of the outcome. Only a current receipt
-	// can refuse its launch; an expired receipt cannot.
+	// A current receipt refuses its launch only when current receipts disagree
+	// on failure or on capabilities. Measured numbers are not a conflict. Free
+	// VRAM keeps the lower reading taken by currentDeviceLimits. The surviving
+	// receipt is qualified again with the higher peaks and the worse
+	// performance figures. An expired receipt or an old policy digest is not
+	// current evidence.
 	settingsOf := make(map[string]string)
-	outcomes := make(map[string]string)
+	type currentLaunch struct {
+		failed bool
+		caps   string
+	}
+	launches := make(map[string]currentLaunch)
+	worstOf := make(map[string]worstMeasurement)
 	conflicted := make(map[string]bool)
 	for _, receipt := range evidence.Receipts {
 		observed := nodes[receipt.NodeID]
@@ -151,18 +203,26 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 			return EnginePlan{}, err
 		}
 		evaluated.capturedAt = receipt.CapturedAt
-		evaluated.current = receiptIsCurrent(receipt, effective, now)
+		evaluated.current = receiptIsCurrent(receipt, effective, approved, now)
+		evaluated.receipt = receipt
+		evaluated.nodes = observed
+		evaluated.deviceLimit = deviceLimit
 		key := evaluated.candidate.Key
-		settings, outcome, err := launchSettingsFingerprint(receipt)
+		settings, _, err := launchSettingsFingerprint(receipt)
 		if err != nil {
 			return EnginePlan{}, fmt.Errorf("%w: fingerprint receipt: %v", ErrInvalidIntent, err)
 		}
 		settingsOf[key] = settings
 		if evaluated.current {
-			if seen, ok := outcomes[settings]; ok && seen != outcome {
+			caps := strings.Join(sortedIntentSet(receipt.Capabilities), "\x00")
+			if prev, seen := launches[settings]; seen && (prev.failed != receipt.Failed || prev.caps != caps) {
 				conflicted[settings] = true
+			} else if !seen {
+				launches[settings] = currentLaunch{failed: receipt.Failed, caps: caps}
 			}
-			outcomes[settings] = outcome
+			bound := worstOf[settings]
+			bound.fold(receipt, effective.BenchmarkProtocolSHA256)
+			worstOf[settings] = bound
 		}
 		if previous, exists := byKey[key]; exists && !preferEvaluated(evaluated, previous) {
 			continue
@@ -170,11 +230,19 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 		byKey[key] = evaluated
 	}
 	for key, evaluated := range byKey {
-		if conflicted[settingsOf[key]] {
+		settings := settingsOf[key]
+		if conflicted[settings] {
 			evaluated.candidate.Status = engineRefused
 			evaluated.candidate.Reason = "conflicting evidence for one launch configuration"
 			byKey[key] = evaluated
+			continue
 		}
+		worst, ok := worstOf[settings]
+		if !ok || !evaluated.current {
+			continue
+		}
+		applyWorstCurrentMeasurement(&evaluated, worst, intent, pub.Ledger.Admission, effective, approved, now)
+		byKey[key] = evaluated
 	}
 	ordered := make([]evaluatedProfile, 0, len(byKey))
 	for _, evaluated := range byKey {
@@ -272,9 +340,9 @@ func fingerprintProfile(receipt ProfileReceipt) (string, string, error) {
 	return key, observed, err
 }
 
-// launchSettingsFingerprint identifies a receipt's launch configuration and
-// its recorded outcome. The profile label, capture time, expiry, and device
-// observation time are removed. Those fields are not conflicting evidence.
+// launchSettingsFingerprint identifies a receipt's launch configuration.
+// The second result is the receipt hash with the profile label and the
+// receipt's own timestamps removed. Conflict does not use that hash.
 func launchSettingsFingerprint(receipt ProfileReceipt) (string, string, error) {
 	receipt.Profile.ID = ""
 	receipt.CapturedAt = time.Time{}
@@ -287,9 +355,32 @@ func launchSettingsFingerprint(receipt ProfileReceipt) (string, string, error) {
 	return fingerprintProfile(receipt)
 }
 
-func receiptIsCurrent(r ProfileReceipt, policy EnginePolicy, now time.Time) bool {
+func receiptIsCurrent(r ProfileReceipt, policy EnginePolicy, approved string, now time.Time) bool {
 	maxAge := time.Duration(policy.ReceiptMaxAgeSeconds) * time.Second
-	return !now.After(r.ExpiresAt) && now.Sub(r.CapturedAt) <= maxAge
+	return r.PolicyDigest == approved && !now.After(r.ExpiresAt) && now.Sub(r.CapturedAt) <= maxAge
+}
+
+func applyWorstCurrentMeasurement(evaluated *evaluatedProfile, worst worstMeasurement, intent Intent, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time) {
+	receipt := evaluated.receipt
+	receipt.PeakRAMMB = worst.peakRAM
+	receipt.PeakVRAMMB = worst.peakVRAM
+	receipt.KVCacheMB = worst.kv
+	receipt.RuntimeScratchMB = worst.scratch
+	q := &evaluated.candidate.Qualification
+	q.PeakRAMMB = worst.peakRAM
+	q.PeakVRAMMB = worst.peakVRAM
+	q.KVCacheMB = worst.kv
+	q.RuntimeScratchMB = worst.scratch
+	if worst.perfSet {
+		perf := &ProfilePerformance{
+			BenchmarkProtocolSHA256: worst.protocol,
+			TTFTMS:                  worst.ttft,
+			DecodeTokensPerSec:      worst.decode,
+		}
+		receipt.Performance = perf
+		q.Performance = perf
+	}
+	evaluated.candidate.Status, evaluated.candidate.Reason = qualifyProfile(&evaluated.candidate, receipt, intent, evaluated.nodes, admission, policy, approved, now, evaluated.deviceLimit)
 }
 
 // preferEvaluated keeps a current receipt ahead of an expired one, then the

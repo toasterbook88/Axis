@@ -318,6 +318,140 @@ func TestPlanEngineTimeOnlyRefreshIsNotAConflict(t *testing.T) {
 	}
 }
 
+// Two current benchmarks of one launch are not a conflict. The higher time to
+// first token and the lower decode rate are judged separately, including when
+// they come from different receipts.
+func TestPlanEngineUsesWorseCurrentPerformanceSeparately(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	laterPerf := *e.Receipts[cuda].Performance
+	laterPerf.DecodeTokensPerSec = 10
+	later.Performance = &laterPerf
+	olderPerf := *e.Receipts[cuda].Performance
+	olderPerf.TTFTMS = 800
+	e.Receipts[cuda].Performance = &olderPerf
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineRefused || got.Reason != "measured performance does not meet operator thresholds" {
+		t.Fatalf("worse performance must refuse the launch: %+v, %v", got, err)
+	}
+	if got.Qualification.Performance == nil || got.Qualification.Performance.TTFTMS != 800 || got.Qualification.Performance.DecodeTokensPerSec != 10 {
+		t.Fatalf("want TTFT 800 and decode 10, got %+v", got.Qualification.Performance)
+	}
+	requireNoConflict(t, plan)
+}
+
+// The lower free-VRAM reading counts even when the newer receipt measured more.
+func TestPlanEngineKeepsLowerCurrentFreeVRAM(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	olderDevice := *e.Receipts[cuda].Device
+	olderDevice.FreeMB = new(int64(1000))
+	e.Receipts[cuda].Device = &olderDevice
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineRefused || got.Reason != "committed device capacity cannot meet peak memory and policy headroom" {
+		t.Fatalf("lower free VRAM must bind the newer receipt: %+v, %v", got, err)
+	}
+	requireNoConflict(t, plan)
+}
+
+// The higher current peak is the one that has to fit.
+func TestPlanEngineUsesHigherCurrentPeak(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	e.Receipts[cuda].PeakRAMMB = 30000
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineRefused || got.Reason != "committed host capacity cannot meet peak memory and policy headroom" || got.Qualification.PeakRAMMB != 30000 {
+		t.Fatalf("higher peak must bind the newer receipt: %+v, %v", got, err)
+	}
+	requireNoConflict(t, plan)
+}
+
+func TestPlanEngineCapabilityDisagreementStillConflicts(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	other := e.Receipts[cuda]
+	other.ID = "receipt-cuda-caps"
+	other.CapturedAt = now
+	other.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	other.Device = &device
+	other.Capabilities = append(append([]string{}, other.Capabilities...), "embeddings")
+	e.Receipts = append(e.Receipts, other)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, other.ID)
+	if err != nil || got.Status != engineRefused || !strings.Contains(got.Reason, "conflicting") || plan.Selected == nil || plan.Selected.Profile.Accelerator != models.AcceleratorMetal {
+		t.Fatalf("capability disagreement must refuse only that launch: selected=%+v candidate=%+v err=%v", plan.Selected, got, err)
+	}
+}
+
+func TestPlanEngineOldPolicyCannotRefuseFreshReceipt(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	stale := e.Receipts[cuda]
+	stale.ID = "receipt-cuda-old-policy"
+	stale.PolicyDigest = fixtureDigest("9")
+	stale.Failed = true
+	stale.CapturedAt = now
+	stale.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	stale.Device = &device
+	e.Receipts = append(e.Receipts, stale)
+	plan, err := PlanEngine(i, e, s, now)
+	if err != nil || plan.Selected == nil || plan.Selected.ReceiptID != "receipt-cuda" {
+		t.Fatalf("old policy must not refuse the fresh receipt: %+v, %v", plan.Selected, err)
+	}
+	requireNoConflict(t, plan)
+}
+
+func candidateByID(t *testing.T, plan EnginePlan, id string) EngineCandidate {
+	t.Helper()
+	for _, c := range plan.Candidates {
+		if c.ReceiptID == id {
+			return c
+		}
+	}
+	t.Fatalf("no candidate for receipt %s in %+v", id, plan.Candidates)
+	return EngineCandidate{}
+}
+
+func requireNoConflict(t *testing.T, plan EnginePlan) {
+	t.Helper()
+	for _, c := range plan.Candidates {
+		if strings.Contains(c.Reason, "conflicting") {
+			t.Fatalf("measured numbers refused the launch: %+v", c)
+		}
+	}
+}
+
 func TestPlanEngineRequiresUnambiguousArtifactAndCUDAFacts(t *testing.T) {
 	for _, mutate := range []struct {
 		name  string
