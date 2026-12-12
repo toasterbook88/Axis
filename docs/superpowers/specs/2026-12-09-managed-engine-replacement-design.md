@@ -172,3 +172,51 @@ Date: 2026-12-09
 Verdict: approve-with-changes
 
 1. Missing fixing commit references. Fixed in 4a3c8e31d1b76b52261c542dd2941233680cda4e.
+
+Kind: diff
+Reviewer: fresh-context subagent (store, migration and claims)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: fc9bd8befaf4d6bff3dad4d0ab00f38ba06738be
+Head: cae1ac128983df33ff5127f175c5c09580523e1c (before the rebase onto 15404b4; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. The deadcode gate failed on the waitForLock helper the rebase introduced. Fixed in c703b26905b967c12eabf8a13dec8abe4d91f21b.
+
+Questions:
+- Should an exact replay outlive a released hold? open: after a separately authorized hold release, a replay of an already-claimed intent returns ErrConflict because checkRetained runs before the replay branch; hold release with a pending replacement is deferred, so the change that adds it decides.
+- Does CheckFirstReplacement imply claimability? open: on active v2 stores it does not consult the claims index, so no later caller may treat its success as claimability.
+
+Kind: diff
+Reviewer: fresh-context subagent (receipt slots, apply replies, locks)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: fc9bd8befaf4d6bff3dad4d0ab00f38ba06738be
+Head: cae1ac128983df33ff5127f175c5c09580523e1c (before the rebase onto 15404b4; the diff is unchanged)
+Date: 2026-12-12
+Verdict: revise
+
+1. After a failed fsync, a retry or a fresh read acknowledged a receipt that was still only in the page cache and was gone after eviction. Fixed in c703b26905b967c12eabf8a13dec8abe4d91f21b and d06406f3747717e6a686b8af9e801c6eb2da0045.
+2. The deadcode gate failed on waitForLock. Fixed in c703b26905b967c12eabf8a13dec8abe4d91f21b.
+3. LockOpenedFileContext ignored an already-ended context. Fixed in c703b26905b967c12eabf8a13dec8abe4d91f21b.
+
+Questions:
+- Can a reader without the payload recover a valid first bank whose second bank is empty? open: it stays ambiguous; the deferred recovery caller settles it.
+- Does an unsealed expired reservation block a different decision? open: its pending record remains, so a different decision for the same native effect ID meets ErrJournal; confirm the claim store forbids that decision.
+- Is the arena size bound acceptable on small nodes? open: it grows 768 KiB per signed alias, bounded by maxApproval.
+
+Kind: diff
+Reviewer: fresh-context subagent (durability fix re-review)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: cae1ac128983df33ff5127f175c5c09580523e1c
+Head: 1089474b373495e4e38eeaf1be6f404de7a64292 (before the rebase onto 15404b4; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. The changed short-write test claimed a direct write cannot tear a bank, which is false for a block-aligned limit. Fixed in d06406f3747717e6a686b8af9e801c6eb2da0045.
+2. No test failed when the bank descriptor lost O_DIRECT or O_DSYNC. Fixed in d06406f3747717e6a686b8af9e801c6eb2da0045 (flag assertion; a privileged fault-injection test remains a follow-up).
+3. Slot tests failed instead of skipping where the temporary filesystem lacks direct I/O, such as tmpfs before Linux 6.6. Fixed in d06406f3747717e6a686b8af9e801c6eb2da0045.
+
+Questions:
+- Does a data=journal mount defeat the uncached banks? open: ext4 falls back to buffered I/O for O_DIRECT on such a mount; receiptBacking could refuse it from /proc/self/mountinfo.
+- Does the fix hold under a real writeback failure? verified: a loop ext4 over a full tmpfs with the arena extent punched reproduces the loss at cae1ac128983df33ff5127f175c5c09580523e1c and fails closed at this head before and after drop_caches.
+- Can the reopen through /proc/self/fd fail for a legitimate holder? open: it checks access on the inode, so no later change may pass arena descriptors across users or into a sandbox without /proc.
