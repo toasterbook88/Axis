@@ -156,3 +156,33 @@ Questions:
 - None raised. verified: the reply's QUESTIONS section reads none.
 
 Note: The single finding (F1, minor: meminfo refusal cases did not lock the strict parser) duplicates diff review A's F1 and was already fixed in 7e29c796. Both meminfo cases now assert "meminfo lacks MemTotal or MemAvailable", the missing-MemAvailable fixture carries MemFree 12288000 kB so a fallback would be granted, and a missing-MemTotal case was added. A MemFree-fallback mutation run against 7e29c796 fails the tests.
+
+Kind: diff
+Reviewer: fresh-context subagent A (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 41279eb7cfff7ceae58afca9379b47138ecfe11d
+Head: e434ae7d3878427fc4a9af3640d5a6cee943fb6a (before the rebase onto d24ad5c; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+Questions:
+- Should an nvidia-smi warning line on stdout refuse every claim? open: it fails closed, unlike the facts collector's filtering, and settling it needs captured output from a host in that driver state.
+- Should a vm_stat failure also block setting the Darwin ledger total? open: it fails closed, and the pre-review noted the same coupling.
+- Does the Darwin identity probe honour the two-second probe deadline? open: settling it needs a read of the identity code on a Darwin host.
+- Should grantLimits charge a new claim against measured free alone once resident holds can be told apart? open: that needs resident-hold tracking, which this stack does not have.
+
+Note: F1 (major: measured free memory is already net of resident engines and grantLimits subtracts committed holds again) Declined: grantLimits is existing merged code, and the double charge only over-refuses. The authority cannot tell a resident hold from a granted hold that is not yet loaded, and charging a new claim against measured free alone would let two unloaded holds share the same memory. The Design section now states that measured free is charged net of every committed hold. F2 (minor) fixed in ae42daf: the constructor refuses a max age that overflows a duration, with a test. F3 (minor) fixed in ae42daf: the ledger returns an admission error that already wraps ErrManagedHold unchanged, and the refusal test asserts the prefix appears once.
+
+Kind: diff
+Reviewer: fresh-context subagent B (standard review prompt)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 41279eb7cfff7ceae58afca9379b47138ecfe11d
+Head: e434ae7d3878427fc4a9af3640d5a6cee943fb6a (before the rebase onto d24ad5c; the diff is unchanged)
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+Questions:
+- Should the constructor bound the max age above, as planning does? verified: diff review A raised the same point as its F2, fixed in ae42daf.
+- Should the Unused-code gate text name the five unexported helpers? verified: deadcode reports them and none are stale; the allowlist rationale covers them.
+
+Note: F1 (minor) fixed in ae42daf: a refusal case strips the trailing period from a vm_stat count and expects "vm_stat page count is malformed". F2 (minor) fixed in ae42daf: a modelplan test asserts PolicyDigest equals the approved digest PlanEngine stamps.
