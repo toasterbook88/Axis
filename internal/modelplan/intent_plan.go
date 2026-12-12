@@ -87,13 +87,15 @@ type evaluatedProfile struct {
 
 // worstMeasurement is the conservative current evidence for one launch.
 // Peaks use the higher figure. Performance uses the higher time to first
-// token and the lower decode rate, judged separately.
+// token and the lower decode rate, judged separately. One current receipt
+// with no benchmark leaves the launch unmeasured.
 type worstMeasurement struct {
 	peakRAM, peakVRAM, kv, scratch int64
 	peaksSet                       bool
 	ttft, decode                   int64
 	protocol                       string
 	perfSet                        bool
+	perfMissing                    bool
 }
 
 func (w *worstMeasurement) fold(r ProfileReceipt, protocol string) {
@@ -108,6 +110,7 @@ func (w *worstMeasurement) fold(r ProfileReceipt, protocol string) {
 	}
 	stats := r.Performance
 	if stats == nil {
+		w.perfMissing = true
 		return
 	}
 	if !w.perfSet {
@@ -371,7 +374,10 @@ func applyWorstCurrentMeasurement(evaluated *evaluatedProfile, worst worstMeasur
 	q.PeakVRAMMB = worst.peakVRAM
 	q.KVCacheMB = worst.kv
 	q.RuntimeScratchMB = worst.scratch
-	if worst.perfSet {
+	if worst.perfMissing {
+		receipt.Performance = nil
+		q.Performance = nil
+	} else if worst.perfSet {
 		perf := &ProfilePerformance{
 			BenchmarkProtocolSHA256: worst.protocol,
 			TTFTMS:                  worst.ttft,
@@ -579,10 +585,7 @@ func occupiedIntentPort(node models.NodeFacts, port int) bool {
 		return true
 	}
 	endpoints := node.LocalEndpoints
-	return endpoints != nil &&
-		(slices.ContainsFunc(endpoints.Confirmed, func(ep models.LocalEndpoint) bool { return ep.Port == port }) ||
-			slices.ContainsFunc(endpoints.Candidates, func(ep models.LocalEndpointCandidate) bool { return ep.Port == port }) ||
-			slices.Contains(endpoints.SkippedReserved, port))
+	return endpoints != nil && slices.ContainsFunc(endpoints.Confirmed, func(ep models.LocalEndpoint) bool { return ep.Port == port })
 }
 
 type intentDeviceKey struct{ nodeID, fingerprint string }

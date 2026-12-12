@@ -349,6 +349,28 @@ func TestPlanEngineUsesWorseCurrentPerformanceSeparately(t *testing.T) {
 	requireNoConflict(t, plan)
 }
 
+// A current receipt that omitted the benchmark keeps the launch unmeasured,
+// even when an older current receipt for the same launch has a passing one.
+func TestPlanEngineMissingCurrentBenchmarkStaysCanary(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	later.Performance = nil
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	got := candidateByID(t, plan, later.ID)
+	if err != nil || got.Status != engineCanary || got.Reason != "comparable performance measurement is required before production apply" || got.Qualification.Performance != nil {
+		t.Fatalf("missing benchmark must stay canary: %+v, %v", got, err)
+	}
+	requireNoConflict(t, plan)
+}
+
 // The lower free-VRAM reading counts even when the newer receipt measured more.
 func TestPlanEngineKeepsLowerCurrentFreeVRAM(t *testing.T) {
 	i, e, s, now := enginePlanFixture(t)

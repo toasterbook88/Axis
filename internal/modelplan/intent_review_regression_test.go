@@ -8,6 +8,27 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestIntentUnnamedAndReservedPortsStayUnchecked(t *testing.T) {
+	for _, endpoints := range []*models.LocalEndpoints{
+		{Candidates: []models.LocalEndpointCandidate{{Port: 8080, Reason: "no-model"}}},
+		{SkippedReserved: []int{8080}},
+	} {
+		intent, evidence, snapshot, now := enginePlanFixture(t)
+		snapshot.Nodes[0].LocalEndpoints = endpoints
+		plan, err := PlanEngine(intent, evidence, snapshot, now)
+		if err != nil || plan.Selected == nil || plan.Selected.ReceiptID != "receipt-cuda" {
+			t.Fatalf("unchecked port observation refused the launch: selected=%+v err=%v", plan.Selected, err)
+		}
+	}
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	snapshot.Nodes[0].LocalEndpoints = &models.LocalEndpoints{Confirmed: []models.LocalEndpoint{{Port: 8080}}}
+	plan, err := PlanEngine(intent, evidence, snapshot, now)
+	got := candidateByID(t, plan, "receipt-cuda")
+	if err != nil || got.Status != engineRefused || got.Reason != "listener port is occupied" {
+		t.Fatalf("confirmed listener must refuse the launch: %+v, %v", got, err)
+	}
+}
+
 func TestIntentRefusesKnownOllamaListener(t *testing.T) {
 	intent, evidence, snapshot, now := enginePlanFixture(t)
 	evidence.Receipts = evidence.Receipts[:1]
