@@ -34,6 +34,22 @@ func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
 	}
 }
 
+func TestReservationOverlayChargesAmbiguousTargetOnEntryNodeOnly(t *testing.T) {
+	a, b := baseNode("node-a", 8192), baseNode("node-b", 8192)
+	for _, node := range []*models.NodeFacts{&a, &b} {
+		node.ReservationTargetID = "target-a"
+		node.Identity = &models.NodeIdentity{StableID: "target-a"}
+	}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
+		ID: "hold", Node: "node-a", TargetStableID: "target-a", RAMMB: 4096,
+	}}, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[1].RAMReservedMB != 0 || snap.Summary.TotalReservedMB != 4096 {
+		t.Fatalf("ambiguous target hold was not kept on its node: a=%d b=%d total=%d",
+			snap.Nodes[0].RAMReservedMB, snap.Nodes[1].RAMReservedMB, snap.Summary.TotalReservedMB)
+	}
+}
+
 func TestReservationOverlayKeepsManagedChargeOnPhysicalTargetWithoutParentCredit(t *testing.T) {
 	t.Setenv("AXIS_EXECUTION_PARENT_ID", "parent-operation")
 	old := baseNode("renamed", 8192)

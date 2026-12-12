@@ -140,23 +140,26 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 	reservedByNode := make(map[string]int64)
 	reservedByTarget := make(map[string]int64)
 	adjustedNode, adjustedTarget := make(map[string]bool), make(map[string]bool)
-	verifiedTarget := make(map[string]bool)
+	// Count the nodes that prove each target. A target proved by more than
+	// one node, such as a cloned host, is ambiguous, so its holds stay on the
+	// node that took them rather than charging every claimant.
+	provers := make(map[string]int)
 	for i := range snap.Nodes {
 		node := &snap.Nodes[i]
 		if node.Identity == nil || node.ReservationTargetID == "" {
 			continue
 		}
 		if node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
-			verifiedTarget[node.ReservationTargetID] = true
+			provers[node.ReservationTargetID]++
 		}
 	}
 	parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
 	for _, entry := range entries {
 		pool, adjusted, key := reservedByNode, adjustedNode, entry.Node
-		// A target-bound hold follows the node that proves that target. When
-		// no node does, keep the charge on the entry's node. Dropping it
-		// publishes that RAM as free.
-		if entry.TargetStableID != "" && verifiedTarget[entry.TargetStableID] {
+		// A target-bound hold follows the one node that proves that target.
+		// When no node or more than one node does, keep the charge on the
+		// entry's node. Dropping it publishes that RAM as free.
+		if entry.TargetStableID != "" && provers[entry.TargetStableID] == 1 {
 			pool, adjusted, key = reservedByTarget, adjustedTarget, entry.TargetStableID
 		}
 		if ledgerAvailable && parentID != "" && !adjusted[key] && entry.Managed == (reservation.ManagedHold{}) &&

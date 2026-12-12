@@ -69,6 +69,7 @@ internal/ui/spinner.go Stop
 internal/ui/spinner.go animate
 internal/ui/spinner.go spinnerCapable
 internal/ui/table.go RowCount
+internal/persist/lock.go LockFileContext # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/approval.go artifactInVolume # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/approval.go cleanAbsolute # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/approval.go digest # qualification-only until the managed target service composes it (later PR in this stack)
