@@ -63,35 +63,50 @@ func NewLinuxActivationBroker(socketPath string, preparer *Preparer, observer *L
 		return nil, fmt.Errorf("%w: installed guard: %w", ErrChildActivation, err)
 	}
 	_ = file.Close()
-	if err := removeStaleSocket(socketPath, 0); err != nil {
-		return nil, err
-	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	listener, bound, err := bindActivationSocket(socketPath, 0)
 	if err != nil {
 		return nil, err
 	}
-	// Close removes the path only while it is still this listener's socket,
-	// so a broker that closes after a successor bound does not orphan it.
-	listener.SetUnlinkOnClose(false)
-	var bound unix.Stat_t
-	if err := unix.Lstat(socketPath, &bound); err != nil {
-		_ = listener.Close()
-		return nil, err
-	}
+	broker := &LinuxActivationBroker{listener: listener, path: socketPath, bound: bound, preparer: preparer, observer: observer, guard: guard, inputs: inputs}
 	if err := os.Chown(socketPath, 0, int(observer.payloadGID)); err != nil {
-		_ = listener.Close()
+		_ = broker.Close()
 		return nil, err
 	}
 	if err := os.Chmod(socketPath, 0o660); err != nil {
-		_ = listener.Close()
+		_ = broker.Close()
 		return nil, err
 	}
-	return &LinuxActivationBroker{listener: listener, path: socketPath, bound: bound, preparer: preparer, observer: observer, guard: guard, inputs: inputs}, nil
+	return broker, nil
 }
 
 func (b *LinuxActivationBroker) Close() error {
-	err := b.listener.Close()
-	unlinkIfSameSocket(b.path, b.bound)
+	return closeActivationSocket(b.listener, b.path, b.bound)
+}
+
+// bindActivationSocket clears a stale socket owned by owner, binds path, and
+// records the bound inode. The listener does not unlink on Close: the path is
+// removed by closeActivationSocket only while it is still this socket, so a
+// broker that closes after a successor bound does not orphan it.
+func bindActivationSocket(path string, owner uint32) (*net.UnixListener, unix.Stat_t, error) {
+	var bound unix.Stat_t
+	if err := removeStaleSocket(path, owner); err != nil {
+		return nil, bound, err
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, bound, err
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := unix.Lstat(path, &bound); err != nil {
+		_ = listener.Close()
+		return nil, bound, err
+	}
+	return listener, bound, nil
+}
+
+func closeActivationSocket(listener *net.UnixListener, path string, bound unix.Stat_t) error {
+	err := listener.Close()
+	unlinkIfSameSocket(path, bound)
 	return err
 }
 

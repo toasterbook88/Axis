@@ -84,38 +84,34 @@ func TestRemoveStaleSocketRefusesALiveBroker(t *testing.T) {
 }
 
 // An old broker that closes after a successor bound the path must leave the
-// successor's socket in place.
+// successor's socket in place, and a broker closing last removes its own.
 func TestBrokerCloseLeavesASuccessorSocket(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "activation.sock")
-	old, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	owner := uint32(os.Geteuid())
+	old, oldBound, err := bindActivationSocket(path, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old.SetUnlinkOnClose(false)
-	var oldBound unix.Stat_t
-	if err := unix.Lstat(path, &oldBound); err != nil {
-		t.Fatal(err)
-	}
+	// The old broker's socket stays live, so only an unlink lets a successor
+	// bind, as when an operator removes the path by hand.
 	if err := unix.Unlink(path); err != nil {
 		t.Fatal(err)
 	}
-	successor, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	successor, successorBound, err := bindActivationSocket(path, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer successor.Close()
-	_ = old.Close()
-	unlinkIfSameSocket(path, oldBound)
+	if err := closeActivationSocket(old, path, oldBound); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := net.Dial("unix", path)
 	if err != nil {
 		t.Fatalf("successor became unreachable after the old broker closed: %v", err)
 	}
 	_ = conn.Close()
-	var successorBound unix.Stat_t
-	if err := unix.Lstat(path, &successorBound); err != nil {
+	if err := closeActivationSocket(successor, path, successorBound); err != nil {
 		t.Fatal(err)
 	}
-	unlinkIfSameSocket(path, successorBound)
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("own socket was not removed on close: %v", err)
 	}

@@ -80,6 +80,8 @@ internal/manageddeploy/activation_linux.go observeGuard # qualification-only unt
 internal/manageddeploy/activation_linux.go readActivationFrame # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/activation_linux.go RequestLinuxActivation # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/activation_linux.go requireRootSocketParent # qualification-only until the managed target service composes it (later PR in this stack)
+internal/manageddeploy/activation_linux.go bindActivationSocket # qualification-only until the managed target service composes it (later PR in this stack)
+internal/manageddeploy/activation_linux.go closeActivationSocket # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/activation_linux.go removeStaleSocket # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/activation_linux.go unlinkIfSameSocket # qualification-only until the managed target service composes it (later PR in this stack)
 internal/manageddeploy/activation_linux.go ServeNext # qualification-only until the managed target service composes it (later PR in this stack)
