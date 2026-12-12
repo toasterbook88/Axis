@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 func setupTestLedger(t *testing.T, limits Limits) *Ledger {
@@ -373,6 +375,34 @@ func TestNodeSummary(t *testing.T) {
 	}
 	if s.ActiveEntries != 2 {
 		t.Errorf("expected 2 active, got %d", s.ActiveEntries)
+	}
+}
+
+func TestSummaryKeepsTargetHoldWhenIdentityIsCleared(t *testing.T) {
+	l := setupTestLedger(t, DefaultLimits())
+	node := models.NodeFacts{
+		Name:                "node-a",
+		Status:              models.StatusComplete,
+		ReservationTargetID: "target-a",
+		Identity:            &models.NodeIdentity{StableID: "target-a"},
+		Resources:           &models.Resources{RAMTotalMB: 16384},
+	}
+	l.SetNodeLimits([]models.NodeFacts{node})
+	if _, err := l.Reserve(Entry{ID: "e1", Node: "node-a", TargetStableID: "target-a", RAMMB: 4096}); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	node.Identity = nil
+	node.Status = models.StatusPartial
+	l.SetNodeLimits([]models.NodeFacts{node})
+
+	var reserved int64
+	for _, ns := range l.Summary().Nodes {
+		if ns.Node == "node-a" {
+			reserved = ns.ReservedRAMMB
+		}
+	}
+	if reserved != 4096 {
+		t.Fatalf("summary dropped the hold after identity was cleared: %d", reserved)
 	}
 }
 

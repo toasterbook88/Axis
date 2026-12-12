@@ -758,7 +758,11 @@ func (l *Ledger) Summary() ClusterSummary {
 	for _, e := range l.entries {
 		name := e.Node
 		if e.TargetStableID != "" {
-			name = namesByTarget[e.TargetStableID]
+			if mapped, ok := namesByTarget[e.TargetStableID]; ok && mapped != "" {
+				name = mapped
+			} else if ok {
+				name = ""
+			}
 		}
 		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
 		cs.TotalReservedMB += e.RAMMB

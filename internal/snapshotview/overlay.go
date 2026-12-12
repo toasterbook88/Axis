@@ -140,10 +140,23 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 	reservedByNode := make(map[string]int64)
 	reservedByTarget := make(map[string]int64)
 	adjustedNode, adjustedTarget := make(map[string]bool), make(map[string]bool)
+	verifiedTarget := make(map[string]bool)
+	for i := range snap.Nodes {
+		node := &snap.Nodes[i]
+		if node.Identity == nil || node.ReservationTargetID == "" {
+			continue
+		}
+		if node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
+			verifiedTarget[node.ReservationTargetID] = true
+		}
+	}
 	parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
 	for _, entry := range entries {
 		pool, adjusted, key := reservedByNode, adjustedNode, entry.Node
-		if entry.TargetStableID != "" {
+		// A target-bound hold follows the node that proves that target. When
+		// no node does, keep the charge on the entry's node. Dropping it
+		// publishes that RAM as free.
+		if entry.TargetStableID != "" && verifiedTarget[entry.TargetStableID] {
 			pool, adjusted, key = reservedByTarget, adjustedTarget, entry.TargetStableID
 		}
 		if ledgerAvailable && parentID != "" && !adjusted[key] && entry.Managed == (reservation.ManagedHold{}) &&

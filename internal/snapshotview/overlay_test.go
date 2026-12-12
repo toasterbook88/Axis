@@ -21,6 +21,19 @@ func baseNode(name string, freeRAM int64) models.NodeFacts {
 	}
 }
 
+func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
+	node := baseNode("partial", 8192)
+	node.Status = models.StatusPartial
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{node}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
+		ID: "hold", Node: node.Name, TargetStableID: "unbound-target", RAMMB: 4096,
+	}}, true)
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 4096 || snap.Summary.TotalReservedMB != 4096 {
+		t.Fatalf("unproven target hold was dropped: reserved=%d allocatable=%d total=%d",
+			snap.Nodes[0].RAMReservedMB, snap.Nodes[0].RAMAllocatableMB, snap.Summary.TotalReservedMB)
+	}
+}
+
 func TestReservationOverlayKeepsManagedChargeOnPhysicalTargetWithoutParentCredit(t *testing.T) {
 	t.Setenv("AXIS_EXECUTION_PARENT_ID", "parent-operation")
 	old := baseNode("renamed", 8192)
