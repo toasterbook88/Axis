@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/toasterbook88/axis/internal/modellife"
 	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/config"
+	"github.com/toasterbook88/axis/internal/modellife"
 	"github.com/toasterbook88/axis/internal/models"
 )
 
@@ -147,6 +147,23 @@ func TestClassifyModelStopRejectsUnmarkedSuccess(t *testing.T) {
 	}
 	if _, err := classifyModelStop("", errors.New("boom")); err == nil {
 		t.Fatal("expected the underlying error to surface")
+	}
+	if _, err := classifyModelStop("kill: permission denied\n", errors.New("boom")); err == nil ||
+		!strings.Contains(err.Error(), "kill: permission denied") {
+		t.Fatalf("target output must stay in the error: %v", err)
+	}
+}
+
+// The SSH executor returns stdout only, so the stop script must carry its
+// target-side refusal markers there.
+func TestStopScriptReportsManagedRefusalOnStdout(t *testing.T) {
+	script := shellStopTarget(modellife.StopTarget{
+		Port: 39734, SupervisorType: "launchd", SupervisorUnit: models.ManagedLaunchdLabelPrefix + "fixture",
+	})
+	out, err := exec.Command("sh", "-c", script).Output()
+	disposition, cerr := classifyModelStop(string(out), err)
+	if cerr != nil || disposition != modelStopManagedOwner {
+		t.Fatalf("stdout-only classification = %q, %v (stdout %q)", disposition, cerr, string(out))
 	}
 }
 

@@ -522,6 +522,16 @@ exit 99
 printf '%s\n' llama-server
 `)
 
+	for _, tool := range []string{"uname", "cat", "awk"} {
+		program, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(program, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	sleeper := exec.Command("sleep", "30")
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
@@ -595,6 +605,7 @@ func TestShellStopFailsWhenNoPortToolExists(t *testing.T) {
 
 func TestShellStopRefusesNonLlamaServerListener(t *testing.T) {
 	dir := t.TempDir()
+	writeModelTestExecutable(t, filepath.Join(dir, "uname"), "#!/bin/sh\nprintf '%s\\n' Darwin\n")
 	writeModelTestExecutable(t, filepath.Join(dir, "lsof"), `#!/bin/sh
 printf '%s\n' 4242
 `)

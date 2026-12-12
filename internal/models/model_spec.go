@@ -23,7 +23,11 @@ const (
 type AcceleratorType string
 
 // SupervisorSystemdSystem identifies the root-managed Linux deployment scope.
-const SupervisorSystemdSystem = "systemd-system"
+const (
+	SupervisorSystemdSystem   = "systemd-system"
+	ManagedSystemdUnitPrefix  = "axis-managed-"
+	ManagedLaunchdLabelPrefix = "org.axismcp.managed."
+)
 
 const (
 	AcceleratorCUDA  AcceleratorType = "cuda"

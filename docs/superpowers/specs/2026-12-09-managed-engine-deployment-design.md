@@ -99,6 +99,14 @@ AXIS authenticates the root-owned private D-Bus socket to a live UID-zero PID 1 
 
 Qualify the actual packaged AXIS binary through the system manager in a disposable guest. Compare control-socket access as the dedicated account outside and inside the unit. Require negative scope, wrong job, credential mismatch and missing kernel isolation checks, the real guard-to-engine handoff, and descriptor and mapped-artifact read-back. Verify the system manager owns the exact invocation and the payload has nonroot IDs. Demonstrate that the engine still serves a fixture endpoint in the restricted unit. Real GPU execution, listener attribution, managed stop, rollback and restart remain separate acceptance gates. [Systemd execution isolation](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) · [Systemd transient units](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html)
 
+### Ordinary lifecycle ownership checks
+
+The managed launcher reserves its systemd unit-name prefix and its launchd label prefix. Ordinary stop, eviction in all modes, and resume must refuse those names even when a process has exited. For native unit actions the target resolves one canonical concrete service ID, rejects patterns, aggregate units and ambiguity, and acts on the checked ID. It refuses a managed canonical ID reached through an ordinary-looking alias. Force eviction requires a canonical input name so the receipt can recover the exact runtime mask. Resume verifies every unit from the receipt before performing any action. A force-resume request may remove a runtime mask only after the supervisor search path identifies an underlying concrete unmanaged fragment. Alias, missing and ambiguous fragments under masks fail closed. After unmasking, resolve and verify the same canonical ID before unfreeze or start.
+
+Before any Linux listener stop or eviction action, the target checks the host-view cgroup witness and inspects the actual relevant PID's kernel cgroup records. A systemd target must expose PID 1 in its expected unified init scope (`0::/init.scope`); a hybrid host's well-formed legacy lines beside it are accepted, and a legacy-only hierarchy is refused. In system scope, `user@*.service` and `user-runtime-dir@*.service` are ancestors of user-scope units and are refused. Missing, malformed or namespace-relative evidence is insufficient. Refuse membership beneath a managed unit even when inventory lacks its supervisor. Preflight the full requested batch before any mutation. Check the PID again before a fallback signal, and handle unavailable live ownership evidence as a refusal. A process that has exited does not need a signal. Keep the existing engine and generation checks and normal unmanaged-unit behavior. Stop reports managed ownership as a rejected disposition.
+
+Qualify the generated target commands against a live managed unit in a disposable Linux guest. Port and generation stops, stop/freeze/force eviction, and resume must leave the managed unit untouched. Include an omitted supervisor, a mixed target batch, and a look-alike unmanaged process. Exercise canonical aliases, masked alias refusal, verified force-resume of an unmanaged unit, pattern and ancestor-slice refusal, and missing or namespace-relative cgroup evidence. The shell guard reduces the legacy mutation surface. Production still needs the target's unprivileged legacy identity or an atomic process signal primitive where the same caller could affect a managed generation. Darwin port-only mutation also needs a qualified native ownership witness before enabling managed launchd deployment. [Linux cgroup process membership](https://man7.org/linux/man-pages/man7/cgroups.7.html) · [systemctl unit inspection](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html)
+
 ## Review
 
 Kind: spec
@@ -347,3 +355,62 @@ Questions:
 
 - Can a historical systemd-user Started receipt be reconciled through Start in the supported configuration? open: in this stage historical user-scope records replay through Prepare and ReserveCapacity only; Start reconciliation through a supported observer belongs to the restart-reconciliation stage.
 - Does real systemd accept the exact transient property set and produce the expected mask objects and Groups line? open: TestProtectedSystemdActivationInDisposableVM must run in a disposable guest with a CGO_ENABLED=0 release build, recording the systemd and kernel versions.
+
+Kind: spec
+Reviewer: Codex fresh-context legacy ownership reviewer
+Model: GPT-6.2
+Base: 5a0c86d054487a5ef9b3fbe662050081a775c155
+Head: 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e
+Date: 2026-12-09
+Verdict: approve
+
+1. Prevent aggregate and ancestor native units from reaching a managed leaf. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+2. Check service identity beneath a runtime mask and recheck it after unmasking. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+3. Require a host-view cgroup witness for the Linux managed hierarchy. Fixed in 261d6ee7bf53d2fa1a420f5e059f13205fcb5d9e.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 diff review 1 of 2 (target-side ownership guard)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 716a1f7fabaf899d6fb565da947d1492e8960c05
+Head: c2150878553cf80dfbaac7af54d721175ce0a73f (before the rebase onto b897ec7, same tree delta)
+Date: 2026-12-12
+Verdict: revise
+
+1. Major: stop classification read markers from the executor's error text, which quotes the whole script, so every failed stop reported managed ownership. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b: the scan is reverted and the stop script sends stderr to stdout.
+2. Major: the PID 1 witness required the whole cgroup file to equal the unified init scope, so hybrid hosts refused every ordinary stop and eviction. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b: well-formed hybrid views holding `0::/init.scope` are accepted and legacy-only views are refused.
+3. Minor: a system-scope user manager passed as a concrete service although it is an ancestor of user-scope managed units. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+
+Questions:
+
+- Does real systemd give the UnitPath and runtime-mask precedence that the force-resume guard assumes? open: TestLegacyManagedOwnershipInDisposableVM must run in a disposable guest.
+- Should cgroup v1-only hosts and systemd older than v230 refuse all ordinary unit actions? verified: the spec requires the unified init scope, and the Linux line now says legacy-only hierarchies are refused.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 diff review 2 of 2 (stop disposition, eviction, docs)
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: 716a1f7fabaf899d6fb565da947d1492e8960c05
+Head: c2150878553cf80dfbaac7af54d721175ce0a73f (before the rebase onto b897ec7, same tree delta)
+Date: 2026-12-12
+Verdict: revise
+
+1. Major: the same error-text classification defect as review 1 finding 1. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+2. Minor: the system-scope unit name skipped the shared managed prefix constant. Fixed in fae6e7669b124ddf3431705c5aaae3321319784b.
+
+Questions:
+
+- Does PID 1 read `0::/init.scope` when systemd runs inside a container with a private cgroup namespace? open: needs the gated guest or a cgroup namespace probe.
+- Should a generation-bound PID that exits between the two checks report not_running instead of inspection_unavailable? open: it fails closed; a timing race a static probe can't reproduce.
+
+Kind: diff
+Reviewer: fresh-context subagent (Claude Code Agent tool, general-purpose), #722 re-review of the fixed head
+Model: Anthropic Claude (same family as the author; a fresh session, not cross-family)
+Base: b897ec71e3c0ab7f55aaaadcc50b056be7a8fced
+Head: fae6e7669b124ddf3431705c5aaae3321319784b
+Date: 2026-12-12
+Verdict: approve-with-changes
+
+1. Minor: with stderr on stdout, a stop that failed over SSH without a marker lost the target's message. Fixed in 954592d9e4889faa65340855622255135240a0c6: the error carries the target output.
+
+Questions:
+
+- Can a container root cgroup named init.scope pass the witness? open: carried from review 2; needs a cgroup namespace probe.
