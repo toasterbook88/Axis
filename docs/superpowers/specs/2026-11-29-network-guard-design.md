@@ -517,6 +517,35 @@ Note: These blocks record the reviews of 3d7caa1237eb9a5e4ec3035cdc8a92c5619f9b4
   The findings were fixed in 00dccf5139e68d18b00483b94d2a8a503662f850.
   Neither block approves that later commit.
 
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 33d1b0993d12998b3145c5fde62e3ba53b744424
+Date: 2026-12-11
+Verdict: approve
+
+Questions:
+- The disposable VM record is candidate d7e31f33207695b51d44c20055cf19852aed7cfb, not this head. open: make test-network-guard-vm was not run on this head.
+- StartLimitBurst=6 was not run on systemd while the port flock was held. open: a live timer for the full worker deadline was not executed.
+- After a same-boot rename, peer identity is compared with the plan hostname. open: a self-SSH alias was not probed against an installed rule.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: xAI Grok
+Base: bab184dbf08be091369fd0e8bf80ccaa56114db3
+Head: 33d1b0993d12998b3145c5fde62e3ba53b744424
+Date: 2026-12-11
+Verdict: approve
+
+Questions:
+- The disposable VM record is candidate d7e31f33207695b51d44c20055cf19852aed7cfb, not this head. open: make test-network-guard-vm was not run on this head.
+- Whether StartLimitBurst=6 still covers a holder that keeps the port flock for the worker deadline. open: that systemd run was not executed.
+
+Note: Both independent reviewers approve 33d1b0993d12998b3145c5fde62e3ba53b744424 with no findings.
+  Open questions are not findings. This record does not approve a later commit.
+  The pull request stays a draft.
+
 ## Disposable VM validation
 
 On 2026-11-30, candidate d7e31f33207695b51d44c20055cf19852aed7cfb
