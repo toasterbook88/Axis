@@ -76,8 +76,10 @@ type EngineSelection struct {
 }
 
 type evaluatedProfile struct {
-	candidate EngineCandidate
-	selection EngineSelection
+	candidate  EngineCandidate
+	selection  EngineSelection
+	capturedAt time.Time
+	current    bool
 }
 
 // PlanEngine selects one artifact, engine, node, and typed launch profile from
@@ -127,8 +129,9 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	}
 	deviceLimits := currentDeviceLimits(evidence.Receipts, nodes, effective, approved, now)
 	byKey := make(map[string]evaluatedProfile)
-	// Conflicts are found per launch configuration with the profile label
-	// cleared, so relabelling a receipt cannot separate it from its outcome.
+	// Conflicts are found per launch configuration. The profile label and the
+	// receipt timestamps are not part of the outcome. Only a current receipt
+	// can refuse its launch; an expired receipt cannot.
 	settingsOf := make(map[string]string)
 	outcomes := make(map[string]string)
 	conflicted := make(map[string]bool)
@@ -147,18 +150,21 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 		if err != nil {
 			return EnginePlan{}, err
 		}
+		evaluated.capturedAt = receipt.CapturedAt
+		evaluated.current = receiptIsCurrent(receipt, effective, now)
 		key := evaluated.candidate.Key
 		settings, outcome, err := launchSettingsFingerprint(receipt)
 		if err != nil {
 			return EnginePlan{}, fmt.Errorf("%w: fingerprint receipt: %v", ErrInvalidIntent, err)
 		}
 		settingsOf[key] = settings
-		if seen, ok := outcomes[settings]; ok && seen != outcome {
-			conflicted[settings] = true
+		if evaluated.current {
+			if seen, ok := outcomes[settings]; ok && seen != outcome {
+				conflicted[settings] = true
+			}
+			outcomes[settings] = outcome
 		}
-		outcomes[settings] = outcome
-		previous, exists := byKey[key]
-		if exists && evaluated.candidate.ReceiptID >= previous.candidate.ReceiptID {
+		if previous, exists := byKey[key]; exists && !preferEvaluated(evaluated, previous) {
 			continue
 		}
 		byKey[key] = evaluated
@@ -267,10 +273,35 @@ func fingerprintProfile(receipt ProfileReceipt) (string, string, error) {
 }
 
 // launchSettingsFingerprint identifies a receipt's launch configuration and
-// its recorded outcome with the operator-chosen profile label removed.
+// its recorded outcome. The profile label, capture time, expiry, and device
+// observation time are removed. Those fields are not conflicting evidence.
 func launchSettingsFingerprint(receipt ProfileReceipt) (string, string, error) {
 	receipt.Profile.ID = ""
+	receipt.CapturedAt = time.Time{}
+	receipt.ExpiresAt = time.Time{}
+	if receipt.Device != nil {
+		device := *receipt.Device
+		device.ObservedAt = time.Time{}
+		receipt.Device = &device
+	}
 	return fingerprintProfile(receipt)
+}
+
+func receiptIsCurrent(r ProfileReceipt, policy EnginePolicy, now time.Time) bool {
+	maxAge := time.Duration(policy.ReceiptMaxAgeSeconds) * time.Second
+	return !now.After(r.ExpiresAt) && now.Sub(r.CapturedAt) <= maxAge
+}
+
+// preferEvaluated keeps a current receipt ahead of an expired one, then the
+// later capture, then the smaller receipt ID.
+func preferEvaluated(next, previous evaluatedProfile) bool {
+	if next.current != previous.current {
+		return next.current
+	}
+	if !next.capturedAt.Equal(previous.capturedAt) {
+		return next.capturedAt.After(previous.capturedAt)
+	}
+	return next.candidate.ReceiptID < previous.candidate.ReceiptID
 }
 
 func evaluateProfile(receipt ProfileReceipt, intent Intent, nodes []models.NodeFacts, admission *models.PublicationAdmission, policy EnginePolicy, approved string, now time.Time, deviceLimit *int64) (evaluatedProfile, error) {

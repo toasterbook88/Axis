@@ -261,6 +261,63 @@ func TestPlanEngineRefusesOnlyTheConflictingConfiguration(t *testing.T) {
 	}
 }
 
+// An expired failure for the same launch is not current evidence. It must not
+// refuse the fresh success, and the fresh receipt must be the one selected.
+func TestPlanEngineExpiredFailureDoesNotRefuseFreshReceipt(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	expired := e.Receipts[cuda]
+	expired.CapturedAt = now.Add(-10 * time.Minute)
+	expired.ExpiresAt = now.Add(-time.Minute)
+	expired.Failed = true
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = expired.CapturedAt
+	expired.Device = &device
+	fresh := e.Receipts[cuda]
+	fresh.ID = "receipt-cuda-refresh"
+	e.Receipts[cuda] = expired
+	e.Receipts = append(e.Receipts, fresh)
+	plan, err := PlanEngine(i, e, s, now)
+	if err != nil || plan.Selected == nil || plan.Selected.ReceiptID != fresh.ID {
+		t.Fatalf("fresh receipt must be selected: %+v, %v", plan.Selected, err)
+	}
+	for _, c := range plan.Candidates {
+		if c.Status == engineRefused && strings.Contains(c.Reason, "conflicting") {
+			t.Fatalf("expired failure refused the fresh launch: %+v", c)
+		}
+	}
+	slices.Reverse(e.Receipts)
+	again, err := PlanEngine(i, e, s, now)
+	if err != nil || again.ID != plan.ID || again.Selected == nil || again.Selected.ReceiptID != fresh.ID {
+		t.Fatalf("receipt order changed the refresh: %s want %s, %+v, %v", again.ID, plan.ID, again.Selected, err)
+	}
+}
+
+// Capture time, expiry, and device observation time are not a conflicting
+// outcome. Two current receipts that differ only in those fields keep the
+// later capture.
+func TestPlanEngineTimeOnlyRefreshIsNotAConflict(t *testing.T) {
+	i, e, s, now := enginePlanFixture(t)
+	cuda := slices.IndexFunc(e.Receipts, func(r ProfileReceipt) bool { return r.ID == "receipt-cuda" })
+	later := e.Receipts[cuda]
+	later.ID = "receipt-cuda-later"
+	later.CapturedAt = now
+	later.ExpiresAt = now.Add(2 * time.Minute)
+	device := *e.Receipts[cuda].Device
+	device.ObservedAt = now
+	later.Device = &device
+	e.Receipts = append(e.Receipts, later)
+	plan, err := PlanEngine(i, e, s, now)
+	if err != nil || plan.Selected == nil || plan.Selected.ReceiptID != later.ID {
+		t.Fatalf("later capture must be kept: %+v, %v", plan.Selected, err)
+	}
+	for _, c := range plan.Candidates {
+		if strings.Contains(c.Reason, "conflicting") {
+			t.Fatalf("timestamps alone refused the launch: %+v", c)
+		}
+	}
+}
+
 func TestPlanEngineRequiresUnambiguousArtifactAndCUDAFacts(t *testing.T) {
 	for _, mutate := range []struct {
 		name  string
