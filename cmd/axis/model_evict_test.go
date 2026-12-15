@@ -239,6 +239,12 @@ func TestModelEvictTargetAndGPUSelection(t *testing.T) {
 		want     []string
 		wantMiss bool
 	}{
+		{"port_on_gpu", []string{"8082", "--gpu", "0"}, []string{"llama-27b"}, false},
+		{"port_off_gpu", []string{"8081", "--gpu", "0"}, nil, true},
+		{"unit_on_gpu", []string{"llama-3b.service", "--gpu", "0"}, []string{"llama-3b"}, false},
+		{"unit_off_gpu", []string{"llama-7b.service", "--gpu", "0"}, nil, true},
+		{"missing_name", []string{"absent", "--gpu", "0"}, nil, true},
+		{"case_insensitive", []string{"LLAMA-27B", "--gpu", "0"}, []string{"llama-27b"}, false},
 		{"named_target_on_gpu", []string{"llama-27b", "--gpu", "0"}, []string{"llama-27b"}, false},
 		{"gpu_only", []string{"--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
 		{"all_on_gpu", []string{"--all", "--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
