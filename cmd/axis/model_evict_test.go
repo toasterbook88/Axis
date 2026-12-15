@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,65 @@ func TestModelEvictByGPUIndex(t *testing.T) {
 	}
 	if runner.evictedTargets[0].Model != "llama-7b" {
 		t.Errorf("expected llama-7b for GPU 1, got %q", runner.evictedTargets[0].Model)
+	}
+}
+
+func TestModelEvictTargetAndGPUSelection(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		want     []string
+		wantMiss bool
+	}{
+		{"named_target_on_gpu", []string{"llama-27b", "--gpu", "0"}, []string{"llama-27b"}, false},
+		{"gpu_only", []string{"--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
+		{"all_on_gpu", []string{"--all", "--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
+		{"named_target_on_wrong_gpu", []string{"llama-27b", "--gpu", "1"}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snap := makeDualGPUSnapshot()
+			snap.Nodes[0].ResidentModels = append(snap.Nodes[0].ResidentModels, models.ResidentModel{
+				Name:           "llama-3b",
+				Runtime:        "llama.cpp",
+				Port:           8083,
+				PID:            10103,
+				SupervisorType: "systemd-user",
+				SupervisorUnit: "llama-3b.service",
+				GPUIndices:     []int{0},
+			})
+			stubModelSnapshot(t, snap)
+			stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "lab-1"}}})
+			drainModelEventsBeforeTempCleanup(t)
+
+			runner := &fakeModelRunner{}
+			prevRunner := defaultModelRunner
+			defaultModelRunner = runner
+			t.Cleanup(func() { defaultModelRunner = prevRunner })
+
+			cmd := modelEvictCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(tt.args)
+			err := cmd.Execute()
+			if tt.wantMiss {
+				if err == nil || !strings.Contains(err.Error(), "no resident model instances matched evict criteria") {
+					t.Errorf("model evict error = %v, want no matching residents", err)
+				}
+			} else if err != nil {
+				t.Fatalf("model evict failed: %v\n%s", err, buf.String())
+			}
+
+			var got []string
+			for _, target := range runner.evictedTargets {
+				got = append(got, target.Model)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("evicted models = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

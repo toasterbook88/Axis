@@ -1000,7 +1000,7 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 		// --gpu is a filter on whatever target or --all selected. It also
 		// selects on its own. An index match is required whenever it is set,
 		// including when --all would otherwise keep every resident.
-		if !matchesTarget && !all && gpuIndex < 0 {
+		if !matchesTarget && !all && (targetSpec != "" || gpuIndex < 0) {
 			continue
 		}
 		if gpuIndex >= 0 {
