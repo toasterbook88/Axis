@@ -58,13 +58,11 @@ func stubNetworkFrontend(t *testing.T) (*[]string, *execution.NetworkPlan) {
 			state = "rolled-back"
 			pending = false
 		}
-		return execution.NetworkWorkerResult{ID: p.ID, Digest: p.Digest, State: state, RuntimeOnly: true, TablePresent: flag(state != "rolled-back"), RuleExact: state != "rolled-back", TimerActive: pending}, nil
+		return execution.NetworkWorkerResult{ID: p.ID, Digest: p.Digest, State: state, RuntimeOnly: true, TablePresent: new(state != "rolled-back"), RuleExact: state != "rolled-back", TimerActive: pending}, nil
 	}
 	networkReceiptSave = func(execution.NetworkReceipt) error { return nil }
 	return calls, p
 }
-
-func flag(v bool) *bool { return &v }
 func runNetworkTest(args ...string) (execution.NetworkReceipt, string, error) {
 	c := networkCmd()
 	var out bytes.Buffer

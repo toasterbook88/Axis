@@ -129,7 +129,7 @@ func TestCheckerPassesNeedGroundedEvidence(t *testing.T) {
 		{Kind: EvidenceFile, Ref: "findings.md"}, // no content hash
 	} {
 		rec := NewRecord("facts.hardware", DefaultActor, t0)
-		for i := 0; i < 30; i++ {
+		for i := range 30 {
 			o := obsOf('p')
 			o.Evidence = ev
 			rec, _ = Apply(rec, th(10, 50, 0.9), o, uint64(i+1))
@@ -143,7 +143,7 @@ func TestCheckerPassesNeedGroundedEvidence(t *testing.T) {
 func TestCheckerPassesWithAHashedFileCount(t *testing.T) {
 	rec := NewRecord("facts.hardware", DefaultActor, t0)
 	var trs []*Transition
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		o := obsOf('p')
 		o.Evidence = Evidence{Kind: EvidenceFile, Ref: "findings/run.md", SHA256: "ff58ba6a88f1"}
 		o.At = t0.Add(time.Duration(i) * time.Hour)
@@ -239,7 +239,7 @@ func TestThresholdsBelowTheFloorsAreRaised(t *testing.T) {
 func TestAStreakMustCoverTheMinimumSpan(t *testing.T) {
 	rec := NewRecord("facts.hardware", DefaultActor, t0)
 	var trs []*Transition
-	for i := 0; i < 30; i++ { // thirty passes a minute apart: a burst
+	for i := range 30 { // thirty passes a minute apart: a burst
 		o := obsOf('p')
 		o.At = t0.Add(time.Duration(i) * time.Minute)
 		var tr *Transition

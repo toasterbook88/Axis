@@ -183,7 +183,7 @@ func consoleExplicitPrelude(ctx context.Context, in *agentStartupInputs, loader 
 // noteLines splits captured output into non-empty lines.
 func noteLines(s string) []string {
 	var out []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			out = append(out, line)
 		}

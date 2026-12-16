@@ -50,7 +50,7 @@ func BenchmarkSSHConnectionReuse(b *testing.B) {
 			if err := exec.Connect(context.Background()); err != nil {
 				b.Fatalf("connect: %v", err)
 			}
-			for j := 0; j < 30; j++ {
+			for range 30 {
 				if _, err := exec.Run(context.Background(), "echo hi"); err != nil {
 					b.Fatalf("run: %v", err)
 				}
@@ -97,7 +97,7 @@ func BenchmarkSSHConnectionReusePerCommand(b *testing.B) {
 			if err := exec.Connect(context.Background()); err != nil {
 				b.Fatalf("connect: %v", err)
 			}
-			for j := 0; j < cmdsPerCollect; j++ {
+			for range cmdsPerCollect {
 				if _, err := exec.Run(context.Background(), "echo hi"); err != nil {
 					b.Fatalf("run: %v", err)
 				}

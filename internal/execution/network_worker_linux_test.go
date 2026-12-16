@@ -180,8 +180,8 @@ func (f *networkWorkerFixture) execute(_ context.Context, name string, args []st
 			return nil, errors.New("system manager failed")
 		}
 		for _, arg := range args {
-			if strings.HasPrefix(arg, "--unit=") {
-				name := strings.TrimPrefix(arg, "--unit=")
+			if after, ok := strings.CutPrefix(arg, "--unit="); ok {
+				name := after
 				f.units[name+".timer"] = networkFakeUnit{true, true}
 				f.units[name+".service"] = networkFakeUnit{true, false}
 			}

@@ -52,7 +52,7 @@ func advertisedSchemaContinuation(t *testing.T, out string) (toolSearchArgs, boo
 func reconstructAdvertisedSchema(t *testing.T, r *ToolRegistry, args toolSearchArgs) string {
 	t.Helper()
 	var assembled strings.Builder
-	for step := 0; step < 100; step++ {
+	for range 100 {
 		out := searchPaginationPage(t, r, args)
 		if strings.HasPrefix(out, "<function-part ") {
 			start := strings.Index(out, ">\n") + 2
@@ -76,7 +76,7 @@ func reconstructAdvertisedSchema(t *testing.T, r *ToolRegistry, args toolSearchA
 
 func noisySchemaQuery(name string) string {
 	var names = []string{name}
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		names = append(names, fmt.Sprintf("missing_tool_name_%02d", i))
 	}
 	return "select:" + strings.Join(names, ",")
@@ -97,14 +97,14 @@ func TestToolSearch_PropertyContinuationIgnoresOptionalNotes(t *testing.T) {
 	r := NewToolRegistry(nil)
 	r.SetResultCapBytes(2048)
 	props := make(map[string]any)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		props[fmt.Sprintf("property_%02d", i)] = map[string]any{"type": "string", "description": strings.Repeat("d", 110)}
 	}
 	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
 	r.add("mcp_pages_configure", "Configure things", schema, nil)
 	args := toolSearchArgs{Query: noisySchemaQuery("mcp_pages_configure"), Page: 1}
 	seen := make(map[string]bool)
-	for step := 0; step < 100; step++ {
+	for range 100 {
 		out := searchPaginationPage(t, r, args)
 		fns := extractFunctionPayloads(t, out)
 		if len(fns) != 1 {
@@ -138,13 +138,13 @@ func TestToolSearch_PropertyPaginationPreservesExactNumbers(t *testing.T) {
 	r := NewToolRegistry(nil)
 	r.SetResultCapBytes(2048)
 	props := map[string]json.RawMessage{"record_id": json.RawMessage(`{"type":"integer","enum":[9007199254740993]}`)}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		props[fmt.Sprintf("other_%02d", i)], _ = json.Marshal(map[string]string{"type": "string", "description": strings.Repeat("x", 150)})
 	}
 	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
 	r.add("mcp_pages_numbers", "configure", schema, nil)
 	args := toolSearchArgs{Query: "select:mcp_pages_numbers", Page: 1}
-	for step := 0; step < 100; step++ {
+	for range 100 {
 		out := searchPaginationPage(t, r, args)
 		if strings.Contains(out, `"record_id"`) {
 			if !strings.Contains(out, "9007199254740993") || strings.Contains(out, "9007199254740992") {
@@ -166,7 +166,7 @@ func TestToolSearch_MCPRequiredNamesOutsidePropertiesRoundTrip(t *testing.T) {
 		t.Run(fmt.Sprintf("undeclared_only_%t", undeclaredOnly), func(t *testing.T) {
 			props := make(map[string]any)
 			var required []string
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				name := fmt.Sprintf("property_%02d", i)
 				props[name] = map[string]any{"type": "string", "description": strings.Repeat("d", 110)}
 				if !undeclaredOnly {
@@ -174,7 +174,7 @@ func TestToolSearch_MCPRequiredNamesOutsidePropertiesRoundTrip(t *testing.T) {
 				}
 			}
 			props["record_id"] = json.RawMessage(`{"type":"integer","enum":[9007199254740993],"minimum":1e+09}`)
-			for i := 0; i < 25; i++ {
+			for i := range 25 {
 				required = append(required, fmt.Sprintf("z_required_additional_parameter_%02d", i))
 			}
 			schema := mcp.ToolInputSchema{
@@ -215,11 +215,11 @@ func TestToolSearch_MCPRequiredNamesOutsidePropertiesRoundTrip(t *testing.T) {
 func TestToolSearch_FirstOversizedKeywordMatchKeepsAllMatchesReachable(t *testing.T) {
 	r := NewToolRegistry(nil)
 	r.SetResultCapBytes(2048)
-	for i := 0; i < 150; i++ {
+	for i := range 150 {
 		r.add(fmt.Sprintf("mcp_a_misc_%03d", i), "misc", json.RawMessage(`{"type":"object"}`), nil)
 	}
 	var names []string
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		name := fmt.Sprintf("mcp_z_lookup_%02d_%s", i, strings.Repeat("x", 30))
 		desc := "tail"
 		if i == 0 {
@@ -233,7 +233,7 @@ func TestToolSearch_FirstOversizedKeywordMatchKeepsAllMatchesReachable(t *testin
 	}
 	args := toolSearchArgs{Query: "lookup", MaxResults: 20, Page: 1}
 	seen := make(map[string]bool)
-	for step := 0; step < 100; step++ {
+	for range 100 {
 		out := searchPaginationPage(t, r, args)
 		if strings.Contains(out, "<function-part ") {
 			t.Fatal("multi-tool search must retain list pagination instead of returning only the first schema")

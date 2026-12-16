@@ -121,7 +121,7 @@ func showCursor(w io.Writer) {
 }
 
 func clearLines(w io.Writer, numLines int) {
-	for i := 0; i < numLines; i++ {
+	for range numLines {
 		fmt.Fprint(w, "\033[F\r\033[2K")
 	}
 }
@@ -254,10 +254,7 @@ func Select(
 				displayStr = fmt.Sprintf("%s (disabled)", displayStr)
 			}
 
-			limit := width - 6
-			if limit < 1 {
-				limit = 1
-			}
+			limit := max(width-6, 1)
 			displayStr = sanitizeAndTruncate(displayStr, limit)
 
 			if opt.Disabled {

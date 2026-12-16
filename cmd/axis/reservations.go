@@ -351,7 +351,7 @@ func reservationsReleaseCmd() *cobra.Command {
 			}
 
 			if found == nil {
-				result := map[string]interface{}{
+				result := map[string]any{
 					"success": false,
 					"error":   fmt.Sprintf("reservation %q not found", id),
 				}
@@ -360,7 +360,7 @@ func reservationsReleaseCmd() *cobra.Command {
 			}
 
 			if !force && found.OwnerPID > 0 && found.OwnerPID != os.Getpid() {
-				result := map[string]interface{}{
+				result := map[string]any{
 					"success": false,
 					"error":   fmt.Sprintf("reservation %q is owned by PID %d (current PID %d); use --force to override", id, found.OwnerPID, os.Getpid()),
 				}
@@ -369,7 +369,7 @@ func reservationsReleaseCmd() *cobra.Command {
 			}
 
 			if err := ledger.Release(id); err != nil {
-				result := map[string]interface{}{
+				result := map[string]any{
 					"success": false,
 					"error":   err.Error(),
 				}
@@ -377,7 +377,7 @@ func reservationsReleaseCmd() *cobra.Command {
 				return writeReservationReleaseFailure(cmd, format, result, primary)
 			}
 
-			result := map[string]interface{}{
+			result := map[string]any{
 				"success": true,
 				"id":      id,
 			}
@@ -393,7 +393,7 @@ func reservationsReleaseCmd() *cobra.Command {
 	return cmd
 }
 
-func writeReservationReleaseFailure(cmd *cobra.Command, format string, result map[string]interface{}, primary error) error {
+func writeReservationReleaseFailure(cmd *cobra.Command, format string, result map[string]any, primary error) error {
 	if format != "json" {
 		return primary
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/chat"
@@ -79,17 +80,17 @@ func (r *RoutingBackend) ChatStream(ctx context.Context, msgs []chat.Message, to
 func DefaultRouterClassifier(msgs []chat.Message) (bool, string) {
 	// Find the last user message.
 	var lastUser string
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == chat.RoleUser {
-			lastUser = msgs[i].Content
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Role == chat.RoleUser {
+			lastUser = msg.Content
 			break
 		}
 	}
 	// Find the most recent assistant message and inspect its tool calls.
 	var lastAssistantToolCalls []chat.ToolCall
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == chat.RoleAssistant {
-			lastAssistantToolCalls = msgs[i].ToolCalls
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Role == chat.RoleAssistant {
+			lastAssistantToolCalls = msg.ToolCalls
 			break
 		}
 	}

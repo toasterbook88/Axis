@@ -22,13 +22,13 @@ func TestModelSwitchConcurrentWithChildBuild(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			a.SetBackend(a.Backend(), BackendLocal, 0, []string{"model-a", "model-b"}[i%2])
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			if child := a.buildChildAgent(childSpec{MaxTurns: 1}); child == nil {
 				t.Error("nil child")
 				return

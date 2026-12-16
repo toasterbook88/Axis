@@ -158,7 +158,7 @@ func linuxUIDMatches(status []byte, uid uint32) bool {
 }
 
 func linuxIDMatches(status []byte, field string, id uint32) bool {
-	for _, line := range strings.Split(string(status), "\n") {
+	for line := range strings.SplitSeq(string(status), "\n") {
 		if value, ok := strings.CutPrefix(line, field); ok {
 			fields := strings.Fields(value)
 			if len(fields) != 4 {

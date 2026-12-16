@@ -35,8 +35,7 @@ func suppressBackgroundRefreshError(err error) bool {
 		return true
 	}
 
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return suppressBackgroundRefreshError(urlErr.Err)
 	}
 

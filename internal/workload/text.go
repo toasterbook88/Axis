@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,12 +23,7 @@ func (d descriptionView) has(term string) bool {
 }
 
 func (d descriptionView) hasAny(terms ...string) bool {
-	for _, term := range terms {
-		if d.has(term) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(terms, d.has)
 }
 
 func (d descriptionView) hasAll(terms ...string) bool {

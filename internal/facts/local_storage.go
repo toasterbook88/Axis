@@ -80,7 +80,7 @@ func localStorageClassDarwin(ctx context.Context) string {
 func parseDiskutilStorageClass(out string) string {
 	isSolid := false
 	isNVMe := false
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "Solid State:") && strings.Contains(strings.ToLower(trimmed), "yes") {
 			isSolid = true

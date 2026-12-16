@@ -178,10 +178,7 @@ func badgeCacheRead(snap *models.ClusterSnapshot, source string) {
 	}
 	var age time.Duration
 	if !snap.Timestamp.IsZero() {
-		age = time.Since(snap.Timestamp).Round(time.Second)
-		if age < 0 {
-			age = 0
-		}
+		age = max(time.Since(snap.Timestamp).Round(time.Second), 0)
 	}
 	isStale := snap.Timestamp.IsZero() || time.Since(snap.Timestamp) > StaleCacheThreshold
 

@@ -272,7 +272,7 @@ func TestCloudBackend_WithDisableThinking_SendsAndFallsBackOn400(t *testing.T) {
 	gotEnableThinking = nil
 	mu.Unlock()
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		r, err := bFallback.ChatStream(ctx, []chat.Message{{Role: chat.RoleUser, Content: "summarize"}}, nil, io.Discard)
 		if err != nil {
 			t.Fatalf("ChatStream fallback %d: %v", i, err)
@@ -307,7 +307,7 @@ func TestCompactManually_DisablesThinkingOnCloudBackend(t *testing.T) {
 		t.Fatalf("backend: %v", err)
 	}
 	a := New(Config{Backend: b, MaxTurns: 4, MaxTokens: 100000, Output: io.Discard})
-	for i := 0; i < protectLastTurns+4; i++ {
+	for i := range protectLastTurns + 4 {
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: fmt.Sprintf("msg %d", i)})
 	}
 
@@ -654,7 +654,7 @@ func TestCloudBackend_Anthropic_IgnoresThinkingOverrides(t *testing.T) {
 func TestIdleGuardTouchDoesNotExpireRightAfterReset(t *testing.T) {
 	// Part 1: Deterministic check that an already-dispatched timer callback
 	// arriving right after touch() sees the extended deadline and does not cancel.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		g := newStreamIdleGuard(context.Background(), 50*time.Millisecond)
 		g.touch()
 		g.onTimer()

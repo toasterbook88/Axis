@@ -339,7 +339,7 @@ func (c *HardwareCollector) macGPUMetrics(ctx context.Context, r *models.Hardwar
 	if err != nil {
 		raw = nil
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if !strings.Contains(line, `"PerformanceStatistics"`) {
 			continue
 		}
@@ -379,7 +379,7 @@ func (c *HardwareCollector) macNetworkMetrics(ctx context.Context, r *models.Har
 	}
 	links := map[string]map[string]string{}
 	current := ""
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if line != "" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, " ") {
 			name, _, ok := strings.Cut(line, ":")
 			if !ok {

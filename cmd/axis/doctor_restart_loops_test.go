@@ -69,7 +69,7 @@ func TestRestartLoopCheckReportsWorstFirstWithJournalHint(t *testing.T) {
 
 func TestRestartLoopCheckBoundsTheList(t *testing.T) {
 	var units []unitRestarts
-	for i := 0; i < restartLoopReportLimit+3; i++ {
+	for i := range restartLoopReportLimit + 3 {
 		units = append(units, unitRestarts{Scope: "system", Unit: fmt.Sprintf("u%d.service", i), Restarts: 100 + i, Active: "activating", Sub: "auto-restart"})
 	}
 	got := restartLoopCheck(units, nil)

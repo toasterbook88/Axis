@@ -215,7 +215,7 @@ func (c *Client) EnsureRunning(ctx context.Context, w io.Writer) error {
 			return fmt.Errorf("could not start ollama serve: %w", err)
 		}
 		up := false
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("context canceled while waiting for ollama daemon: %w", ctx.Err())

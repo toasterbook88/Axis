@@ -106,7 +106,7 @@ func serviceFromArgs(args []string) supervisedService {
 // systemdExecStartArgs splits the ExecStart line written by renderDaemonService
 // into argv, undoing systemdArgument's quoting and %-escaping.
 func systemdExecStartArgs(unit string) []string {
-	for _, line := range strings.Split(unit, "\n") {
+	for line := range strings.SplitSeq(unit, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "ExecStart=") {
 			continue

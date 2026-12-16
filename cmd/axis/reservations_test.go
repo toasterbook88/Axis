@@ -327,7 +327,7 @@ func TestReservationsReleaseJSON(t *testing.T) {
 		t.Fatalf("release json: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
 
-	var result map[string]interface{}
+	var result map[string]any
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("unmarshal release json: %v\noutput: %s", err, stdout)
 	}

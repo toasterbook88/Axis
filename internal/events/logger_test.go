@@ -126,11 +126,9 @@ func TestFlockSequenceAllocation(t *testing.T) {
 	numAllocations := 20
 	results := make(chan uint64, numGoroutines*numAllocations)
 
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < numAllocations; j++ {
+	for range numGoroutines {
+		wg.Go(func() {
+			for range numAllocations {
 				seq, err := allocateSequence()
 				if err != nil {
 					t.Errorf("allocateSequence failed: %v", err)
@@ -138,7 +136,7 @@ func TestFlockSequenceAllocation(t *testing.T) {
 				}
 				results <- seq
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

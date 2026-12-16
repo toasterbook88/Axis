@@ -505,8 +505,7 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 			cancel()
 			if sshErr != nil {
 				fix := "verify pubkey auth, known_hosts, and dial address (LAN vs Tailscale)"
-				var directiveErr *transport.UnsupportedSSHDirectiveError
-				if errors.As(sshErr, &directiveErr) {
+				if directiveErr, ok := errors.AsType[*transport.UnsupportedSSHDirectiveError](sshErr); ok {
 					fix = fmt.Sprintf("Axis does not use %[1]s: point hostname or an endpoint at an address Axis can reach directly, "+
 						"or add \"%[1]s none\" in a more specific Host block before the wildcard that sets it", directiveErr.Directive)
 				}

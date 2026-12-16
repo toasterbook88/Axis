@@ -69,10 +69,7 @@ func (m PlacementModal) Init() tea.Cmd {
 func (m PlacementModal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = min(msg.Width-10, 80)
-		if m.width < 30 {
-			m.width = 30
-		}
+		m.width = max(min(msg.Width-10, 80), 30)
 		m.input.Width = m.width - 10
 		m.height = msg.Height
 		return m, nil

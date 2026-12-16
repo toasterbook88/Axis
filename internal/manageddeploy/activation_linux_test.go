@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 			os.Exit(2)
 		}
 		if strings.HasSuffix(filepath.Base(os.Args[2]), "delayed-map.gguf") {
-			for attempts := 0; attempts < 400; attempts++ {
+			for attempts := range 400 {
 				if _, err := os.Stat(os.Args[2] + ".map-ready"); err == nil {
 					break
 				}
@@ -558,7 +558,7 @@ func assertIsolatedFixtureEndpoint(t *testing.T, ctx context.Context, port int) 
 	t.Helper()
 	client := http.Client{Timeout: time.Second, Transport: &http.Transport{}}
 	address := "http://127.0.0.1:" + strconv.Itoa(port) + "/health"
-	for attempts := 0; attempts < 40; attempts++ {
+	for range 40 {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -610,7 +610,7 @@ func testGuardBeforeExec(t *testing.T, ctx context.Context, preparer *Preparer, 
 	}
 	defer manager.close()
 	notified := false
-	for attempts := 0; attempts < 40; attempts++ {
+	for range 40 {
 		state, err := manager.unitState(ctx, key.Unit)
 		if err != nil {
 			t.Fatal(err)
@@ -646,7 +646,7 @@ func testPackagedEngineBeforeMapping(t *testing.T, ctx context.Context, preparer
 	}
 	defer unix.Close(process)
 	replaced := false
-	for attempts := 0; attempts < 120; attempts++ {
+	for range 120 {
 		if executable, err := readLinuxLink(process, "exe"); err == nil && executable == runtimePath {
 			replaced = true
 			break

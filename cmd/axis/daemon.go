@@ -473,8 +473,8 @@ func findDaemonPID(addr string) (int, error) {
 				return 0, nil
 			}
 		}
-		fields := strings.Fields(string(out))
-		for _, f := range fields {
+		fields := strings.FieldsSeq(string(out))
+		for f := range fields {
 			clean := strings.TrimPrefix(strings.TrimSpace(f), "p")
 			if pid, err := strconv.Atoi(clean); err == nil && pid > 0 {
 				return pid, nil
@@ -497,7 +497,7 @@ func findDaemonPID(addr string) (int, error) {
 		return 0, fmt.Errorf("lsof lookup failed: %w", err)
 	}
 
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if !strings.HasPrefix(line, "p") {
 			continue
 		}

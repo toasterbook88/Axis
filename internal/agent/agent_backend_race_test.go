@@ -32,13 +32,13 @@ func TestSetBackendConcurrentWithReads(t *testing.T) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			a.SetBackend(backends[i%2], classes[i%2], 0, a.Model())
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			_ = a.Backend()
 			backend, class, _, _ := a.backendState()
 			if backend == backends[0] && class != BackendLocal || backend == backends[1] && class != BackendRemote {
@@ -50,7 +50,7 @@ func TestSetBackendConcurrentWithReads(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			// Compaction path (ChatStream on the backend) and the
 			// evidence path (security-class check).
 			_, _ = a.summarizeViaBackend(context.Background(), a.Backend(), "p")

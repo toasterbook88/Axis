@@ -327,7 +327,7 @@ func TestPrintResidentModelsSectionUnknownRuntimesSortedAlphabetically(t *testin
 			},
 		},
 	}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		buf.Reset()
 		printResidentModelsSection(&buf, nodes)
 		out := buf.String()

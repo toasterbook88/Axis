@@ -30,7 +30,7 @@ func parseSystemProfilerGPUs(out string) []models.GPUInfo {
 	var gpus []models.GPUInfo
 	var current *models.GPUInfo
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "Chipset Model:") {
 			if current != nil {
@@ -173,7 +173,7 @@ func parseGPUCollectOutput(identity *models.NodeIdentity, out string) []models.G
 		return parseSystemProfilerGPUs(out)
 	}
 	var rows, named []models.GPUInfo
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -208,7 +208,7 @@ func localGPUsNvidiaSMI(ctx context.Context, identity *models.NodeIdentity) []mo
 
 func parseNvidiaSMIOutput(identity *models.NodeIdentity, out string) []models.GPUInfo {
 	var gpus []models.GPUInfo
-	for _, line := range strings.Split(strings.TrimSpace(withoutNvidiaSMIFailures(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(withoutNvidiaSMIFailures(out)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -303,7 +303,7 @@ func localGPUsLspci(ctx context.Context) []models.GPUInfo {
 		return nil
 	}
 	var gpus []models.GPUInfo
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			gpus = append(gpus, models.GPUFromString(line))
@@ -320,9 +320,9 @@ func localGPUUtilPercent(ctx context.Context) (float64, bool) {
 			return 0, false
 		}
 		const marker = "\"Device Utilization %\"="
-		for _, line := range strings.Split(string(out), "\n") {
-			if idx := strings.Index(line, marker); idx != -1 {
-				rest := line[idx+len(marker):]
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if _, after, ok := strings.Cut(line, marker); ok {
+				rest := after
 				end := strings.IndexAny(rest, ",}")
 				if end == -1 {
 					end = len(rest)
@@ -350,7 +350,7 @@ func parseLinuxGPUUtilPercent(out string) (float64, bool) {
 		found   bool
 	)
 
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
 			found = true
 			if v > maxUtil {

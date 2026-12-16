@@ -85,10 +85,10 @@ func TestTerminalListEmptyShape(t *testing.T) {
 func TestTerminalListFleetPayloadSize(t *testing.T) {
 	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	var hosts []HostInventory
-	for n := 0; n < 3; n++ {
+	for n := range 3 {
 		node := fmt.Sprintf("node-%d", n)
 		host := HostInventory{Node: node, Session: "default", HostStatus: HostStatusLive, ObservedAt: when}
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			host.Panes = append(host.Panes, PaneSummary{
 				Node: node, Session: "default", PaneID: fmt.Sprintf("w1:p%d", i),
 				TerminalID: fmt.Sprintf("term_%d_%d", n, i), Agent: "agent-a", AgentStatus: "idle",

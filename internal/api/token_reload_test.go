@@ -278,7 +278,7 @@ func TestWrongBearerBeforeRotationDoesNotBlockNewToken(t *testing.T) {
 	h := withAuthSource(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }, tcpAuth(t, src))
 
 	bogus := strings.Repeat("9", 64)
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		if got := doAuthed(t, h, http.MethodGet, "/snapshot", bogus); got != http.StatusUnauthorized {
 			t.Fatalf("wrong token = %d, want 401", got)
 		}

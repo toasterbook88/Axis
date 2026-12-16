@@ -44,7 +44,7 @@ func TestPickTier(t *testing.T) {
 // floor, which is as small as the screen gets.
 func TestHeroScreen_FitsHeight(t *testing.T) {
 	var status []StatusLine
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		status = append(status, StatusLine{Key: fmt.Sprint(i), State: StatusInfo, Text: "status"})
 	}
 	for _, unicode := range []bool{true, false} {
@@ -75,7 +75,7 @@ func TestHeroScreen_Full(t *testing.T) {
 		}
 	}
 	logo := ui.LogoLines(ui.ColorNone)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if lines[i].Text != logo[i] {
 			t.Errorf("row %d = %q want %q", i, lines[i].Text, logo[i])
 		}
@@ -158,7 +158,7 @@ func TestHeroScreen_ASCIIFull(t *testing.T) {
 	}
 	lines := HeroScreen{}.Render(100, 40, StartState{Version: "0.19.6", Unicode: false})
 	logo := ui.ASCIILogoLines()
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		if lines[i].Text != logo[i] {
 			t.Errorf("row %d = %q want %q", i, lines[i].Text, logo[i])
 		}

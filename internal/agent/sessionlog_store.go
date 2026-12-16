@@ -280,10 +280,7 @@ func (l *DailySessionLog) storeRecord(payload []byte, now time.Time) error {
 	})
 	if currentSize+int64(len(payload)) > l.policy.segmentBytes {
 		// Never reuse a lower suffix while a later segment survives retention.
-		next := currentSeq + 1
-		if next < 1 {
-			next = 1
-		}
+		next := max(currentSeq+1, 1)
 		if next > 999999 {
 			return fmt.Errorf("session segment limit reached")
 		}

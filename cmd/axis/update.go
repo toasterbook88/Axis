@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,12 +60,7 @@ var allowedUpdateHosts = []string{
 const maxUpdateRedirects = 5
 
 func isAllowedUpdateHost(host string) bool {
-	for _, h := range allowedUpdateHosts {
-		if host == h {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedUpdateHosts, host)
 }
 
 // newUpdateHTTPClient returns a client that refuses to follow a redirect to any
@@ -955,7 +951,7 @@ func verifyChecksum(data []byte, archiveName, checksumURL string) error {
 }
 
 func checkChecksumData(csData, got, archiveName string) error {
-	for _, line := range strings.Split(csData, "\n") {
+	for line := range strings.SplitSeq(csData, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 2 && fields[1] == archiveName {
 			if fields[0] != got {

@@ -129,11 +129,11 @@ func TestOllamaPSHasModelReadsAPIPs(t *testing.T) {
 func ollamaJSONBody(t *testing.T, script string) map[string]any {
 	t.Helper()
 	const marker = "-d '"
-	start := strings.Index(script, marker)
-	if start < 0 {
+	_, after, ok := strings.Cut(script, marker)
+	if !ok {
 		t.Fatalf("no json body in %s", script)
 	}
-	rest := script[start+len(marker):]
+	rest := after
 	end := strings.Index(rest, "'")
 	if end < 0 {
 		t.Fatalf("unclosed body in %s", script)

@@ -28,7 +28,7 @@ func TestNewGuardProducesContainedPaths(t *testing.T) {
 func TestNewGuardRunRootsAreUnique(t *testing.T) {
 	base := t.TempDir()
 	seen := map[string]bool{}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		g, err := NewGuard(base)
 		if err != nil {
 			t.Fatalf("NewGuard: %v", err)
@@ -255,7 +255,7 @@ func TestRemoteRootDerivationIsUniquePerGuard(t *testing.T) {
 	base := t.TempDir()
 	seen := map[string]bool{}
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		g, err := NewGuard(base)
 		if err != nil {
 			t.Fatalf("NewGuard: %v", err)

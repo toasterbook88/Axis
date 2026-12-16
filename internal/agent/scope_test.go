@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,12 +22,7 @@ func defNames(r *ToolRegistry) []string {
 }
 
 func containsName(names []string, want string) bool {
-	for _, n := range names {
-		if n == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, want)
 }
 
 func TestConsultModelIsHiddenWithoutResolver(t *testing.T) {

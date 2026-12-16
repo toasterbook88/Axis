@@ -66,7 +66,7 @@ type nodeReading struct {
 
 func parseNodeProbe(out string) (nodeReading, error) {
 	var r nodeReading
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue

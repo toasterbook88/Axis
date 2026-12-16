@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -218,8 +219,8 @@ func getRecentEventsFromFile(limit int) ([]Event, error) {
 	// Read oldest to newest. json.Decoder streams values with no 64 KiB line
 	// limit (unlike bufio.Scanner's default MaxScanTokenSize), so large
 	// payloads remain readable.
-	for i := len(files) - 1; i >= 0; i-- {
-		f, err := os.Open(files[i])
+	for _, file := range slices.Backward(files) {
+		f, err := os.Open(file)
 		if err != nil {
 			continue
 		}
@@ -232,7 +233,7 @@ func getRecentEventsFromFile(limit int) ([]Event, error) {
 				}
 				// Log and stop this file: a corrupt record leaves the stream
 				// position undefined for further Decode calls.
-				slog.Error("failed decoding event", "path", files[i], "error", err)
+				slog.Error("failed decoding event", "path", file, "error", err)
 				break
 			}
 			allEvents = append(allEvents, evt)

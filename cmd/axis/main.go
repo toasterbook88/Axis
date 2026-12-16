@@ -284,7 +284,7 @@ func versionCmd() *cobra.Command {
 }
 
 // printOutput marshals data to JSON or YAML and writes to out.
-func printOutput(out io.Writer, data interface{}, format string) error {
+func printOutput(out io.Writer, data any, format string) error {
 	switch format {
 	case "yaml":
 		b, err := yaml.Marshal(data)

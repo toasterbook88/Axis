@@ -38,7 +38,7 @@ func TestFailedTurnAfterCompactionRemovesPromptAndKeepsLogEvidence(t *testing.T)
 	// Tool definitions are part of the fixed prompt. 9000 leaves room for
 	// them, so compaction can make room and runs.
 	a := New(Config{Backend: backend, Model: "test-model", MaxTurns: 2, MaxTokens: 9000, Output: io.Discard, SessionLog: log})
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "older prompt"})
 		a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "older answer"})
 		a.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "old", Content: strings.Repeat("old tool output ", 120)})

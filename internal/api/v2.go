@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -122,8 +123,8 @@ func (h *v2Handlers) handleNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.HasPrefix(r.URL.Path, "/v2/nodes/") {
-		nodeName := strings.TrimPrefix(r.URL.Path, "/v2/nodes/")
+	if after, ok := strings.CutPrefix(r.URL.Path, "/v2/nodes/"); ok {
+		nodeName := after
 		h.handleSingleNode(w, nodeName)
 		return
 	}
@@ -191,8 +192,8 @@ type V2ReservationRequest struct {
 }
 
 func (h *v2Handlers) handleReservations(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/v2/reservations/") {
-		suffix := strings.TrimPrefix(r.URL.Path, "/v2/reservations/")
+	if after, ok := strings.CutPrefix(r.URL.Path, "/v2/reservations/"); ok {
+		suffix := after
 		h.handleReservationDetail(w, r, suffix)
 		return
 	}
@@ -223,8 +224,7 @@ func (h *v2Handlers) handleReservations(w http.ResponseWriter, r *http.Request) 
 		var req V2ReservationRequest
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 				return
 			}
@@ -463,9 +463,7 @@ func (h *v2Handlers) handleBatchPlace(w http.ResponseWriter, r *http.Request) {
 		// Ranking reads failure penalties and empirical observations; only Nodes is mutated per batch.
 		workingState.Failures = rc.State.Failures
 		workingState.Observations = rc.State.Observations
-		for k, v := range rc.State.Nodes {
-			workingState.Nodes[k] = v
-		}
+		maps.Copy(workingState.Nodes, rc.State.Nodes)
 	}
 
 	// Per-batch copy so later tasks see earlier placements without mutating the cache.

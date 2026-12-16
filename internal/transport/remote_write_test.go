@@ -54,7 +54,7 @@ func TestBuildRemoteWriteCommandChunkedRoundTrip(t *testing.T) {
 			t.Fatalf("%s: round-trip mismatch: got %d bytes, want %d", name, len(got), len(payload))
 		}
 		// Every single command inside the chain must be under the arg limit.
-		for _, part := range strings.Split(cmd, " && ") {
+		for part := range strings.SplitSeq(cmd, " && ") {
 			if len(part) > 131_071 {
 				t.Fatalf("%s: command segment exceeds MAX_ARG_STRLEN (%d chars)", name, len(part))
 			}
@@ -66,7 +66,7 @@ func TestBuildRemoteWriteCommandChunkedRoundTrip(t *testing.T) {
 func TestBuildRemoteWriteCommandRealSnapshotSize(t *testing.T) {
 	payload := bytesN(113_022, 'x')
 	cmd := BuildRemoteWriteCommand("/tmp/axis-knows-1789510046272675793.json", payload)
-	for _, part := range strings.Split(cmd, " && ") {
+	for part := range strings.SplitSeq(cmd, " && ") {
 		if len(part) > 131_071 {
 			t.Fatalf("segment %d chars exceeds MAX_ARG_STRLEN", len(part))
 		}

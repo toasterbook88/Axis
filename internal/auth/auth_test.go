@@ -22,7 +22,7 @@ func TestLoadOrGenerateToken_Race(t *testing.T) {
 	tokens := make([]string, goroutines)
 
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		go func(idx int) {
 			defer wg.Done()
 			token, err := LoadOrGenerateToken()

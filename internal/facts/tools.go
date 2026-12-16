@@ -437,7 +437,7 @@ const llamaVersionLine = "version:"
 // selectVersionLine returns the first line of out that starts with prefix,
 // or "" when none does.
 func selectVersionLine(out, prefix string) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, prefix) {
 			return line
 		}
@@ -553,13 +553,13 @@ func DiscoverTools(ctx context.Context) []models.ToolInfo {
 // ("11.4.0-1ubuntu1~22.04) 11.4.0"), so the first digit token is not enough.
 func parseVersionString(raw string) string {
 	line := raw
-	if idx := strings.IndexByte(raw, '\n'); idx != -1 {
-		line = raw[:idx]
+	if before, _, ok := strings.Cut(raw, "\n"); ok {
+		line = before
 	}
 	line = strings.TrimSpace(line)
 
 	var first string
-	for _, field := range strings.Fields(line) {
+	for field := range strings.FieldsSeq(line) {
 		clean, ok := versionToken(field)
 		if !ok {
 			continue

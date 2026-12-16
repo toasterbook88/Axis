@@ -69,9 +69,7 @@ func startTestSSHAgent(t testing.TB, privateKey any) *testSSHAgent {
 			server.mu.Lock()
 			server.conns[conn] = struct{}{}
 			server.mu.Unlock()
-			server.wg.Add(1)
-			go func() {
-				defer server.wg.Done()
+			server.wg.Go(func() {
 				defer server.active.Add(-1)
 				defer func() {
 					server.mu.Lock()
@@ -80,7 +78,7 @@ func startTestSSHAgent(t testing.TB, privateKey any) *testSSHAgent {
 				}()
 				defer conn.Close()
 				_ = agent.ServeAgent(keyring, conn)
-			}()
+			})
 		}
 	}()
 	return server
@@ -164,7 +162,7 @@ func TestSSHExecutorDoesNotAccumulateAgentConnections(t *testing.T) {
 	defer restore()
 
 	const attempts = 12
-	for i := 0; i < attempts; i++ {
+	for i := range attempts {
 		exec := NewSSHExecutor(server.Host(), server.Port(), "axis", 5)
 		if err := exec.Connect(context.Background()); err != nil {
 			t.Fatalf("connect %d: %v", i, err)

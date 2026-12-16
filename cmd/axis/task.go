@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1003,8 +1004,8 @@ func taskHistoryCmd() *cobra.Command {
 
 			fmt.Fprintln(out, ui.Bold("AXIS Task Execution History"))
 			tbl := ui.NewTable("EXEC ID", "TIMESTAMP", "NODE", "EXIT CODE", "OBS RSS", "DURATION", "COMMAND")
-			for i := len(st.TaskHistory) - 1; i >= 0; i-- {
-				rec := st.TaskHistory[i]
+			for _, rec := range slices.Backward(st.TaskHistory) {
+
 				execIDShort := rec.ExecID
 				parts := strings.SplitN(rec.ExecID, "-", 2)
 				if len(parts) == 2 && len(parts[0]) > 8 {

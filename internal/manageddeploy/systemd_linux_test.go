@@ -132,7 +132,7 @@ func TestNativeSystemdInDisposableVM(t *testing.T) {
 	if output, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "stop", "--", key.Unit).CombinedOutput(); err != nil {
 		t.Fatalf("fixture stop: %s, %v", output, err)
 	}
-	for attempt := 0; attempt < 12; attempt++ {
+	for attempt := range 12 {
 		manager, err := observer.openManager(ctx)
 		if err != nil {
 			t.Fatal(err)

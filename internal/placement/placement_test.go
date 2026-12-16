@@ -2090,7 +2090,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 	reqsTurbo := models.TaskRequirements{MemoryRequestMB: 512, PrefersTurboQuant: true}
 
 	cases := 0
-	for trial := 0; trial < 400; trial++ {
+	for trial := range 400 {
 		n := 2 + rng.Intn(5) // 2..6 candidates
 		nodes := make([]models.NodeFacts, n)
 		for i := range nodes {
@@ -2129,7 +2129,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 			// prefer j over i (i.e. the sort is consistent with the comparator).
 			steps := rankComparisonSteps(r)
 			rankedKeys := keys // already aligned with ranked by rankCandidatesWithKeys
-			for i := 0; i < len(rankedKeys); i++ {
+			for i := range rankedKeys {
 				for j := i + 1; j < len(rankedKeys); j++ {
 					c := compareRankKeys(steps, rankedKeys[i], rankedKeys[j])
 					if c == 0 {

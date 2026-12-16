@@ -782,10 +782,7 @@ func printAgentSessionDetails(w io.Writer, target ModelChoice, autoApprove bool,
 
 	printRow := func(label, value string, isBold bool) {
 		valPlain := ui.StripANSIAndControls(value)
-		pad := 38 - len(valPlain)
-		if pad < 0 {
-			pad = 0
-		}
+		pad := max(38-len(valPlain), 0)
 		valDisp := value
 		if isBold {
 			valDisp = ui.Bold(value)

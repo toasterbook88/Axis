@@ -91,7 +91,7 @@ func (c *HardwareCollector) hardwareCounters(ctx context.Context) hardwareCounte
 
 func parseHardwareCPU(raw string) map[string][2]uint64 {
 	result := map[string][2]uint64{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 5 || !strings.HasPrefix(f[0], "cpu") {
 			continue
@@ -118,7 +118,7 @@ func parseHardwareCPU(raw string) map[string][2]uint64 {
 
 func parseHardwareDiskstats(raw string) map[string]map[string]uint64 {
 	result := map[string]map[string]uint64{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 14 {
 			continue
@@ -149,7 +149,7 @@ func parseHardwareDiskstats(raw string) map[string]map[string]uint64 {
 
 func parseHardwareNetdev(raw string) map[string]map[string]uint64 {
 	result := map[string]map[string]uint64{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		name, tail, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
@@ -229,7 +229,7 @@ var macDiskCounter = regexp.MustCompile(`"(Bytes \(Read\)|Bytes \(Write\)|Operat
 func parseMacHardwareDisk(raw string) map[string]map[string]uint64 {
 	result := map[string]map[string]uint64{}
 	id := ""
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if _, tail, ok := strings.Cut(line, "+-o "); ok {
 			fields := strings.Fields(tail)
 			id = ""

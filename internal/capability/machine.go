@@ -2,6 +2,7 @@ package capability
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 )
@@ -149,10 +150,8 @@ func withSubject(subjects []string, s string) []string {
 	if s == "" {
 		return subjects
 	}
-	for _, have := range subjects {
-		if have == s {
-			return subjects
-		}
+	if slices.Contains(subjects, s) {
+		return subjects
 	}
 	out := append(append([]string(nil), subjects...), s)
 	sort.Strings(out)

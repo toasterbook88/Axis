@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/toasterbook88/axis/internal/a2a"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -932,10 +933,5 @@ func stubStatusLiveLoader(t *testing.T, fn func(context.Context) (*models.Cluste
 }
 
 func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }

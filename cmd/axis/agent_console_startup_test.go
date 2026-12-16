@@ -408,7 +408,7 @@ func TestConsoleStartup_SelectOpensPicker(t *testing.T) {
 func TestConsoleStartup_CompactBeforeReadyFailsVisibly(t *testing.T) {
 	h := newConsoleStartupHarness(t, nil)
 	conv := chat.NewConversation(32768)
-	for i := 0; i < 14; i++ {
+	for i := range 14 {
 		conv.Append(chat.Message{Role: chat.RoleUser, Content: fmt.Sprintf("question %d", i)})
 		conv.Append(chat.Message{Role: chat.RoleAssistant, Content: fmt.Sprintf("answer %d", i)})
 	}

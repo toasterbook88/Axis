@@ -197,7 +197,7 @@ func startTestUnit(t *testing.T, unit, fixture string) {
 
 func testUnitPID(t *testing.T, unit string) int {
 	t.Helper()
-	for i := 0; i < 25; i++ {
+	for range 25 {
 		fields := testNativeCommand(t, "systemctl", "show", "--property=MainPID", "--value", "--", unit)
 		if pid, err := strconv.Atoi(fields); err == nil && pid > 1 {
 			return pid

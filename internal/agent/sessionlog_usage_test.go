@@ -55,7 +55,7 @@ func TestDailySessionLogDistinguishesMissingUsageFromReported(t *testing.T) {
 	// The flag must be on disk for the missing case, not dropped by omitempty,
 	// and must not appear on other record kinds.
 	var finishedLines []string
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if line == "" {
 			continue
 		}

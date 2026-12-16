@@ -208,10 +208,7 @@ func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, 
 
 	if n.Resources != nil {
 		allocatable := allocatableRAM(n)
-		effHeadroom := n.Resources.RAMAllocatableMB - n.RAMReservedMB
-		if effHeadroom < 0 {
-			effHeadroom = 0
-		}
+		effHeadroom := max(n.Resources.RAMAllocatableMB-n.RAMReservedMB, 0)
 		reasoning = append(reasoning,
 			fmt.Sprintf("%dMB allocatable headroom (%dMB allocatable capacity, %dMB leased/reserved)",
 				effHeadroom, n.Resources.RAMAllocatableMB, n.RAMReservedMB))
@@ -279,15 +276,9 @@ func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, 
 		var penalty int64
 		if minNeeded > 0 && n.RAMReservedMB > 0 && clusterReserved > 0 {
 			share := float64(n.RAMReservedMB) / float64(clusterReserved)
-			penalty = int64(math.Round(share * float64(minNeeded) * 1.5))
-			if penalty < 0 {
-				penalty = 0
-			}
+			penalty = max(int64(math.Round(share*float64(minNeeded)*1.5)), 0)
 		}
-		adjusted := free - penalty
-		if adjusted < 0 {
-			adjusted = 0
-		}
+		adjusted := max(free-penalty, 0)
 		headroom = adjusted - minNeeded
 	}
 

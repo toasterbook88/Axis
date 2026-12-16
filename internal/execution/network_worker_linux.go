@@ -565,7 +565,7 @@ func (w *networkWorker) unitState(ctx context.Context, unit string) (loaded, act
 		return false, false, err
 	}
 	values := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		pair := strings.SplitN(line, "=", 2)
 		if len(pair) == 2 {
 			values[pair[0]] = pair[1]
@@ -787,7 +787,7 @@ func (w *networkWorker) observe(ctx context.Context, r networkRootRecord) (Netwo
 	if err != nil {
 		return result, err
 	}
-	result.TablePresent = networkBool(present)
+	result.TablePresent = new(present)
 	result.RuleExact = exact
 	if present && !owned {
 		return result, errors.New("table ownership marker mismatch")
@@ -964,7 +964,7 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 			recoveryActive = recoveryActive || active
 		}
 		if listed {
-			result.TablePresent = networkBool(present)
+			result.TablePresent = new(present)
 		}
 		result.TimerActive = timerActive
 		result.RecoveryActive = recoveryActive
@@ -987,7 +987,7 @@ func (w *networkWorker) rollback(ctx context.Context, r networkRootRecord, disar
 			}
 			recoveryActive = recoveryActive || active
 		}
-		result.TablePresent = networkBool(present)
+		result.TablePresent = new(present)
 		result.TimerActive = timerActive
 		result.RecoveryActive = recoveryActive
 		combined := errors.Join(err, timerErr, recCheckErr)

@@ -85,7 +85,7 @@ func ExecutionOriginFromNode(n NodeFacts) ExecutionOrigin {
 // ParseDarwinPlatformUUID extracts a platform UUID from either ioreg or
 // system_profiler output.
 func ParseDarwinPlatformUUID(out string) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue

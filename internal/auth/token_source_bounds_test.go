@@ -79,7 +79,7 @@ func TestReadTokenFileRejectsNonRegularAndOversized(t *testing.T) {
 			}
 
 			ft, logs := newTestFileToken(t, path, tokA)
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				ft.poll()
 			}
 			if got := ft.Current(); got != tokA {
@@ -159,7 +159,7 @@ func TestFileTokenRefreshDoesNotRereadUnchangedFile(t *testing.T) {
 	reads := countReads(ft)
 
 	ft.Refresh() // first call has no stamp yet and reads once
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		if got := ft.Refresh(); got != tokA {
 			t.Fatalf("Refresh() = %q, want A", got)
 		}
@@ -198,15 +198,13 @@ func TestFileTokenConcurrentRefreshReadsOnce(t *testing.T) {
 	writeTokenFile(t, path, tokB)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < 64; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 64 {
+		wg.Go(func() {
 			<-start
 			if got := ft.Refresh(); got != tokB {
 				t.Errorf("Refresh() = %q, want B", got)
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

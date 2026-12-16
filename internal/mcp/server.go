@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -45,10 +46,8 @@ func registerEventInterest(eventName, subscriber string) {
 	eventInterests.Lock()
 	defer eventInterests.Unlock()
 	subs := eventInterests.byEvent[eventName]
-	for _, s := range subs {
-		if s == subscriber {
-			return
-		}
+	if slices.Contains(subs, subscriber) {
+		return
 	}
 	eventInterests.byEvent[eventName] = append(subs, subscriber)
 }
@@ -819,7 +818,7 @@ func registerEventInterestTool(ctx context.Context, req mcpproto.CallToolRequest
 	}
 
 	registered := []string{}
-	for _, name := range strings.Split(eventsStr, ",") {
+	for name := range strings.SplitSeq(eventsStr, ",") {
 		name = strings.TrimSpace(name)
 		if name != "" {
 			registerEventInterest(name, subscriber)

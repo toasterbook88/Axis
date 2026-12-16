@@ -20,7 +20,7 @@ import (
 // "name=systemd" hierarchy. It returns "" when neither is present.
 func parseSystemdCgroup(content string) string {
 	var legacy string
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		parts := strings.SplitN(strings.TrimSpace(line), ":", 3)
 		if len(parts) != 3 {
 			continue

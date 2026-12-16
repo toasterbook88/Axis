@@ -202,10 +202,7 @@ func TestApprovalOverlayRenderUTF8ValidityAndAlignment(t *testing.T) {
 		topRunes := utf8.RuneCountInString(topBorder)
 		bottomRunes := utf8.RuneCountInString(bottomBorder)
 
-		expectedBoxWidth := effectiveWidth(w) - 2
-		if expectedBoxWidth < 30 {
-			expectedBoxWidth = 30
-		}
+		expectedBoxWidth := max(effectiveWidth(w)-2, 30)
 
 		if topRunes != expectedBoxWidth {
 			t.Errorf("width %d: top border rune count = %d, expected %d", w, topRunes, expectedBoxWidth)

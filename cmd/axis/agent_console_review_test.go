@@ -57,11 +57,9 @@ func routeConcurrently(t *testing.T, hide bool) string {
 	}
 	var wg sync.WaitGroup
 	for range calls {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = res.Backend.ChatStream(ctx, []chat.Message{{Role: "user", Content: "status"}}, nil, nil)
-		}()
+		})
 	}
 	wg.Wait()
 	return startup + "\n--after--\n" + strings.TrimPrefix(errW.String(), startup)

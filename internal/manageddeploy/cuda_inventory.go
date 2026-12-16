@@ -21,7 +21,7 @@ func LocalCUDAUUIDs(ctx context.Context) ([]string, error) {
 		return nil, errors.New("nvidia-smi failed")
 	}
 	var uuids []string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

@@ -83,7 +83,7 @@ func TestTranscriptMidJSONLTailScanAndIncompleteEOF(t *testing.T) {
 	}
 	// Write > 2 MiB of valid old records so the tail scan lands mid-record.
 	pad := strings.Repeat("x", 4000)
-	for i := 0; i < 600; i++ {
+	for i := range 600 {
 		_, _ = fmt.Fprintf(f, `{"type":"user","timestamp":"2026-12-05T10:00:00Z","message":{"content":"old-%03d-%s"}}`+"\n", i, pad)
 	}
 	_, _ = f.WriteString(`{"type":"user","timestamp":"2026-12-05T19:00:00Z","message":{"content":"newest valid prompt"}}` + "\n")

@@ -165,10 +165,7 @@ func (c *Conversation) compact() {
 
 func (c *Conversation) compactableCount() int {
 	n := 0
-	protect := len(c.messages) - 4
-	if protect < 0 {
-		protect = 0
-	}
+	protect := max(len(c.messages)-4, 0)
 	for i, m := range c.messages {
 		if i >= protect {
 			break
@@ -184,10 +181,7 @@ func (c *Conversation) compactableCount() int {
 }
 
 func (c *Conversation) compactOldest() {
-	protect := len(c.messages) - 4
-	if protect < 0 {
-		protect = 0
-	}
+	protect := max(len(c.messages)-4, 0)
 	for i, m := range c.messages {
 		if i >= protect {
 			return

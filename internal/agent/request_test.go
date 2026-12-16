@@ -140,7 +140,7 @@ func TestNoRequestExceedsBudgetAtDefault(t *testing.T) {
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "search everything"})
 	turnCtx := []string{strings.Repeat("c", 20000)}
 	_, u := a.budget()
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		addRound(a, "t", 6000)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "search everything", turnCtx); err != nil {
 			t.Fatal(err)
@@ -301,7 +301,7 @@ func TestRoundUsesCapturedBackendBudget(t *testing.T) {
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
 	// About 15,000 tokens of results plus the fixed prompt: over 16K, under
 	// 64K, and trimmable to fit 16K outside the newest 4 messages.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		addRound(a, fmt.Sprintf("t%d", i), 6000)
 	}
 	backend, _, bud, _ := a.backendState()
@@ -321,14 +321,14 @@ func TestCompactionCountsOnlyWhatItReplaces(t *testing.T) {
 	a := newRoundAgent(t, 65536, AutonomyDefault, noopChatBackend{}, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: compactedSummaryPrefix + "earlier work"})
 	var calls []chat.ToolCall
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		calls = append(calls, chat.ToolCall{ID: fmt.Sprintf("c%d", i), Function: chat.ToolCallFunction{Name: "grep_search", Arguments: json.RawMessage(`{}`)}})
 	}
 	a.conv.Append(chat.Message{Role: chat.RoleAssistant, ToolCalls: calls})
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		a.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: fmt.Sprintf("c%d", i), Content: strings.Repeat("r", 3000)})
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "step"})
 	}
 	if msgs := a.conv.Messages(); msgs[len(msgs)-protectLastTurns].Role != chat.RoleTool {
@@ -345,7 +345,7 @@ func TestForcedCompactionSkipsLoneSummary(t *testing.T) {
 	b := &budgetBackend{summary: "s"}
 	a := newRoundAgent(t, 65536, AutonomyDefault, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: compactedSummaryPrefix + "earlier work"})
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		addRound(a, fmt.Sprintf("t%d", i), 100)
 	}
 	if a.shouldCompact(1<<20, 1000, 1, true) {
@@ -369,7 +369,7 @@ func TestNoCompactionThrashAtSmallBudget(t *testing.T) {
 	// trigger is true every round. Compaction first runs at round 17, once
 	// enough is freeable; its 750-token summary alone passes the 10% guard,
 	// so counting it would compact again on every later round.
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		addRound(a, "t", 400)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {
 			t.Fatal(err)
@@ -390,7 +390,7 @@ func TestNoCompactionWhenFixedPartExceedsBudget(t *testing.T) {
 	b := &budgetBackend{summary: "s"}
 	a := newRoundAgent(t, 1000, AutonomyFull, b, &out)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		addRound(a, "t", 300)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {
 			t.Fatal(err)
@@ -437,11 +437,11 @@ func TestCompactionKeepsToolCallWithResults(t *testing.T) {
 	b := &budgetBackend{summary: "s"}
 	a := newRoundAgent(t, 65536, AutonomyDefault, b, io.Discard)
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		addRound(a, fmt.Sprintf("old%d", i), 100)
 	}
 	a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "done"})
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		addRound(a, fmt.Sprintf("new%d", i), 100)
 	}
 	msgs := a.conv.Messages()

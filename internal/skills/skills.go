@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -133,13 +134,7 @@ func (s *Store) RecordSuccess(desc, command, node string) {
 			}
 			sort.Strings(candidates)
 
-			foundCurrent := false
-			for _, cand := range candidates {
-				if cand == s.Skills[i].PreferredNode {
-					foundCurrent = true
-					break
-				}
-			}
+			foundCurrent := slices.Contains(candidates, s.Skills[i].PreferredNode)
 			if foundCurrent && s.Skills[i].PreferredNode != "" {
 				// preserve
 			} else if len(candidates) > 0 {

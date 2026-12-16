@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // RunStop says why the most recent Run (or RunWithSinks) returned.
@@ -131,10 +132,8 @@ func (a *Agent) noteScopeRefused(name string) {
 	}
 	a.outcomeMu.Lock()
 	defer a.outcomeMu.Unlock()
-	for _, n := range a.scopeRefused {
-		if n == name {
-			return
-		}
+	if slices.Contains(a.scopeRefused, name) {
+		return
 	}
 	a.scopeRefused = append(a.scopeRefused, name)
 }
