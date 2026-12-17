@@ -59,6 +59,19 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 		return got, err
 	}
 	if !positive {
+		// A closed window or a preset reason still has to show a charge
+		// that committed while this observation said prepared. Another
+		// status is already the answer and must not be replaced.
+		if got.State == "prepared" {
+			if charge, ok := c.visibleCharge(i); ok {
+				charge.Polls = got.Polls
+				if err := c.saveDecision(filepath.Join(dir, "stop.json"), charge, false); err != nil {
+					charge.Reason = "shadow_write_failed"
+					return charge, err
+				}
+				return charge, nil
+			}
+		}
 		return got, ctx.Err()
 	}
 
