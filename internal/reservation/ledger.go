@@ -277,15 +277,58 @@ func (l *Ledger) systemReserveFor(node string) int64 {
 // Fails if node capacity is unknown or if it would violate overcommit limits
 // or per-node caps.
 func (l *Ledger) Reserve(req Entry) (*Entry, error) {
-	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
-		return nil, ErrManagedHold
-	}
-	return l.reserve(context.Background(), Path(), req, time.Time{}, nil, nil)
+	return l.ReserveContext(context.Background(), req)
 }
 
-func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBefore time.Time,
+func checkOrdinaryRequest(req Entry) error {
+	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
+		return ErrManagedHold
+	}
+	if req.VRAMMB != 0 {
+		return errors.New("reservation: ordinary grants require zero VRAM; a device-bound managed claim is required for VRAM")
+	}
+	return nil
+}
+
+// ReserveContext admits an ordinary RAM grant under the caller's deadline.
+func (l *Ledger) ReserveContext(ctx context.Context, req Entry) (*Entry, error) {
+	if err := checkOrdinaryRequest(req); err != nil {
+		return nil, err
+	}
+	return l.reserve(ctx, Path(), req, grantWindow{}, nil, nil)
+}
+
+type grantWindow struct {
+	observedAt time.Time // set only for a standalone snapshot grant
+	before     time.Time
+}
+
+// ReserveFromSnapshot uses a private ledger. Reclamation and admission share
+// one reload and one write, so refusal cannot persist a partial sweep.
+func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration) (*Entry, error) {
+	if err := checkOrdinaryRequest(req); err != nil {
+		return nil, err
+	}
+	if snap == nil || snap.Timestamp.IsZero() || maxAge <= 0 {
+		return nil, errors.New("reservation: snapshot time and positive freshness window required")
+	}
+	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge)}
+	now := time.Now()
+	if now.Before(window.observedAt) || !now.Before(window.before) {
+		return nil, errors.New("reservation: cluster snapshot is stale or from the future")
+	}
+	ctx, cancel := context.WithDeadline(ctx, window.before)
+	defer cancel()
+	l := NewLedger(DefaultLimits(), nil)
+	l.SetNodeLimits(snap.Nodes)
+	return l.reserve(ctx, Path(), req, window, nil, nil)
+}
+
+func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window grantWindow,
 	store *ManagedLedger, managedAdmission func(context.Context) (ManagedObservation, error)) (*Entry, error) {
-	l.fileMu.Lock()
+	if err := l.lockWriter(ctx); err != nil {
+		return nil, err
+	}
 	defer l.fileMu.Unlock()
 
 	var root *os.Root
@@ -321,6 +364,11 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 	if store == nil {
 		if err := l.reloadAtLocked(path); err != nil {
 			return nil, fmt.Errorf("reservation: cannot persist ledger without reloading committed state: %w", err)
+		}
+		if !window.observedAt.IsZero() {
+			l.mu.Lock()
+			_, reclaimReceipts, reclaimedMB = l.dropInactiveLocked(false)
+			l.mu.Unlock()
 		}
 	} else {
 		if err := store.verifyHeldLock(l.lockFile); err != nil {
@@ -470,7 +518,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 		}
 
 		now := l.now()
-		if managedAdmission != nil && !now.Before(dispatchBefore) {
+		if managedAdmission != nil && !now.Before(window.before) {
 			return nil, fmt.Errorf("%w: reservation dispatch window expired", ErrManagedHold)
 		}
 		if managedAdmission != nil || hasManaged {
@@ -494,6 +542,15 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 				if err := budget.grantLimits(&req, observation, now, totalRAM, l.systemReserveFor(req.Node)); err != nil {
 					return nil, err
 				}
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !window.observedAt.IsZero() {
+			now = l.now()
+			if now.Before(window.observedAt) || !now.Before(window.before) {
+				return nil, errors.New("reservation: snapshot no longer fresh at admission")
 			}
 		}
 		req.CreatedAt = now
@@ -541,7 +598,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, dispatchBe
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
 		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
 	}
-	// Leases reclaimed by the bound read are now persisted with the grant.
+	// Leases staged for reclamation are now persisted with the grant.
 	repairs.EmitAll(l.logger, reclaimReceipts)
 	if len(reclaimReceipts) > 0 {
 		l.mu.Lock()

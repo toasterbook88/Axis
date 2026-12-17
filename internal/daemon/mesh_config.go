@@ -51,6 +51,7 @@ func meshSettings(cfg *config.Config) meshRuntimeSettings {
 var errMeshRestartRequired = errors.New("restart required")
 
 func (d *Daemon) applyMeshConfig(data []byte) (mesh.ReconcileCounts, error) {
+	d.mesh.SuspendGossip()
 	cfg, err := config.Parse(data)
 	if err != nil {
 		return mesh.ReconcileCounts{}, err
@@ -105,6 +106,10 @@ func (d *Daemon) watchMeshConfig(ctx context.Context, path string) {
 			refresh := false
 			if err != nil {
 				refresh = !unreadable
+				if refresh {
+					d.mesh.SuspendGossip()
+				}
+				appliedSet = false
 				unreadable = true
 			} else {
 				refresh = unreadable || !observedSet || fingerprint != observed
@@ -112,6 +117,10 @@ func (d *Daemon) watchMeshConfig(ctx context.Context, path string) {
 				if !appliedSet || fingerprint != applied {
 					var counts mesh.ReconcileCounts
 					counts, err = d.applyMeshConfig(data)
+					if err != nil {
+						// Revalidate even if the next read returns the last good bytes.
+						appliedSet = false
+					}
 					if err == nil {
 						// The first apply at watcher start usually repeats the
 						// startup seeds; log it only when it changed something.

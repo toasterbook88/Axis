@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -119,8 +120,6 @@ type daemonMetadata struct {
 
 type Daemon struct {
 	mu             sync.RWMutex
-	refreshing     atomic.Bool
-	pendingRefresh chan string
 	wg             sync.WaitGroup // tracks background goroutines for graceful drain
 	collector      Collector
 	interval       time.Duration
@@ -163,7 +162,7 @@ type Daemon struct {
 	pendingMu          sync.Mutex
 	pendingTriggers    map[string]bool
 	pendingRequestedAt time.Time
-	activeRequestedAt  time.Time
+	refreshDone        chan struct{} // non-nil while a collector owns the queue
 	maxRefreshLatency  time.Duration
 
 	// Snapshot change subscribers (O-10). Hooks are invoked once per refresh
@@ -306,8 +305,8 @@ func NewDefault(interval time.Duration) *Daemon {
 
 		if !meshDisabled {
 			d.mesh = mesh.New(selfPeer, meshCfg, nil)
-			for _, seed := range seedPeers {
-				d.mesh.AddSeed(seed)
+			if _, err := d.mesh.ReconcileSeeds(seedPeers); err != nil {
+				slog.Error("daemon: initial mesh routes rejected, gossip suspended", "error", err)
 			}
 		}
 	}
@@ -327,7 +326,6 @@ func New(interval time.Duration, collector Collector) *Daemon {
 		staleThreshold:  defaultStaleThreshold,
 		snapshotPath:    DefaultSnapshotPath(),
 		ledger:          reservation.NewLedger(reservation.DefaultLimits(), nil),
-		pendingRefresh:  make(chan string, 1),
 		pendingTriggers: make(map[string]bool),
 		snapshotHooks:   make(map[string]*snapshotHook),
 		startedAt:       time.Now(),
@@ -648,6 +646,16 @@ func (d *Daemon) WaitStopped(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+		return
+	}
+	d.pendingMu.Lock()
+	active := d.refreshDone
+	d.pendingMu.Unlock()
+	if active != nil {
+		select {
+		case <-active:
+		case <-ctx.Done():
+		}
 	}
 }
 
@@ -667,85 +675,60 @@ func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !d.refreshing.CompareAndSwap(false, true) {
-		// Already refreshing, queue the trigger (coalescing triggers and measuring requestedAt)
-		d.pendingMu.Lock()
+	requested := time.Now()
+	d.pendingMu.Lock()
+	if d.refreshDone != nil {
 		if d.pendingTriggers == nil {
 			d.pendingTriggers = make(map[string]bool)
 		}
-		d.pendingTriggers[trigger] = true
+		for part := range strings.SplitSeq(trigger, ",") {
+			d.pendingTriggers[part] = true
+		}
 		if d.pendingRequestedAt.IsZero() {
-			d.pendingRequestedAt = time.Now()
+			d.pendingRequestedAt = requested
 		}
 		d.pendingMu.Unlock()
-
-		select {
-		case <-d.pendingRefresh:
-		default:
-		}
-		select {
-		case d.pendingRefresh <- "coalesced":
-		default:
-		}
 		return nil
 	}
+	d.refreshDone = make(chan struct{})
+	d.pendingMu.Unlock()
 
-	// We are the winner: record start time for latency fallback
-	startTime := time.Now()
-
-	// Do the refresh
 	err := d.doRefresh(ctx, trigger)
-
-	// After refresh, process pending triggers that came in while we were refreshing
-	var pendingTriggers map[string]bool
-	var pendingRequestedAt time.Time
-
-	d.pendingMu.Lock()
-	pendingTriggers = d.pendingTriggers
-	pendingRequestedAt = d.pendingRequestedAt
-	// Clear the pending triggers and reset the requestedAt for next cycle
-	d.pendingTriggers = make(map[string]bool)
-	d.pendingRequestedAt = time.Time{}
-	if !pendingRequestedAt.IsZero() {
-		d.activeRequestedAt = pendingRequestedAt
-	} else {
-		d.activeRequestedAt = startTime
+	if next, queued := d.takePending(requested); next != "" {
+		go d.drainRefreshes(next, queued)
 	}
-	d.pendingMu.Unlock()
-
-	defer func() {
-		d.refreshing.Store(false)
-
-		var nextTrigger string
-		if len(pendingTriggers) > 0 {
-			var keys []string
-			for k := range pendingTriggers {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			nextTrigger = strings.Join(keys, ",")
-		}
-
-		select {
-		case <-d.pendingRefresh:
-		default:
-		}
-
-		if nextTrigger != "" {
-			d.scheduleRefresh(nextTrigger)
-		}
-	}()
-
-	// Latency measurement
-	now := time.Now()
-	d.pendingMu.Lock()
-	latency := now.Sub(d.activeRequestedAt)
-	if latency > d.maxRefreshLatency {
-		d.maxRefreshLatency = latency
-	}
-	d.pendingMu.Unlock()
-
 	return err
+}
+
+// takePending transfers ownership directly to the next batch or goes idle.
+// A caller joining after this decision either sees an owner or becomes one.
+func (d *Daemon) takePending(requested time.Time) (string, time.Time) {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	d.maxRefreshLatency = max(d.maxRefreshLatency, time.Since(requested))
+	if len(d.pendingTriggers) == 0 {
+		close(d.refreshDone)
+		d.refreshDone = nil
+		return "", time.Time{}
+	}
+	keys := make([]string, 0, len(d.pendingTriggers))
+	for key := range d.pendingTriggers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	queued := d.pendingRequestedAt
+	clear(d.pendingTriggers)
+	d.pendingRequestedAt = time.Time{}
+	return strings.Join(keys, ","), queued
+}
+
+func (d *Daemon) drainRefreshes(trigger string, requested time.Time) {
+	for trigger != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
+		_ = d.doRefresh(ctx, trigger)
+		cancel()
+		trigger, requested = d.takePending(requested)
+	}
 }
 
 func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
@@ -873,7 +856,7 @@ func (d *Daemon) publishRefresh(snap *models.ClusterSnapshot, result refreshResu
 	now, trigger := result.collectedAt, result.trigger
 	d.nextRefreshAt = now.Add(d.interval)
 	d.lastTrigger = trigger
-	if trigger == RefreshTriggerConfigChange {
+	if slices.Contains(strings.Split(trigger, ","), RefreshTriggerConfigChange) {
 		d.lastConfigAt = now
 	}
 	d.refreshCount++

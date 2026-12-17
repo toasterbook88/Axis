@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -349,16 +350,98 @@ func TestHMAC_VerifyMessageWithEmbeddedMAC(t *testing.T) {
 	}
 }
 
+func TestOnlyConfiguredRoutesCanReceiveGossip(t *testing.T) {
+	m := New(Peer{Name: "local"}, DefaultConfig(), nil)
+	seed := Peer{Name: "configured", Hostname: "approved.example", Port: 12345}
+	m.AddSeed(seed)
+	for _, name := range []string{"learned", "promoted"} {
+		m.mergePeer(Peer{Name: name, Hostname: name + ".example", Source: "config"}, time.Now())
+	}
+	if err := m.Trust("promoted"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReconcileSeeds([]Peer{seed}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Peers()) != 3 {
+		t.Fatal("expected the learned rows to remain visible")
+	}
+	if got := m.selectFanOut(); len(got) != 1 || got[0].address != "approved.example:12345" {
+		t.Fatalf("outbound gossip selected %v", got)
+	}
+}
+
+func TestGossipRevalidatesBeforeResolutionAndSend(t *testing.T) {
+	seed := Peer{Name: "seed", StableID: "approved", Hostname: "approved.example", Port: 12345}
+	m := New(Peer{Name: "self"}, DefaultConfig(), nil)
+	m.AddSeed(seed)
+	target := m.selectFanOut()[0]
+	var resolutions, writes int
+	resolve := func(_, _ string) (*net.UDPAddr, error) {
+		resolutions++
+		return &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: seed.Port}, nil
+	}
+	write := func(*net.UDPAddr) error {
+		if m.mu.TryLock() {
+			m.mu.Unlock()
+			t.Fatal("policy may change during datagram write")
+		}
+		writes++
+		return nil
+	}
+	send := func(tgt gossipTarget, lookup func(string, string) (*net.UDPAddr, error)) {
+		t.Helper()
+		if err := m.sendGossip(tgt, lookup, write); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(target, resolve)
+	m.SuspendGossip()
+	send(target, resolve)
+	if len(m.selectFanOut()) != 0 || resolutions != 1 || writes != 1 {
+		t.Fatal("suspended batch used")
+	}
+	replace := func(host string) {
+		next := seed
+		next.Hostname = host
+		if _, err := m.ReconcileSeeds([]Peer{next}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(seed.Hostname)
+	send(target, resolve)
+	if resolutions != 1 {
+		t.Fatal("old batch reached DNS after recovery")
+	}
+	target = m.selectFanOut()[0]
+	send(target, func(network, address string) (*net.UDPAddr, error) {
+		// DNS must run outside the mesh lock. Replace the binding twice
+		// while this lookup is in flight, restoring the same endpoint.
+		replace("changed.example")
+		replace(seed.Hostname)
+		return resolve(network, address)
+	})
+	if writes != 1 || resolutions != 2 {
+		t.Fatalf("revoked batch sent: %d lookups, %d writes", resolutions, writes)
+	}
+	target = m.selectFanOut()[0]
+	send(target, func(network, address string) (*net.UDPAddr, error) {
+		m.handleMessage(gossipMessage{Type: "leave", Sender: seed})
+		return resolve(network, address)
+	})
+	if writes != 1 || len(m.selectFanOut()) != 0 {
+		t.Fatal("sent to dead peer")
+	}
+}
+
 func TestSelectFanOut_LessThanFanOut(t *testing.T) {
 	self := Peer{Name: "node-a", Hostname: "10.0.0.1", StableID: "id-a"}
 	cfg := DefaultConfig()
 	cfg.FanOut = 5
 	m := New(self, cfg, nil)
 
-	m.mu.Lock()
-	m.peers["id-b"] = &Peer{Name: "b", Hostname: "10.0.0.2", StableID: "id-b", State: PeerVerified}
-	m.peers["id-c"] = &Peer{Name: "c", Hostname: "10.0.0.3", StableID: "id-c", State: PeerVerified}
-	m.mu.Unlock()
+	m.AddSeed(Peer{Name: "b", Hostname: "b.example", StableID: "id-b"})
+	m.AddSeed(Peer{Name: "c", Hostname: "c.example", StableID: "id-c"})
 
 	m.mu.RLock()
 	targets := m.selectFanOut()

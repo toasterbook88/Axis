@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1115,65 +1114,70 @@ func TestCanReserveUsesReservableRAMCap(t *testing.T) {
 }
 
 func TestDaemonRefreshCoalescingAndLatency(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	collector := func(ctx context.Context) (*models.ClusterSnapshot, error) {
-		return &models.ClusterSnapshot{}, nil
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan int, 4)
+	release := make(chan struct{})
+	var d *Daemon
+	var calls atomic.Int32
+	d = New(time.Hour, func(context.Context) (*models.ClusterSnapshot, error) {
+		n := int(calls.Add(1))
+		if n == 3 && d.Meta().LastRefreshTrigger != "skills-change,state-change" {
+			t.Errorf("wrong coalesced trigger: %q", d.Meta().LastRefreshTrigger)
+		}
+		started <- n
+		if n <= 2 {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &models.ClusterSnapshot{Status: models.SnapshotHealthy}, nil
+	})
+	d.SetSnapshotPath("")
+	waitFor := func(want int) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("collector %d, want %d", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("missing refresh %d", want)
+		}
 	}
-
-	d := New(10*time.Second, collector)
-	d.snapshotPath = filepath.Join(home, "snap.json")
-
-	// Trigger first refresh
-	ctx := context.Background()
-
-	// We lock the refreshing state by setting refreshing to true manually
-	d.refreshing.Store(true)
-
-	// While it is refreshing, queue skills-change and state-change
-	if err := d.RefreshWithTrigger(ctx, "skills-change"); err != nil {
-		t.Fatalf("first enqueue failed: %v", err)
+	first := make(chan error, 1)
+	go func() { first <- d.Refresh(ctx) }()
+	waitFor(1)
+	for _, label := range []string{"state-change", "skills-change,state-change"} {
+		if err := d.RefreshWithTrigger(ctx, label); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := d.RefreshWithTrigger(ctx, "state-change"); err != nil {
-		t.Fatalf("second enqueue failed: %v", err)
+	if calls.Load() != 1 {
+		t.Fatal("overlapping collectors")
 	}
-
-	// Release manual lock so deferred / scheduled refresh can run
-	d.refreshing.Store(false)
-
-	// Schedule next coalesced run manually using the defer-trigger queue logic
-	d.pendingMu.Lock()
-	var keys []string
-	for k := range d.pendingTriggers {
-		keys = append(keys, k)
+	release <- struct{}{}
+	if err := <-first; err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(keys)
-	nextTrigger := strings.Join(keys, ",")
-	d.pendingMu.Unlock()
-
-	if nextTrigger != "skills-change,state-change" {
-		t.Fatalf("expected keys to be sorted coalesced 'skills-change,state-change', got %q", nextTrigger)
+	waitFor(2)
+	// The first pending set has been claimed. No ticker or additional
+	// trigger will come along to rescue this single late request.
+	if err := d.RefreshWithTrigger(ctx, RefreshTriggerBeaconChange); err != nil {
+		t.Fatal(err)
 	}
-
-	// Run coalesced refresh manually
-	err := d.RefreshWithTrigger(ctx, nextTrigger)
-	if err != nil {
-		t.Fatalf("manual coalesced refresh failed: %v", err)
+	if calls.Load() != 2 {
+		t.Fatal("overlapping follow-up")
 	}
-
-	meta := d.Meta()
-	if meta.LastRefreshTrigger != "skills-change,state-change" {
-		t.Fatalf("expected last trigger to be 'skills-change,state-change', got %q", meta.LastRefreshTrigger)
+	release <- struct{}{}
+	waitFor(3)
+	d.WaitStopped(ctx)
+	if ctx.Err() != nil || calls.Load() != 3 || d.Meta().LastRefreshTrigger != RefreshTriggerBeaconChange || d.MaxRefreshLatency() <= 0 {
+		t.Fatalf("failed to drain queue: calls=%d meta=%+v", calls.Load(), d.Meta())
 	}
-
-	if meta.MaxRefreshLatencyMs < 0 {
-		t.Fatalf("expected non-negative MaxRefreshLatencyMs, got %d", meta.MaxRefreshLatencyMs)
-	}
-
-	// Grace period for any leaked goroutines from prior watch tests to finish
-	// file operations before t.TempDir() cleanup runs.
-	time.Sleep(100 * time.Millisecond)
 }
 
 func TestDaemonMetaExposesRouteProbeStats(t *testing.T) {

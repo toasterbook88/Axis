@@ -10,6 +10,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/reservation"
+	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
 func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr string) {
@@ -44,7 +45,7 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 			),
 			mcpproto.WithInteger(
 				"vram_mb",
-				mcpproto.Description("Optional amount of VRAM in MB to reserve."),
+				mcpproto.Description("Ordinary leases are RAM-only. Omit this field or pass zero."),
 			),
 			mcpproto.WithInteger(
 				"duration_seconds",
@@ -93,10 +94,6 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	)
 }
 
-func populateLedgerCapacity(ledger *reservation.Ledger, snap *models.ClusterSnapshot) {
-	ledger.SetNodeLimits(snap.Nodes)
-}
-
 func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest, useCache bool, cacheAddr string) (*mcpproto.CallToolResult, error) {
 	node, err := req.RequireString("node")
 	if err != nil {
@@ -116,46 +113,44 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 	}
 
 	id := req.GetString("id", "")
-	vramMB := req.GetInt("vram_mb", 0)
+	if v, ok := req.GetArguments()["vram_mb"]; ok {
+		// GetInt truncates fractions and defaults malformed values to zero.
+		switch v {
+		case 0, int64(0), float64(0):
+		default:
+			return mcpproto.NewToolResultError("ordinary leases require zero VRAM"), nil
+		}
+	}
 	durationSeconds := req.GetInt("duration_seconds", 0)
 	description := req.GetString("description", "")
 
-	// 1. Expiry Validation
 	if durationSeconds <= 0 {
 		durationSeconds = 120 // Default to 2 minutes
 	}
 
-	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
-
-	// 2. Lock Transaction
-	if err := ledger.LockFile(ctx); err != nil {
-		return mcpproto.NewToolResultError(fmt.Sprintf("failed to acquire ledger lock: %v", err)), nil
+	// Observe before asking for the writer lock. The general live runtime
+	// also loads a ledger and can reclaim leases, so use discovery alone.
+	var snap *models.ClusterSnapshot
+	if useCache {
+		snap, err = currentSnapshot(ctx, true, cacheAddr)
+	} else {
+		observeCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		snap, err = runtimectx.ObserveCapacity(observeCtx)
+		if err == nil {
+			err = observeCtx.Err()
+		}
+		cancel()
 	}
-	defer ledger.UnlockFile()
-
-	if err := ledger.Load(); err != nil {
-		return mcpproto.NewToolResultError(fmt.Sprintf("failed to load ledger: %v", err)), nil
-	}
-
-	// 3. Snapshot and Staleness Check
-	snap, err := currentSnapshot(ctx, useCache, cacheAddr)
 	if err != nil {
 		return mcpproto.NewToolResultError(fmt.Sprintf("failed to get cluster snapshot: %v", err)), nil
 	}
 
-	if !snap.Timestamp.IsZero() {
-		threshold := 30 * time.Second
-		if val := os.Getenv("AXIS_LEASE_STALENESS_THRESHOLD"); val != "" {
-			if d, err := time.ParseDuration(val); err == nil {
-				threshold = d
-			}
-		}
-		if time.Since(snap.Timestamp) > threshold {
-			return mcpproto.NewToolResultError(fmt.Sprintf("cluster snapshot is stale (age: %v, threshold: %v); lease request rejected to prevent overcommit", time.Since(snap.Timestamp).Round(time.Second), threshold)), nil
+	threshold := 30 * time.Second
+	if val := os.Getenv("AXIS_LEASE_STALENESS_THRESHOLD"); val != "" {
+		if d, err := time.ParseDuration(val); err == nil {
+			threshold = d
 		}
 	}
-
-	populateLedgerCapacity(ledger, snap)
 
 	if id == "" {
 		id = models.GenerateID("lease")
@@ -169,12 +164,11 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 		OwnerExecID:  ownerExecID,
 		OwnerSurface: ownerSurface,
 		RAMMB:        int64(ramMB),
-		VRAMMB:       int64(vramMB),
 		ExpiresAt:    expiresAt,
 		Description:  description,
 	}
 
-	reserved, err := ledger.Reserve(entry)
+	reserved, err := reservation.ReserveFromSnapshot(ctx, entry, snap, threshold)
 	if err != nil {
 		return mcpproto.NewToolResultError(fmt.Sprintf("reservation failed: %v", err)), nil
 	}

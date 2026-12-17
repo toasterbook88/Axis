@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
+	"github.com/toasterbook88/axis/internal/mesh"
 	"github.com/toasterbook88/axis/internal/models"
 )
 
@@ -145,6 +146,33 @@ func TestMeshReloadInvalidatesSnapshotForRejectedVersion(t *testing.T) {
 			}
 			if n := calls.Load(); n != beforeRetry {
 				t.Errorf("unchanged rejected version refreshed %d more times", n-beforeRetry)
+			}
+			// Prove an actual reconciliation took place, even though the
+			// restored fingerprint matches the previous successful apply.
+			d.Mesh().AddSeed(mesh.Peer{Name: "obsolete", Hostname: "obsolete.example", Port: 12345})
+			if err := os.WriteFile(path+".restore", []byte(nodes), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".restore", path); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-observed:
+				if err != nil {
+					t.Fatalf("restoring last good bytes: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("restoring the same configuration did not refresh")
+			}
+			deadline = time.Now().Add(3 * time.Second)
+			for !d.Meta().Ready && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if !d.Meta().Ready {
+				t.Fatal("restored config did not recover readiness")
+			}
+			if got := d.Mesh().Peers(); !reflect.DeepEqual(got, peers) {
+				t.Fatal("restored config skipped reconciliation")
 			}
 		})
 	}

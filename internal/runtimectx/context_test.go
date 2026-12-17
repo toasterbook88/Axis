@@ -15,6 +15,26 @@ import (
 	"github.com/toasterbook88/axis/internal/state"
 )
 
+func TestObserveCapacitySkipsLockedLedger(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	l := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	if err := l.LockFile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer l.UnlockFile()
+	defer stubRuntimeDeps(t, func(string) (*config.Config, error) { return &config.Config{}, nil },
+		func(context.Context, *config.Config) discovery.Result {
+			return discovery.Result{Nodes: []models.NodeFacts{{Name: "node"}}}
+		},
+		func(nodes []models.NodeFacts) *models.ClusterSnapshot { return &models.ClusterSnapshot{Nodes: nodes} }, nil, nil, nil)()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	snap, err := ObserveCapacity(ctx)
+	if err != nil || ctx.Err() != nil || len(snap.Nodes) != 1 {
+		t.Fatalf("unexpected observation: %v, %v, %v", snap, err, ctx.Err())
+	}
+}
+
 func TestLoadBuildsRuntimeAndSurfacesRecoverableWarnings(t *testing.T) {
 	cfg := &config.Config{
 		Nodes: []config.NodeConfig{{Name: "node-a", Hostname: "node-a.internal", SSHUser: "me"}},

@@ -42,11 +42,17 @@ func Load(ctx context.Context) (*Context, error) {
 	return LoadLive(ctx)
 }
 
-// LoadLive performs a live discovery sweep across all configured cluster nodes.
-func LoadLive(ctx context.Context) (*Context, error) {
+// ObserveCapacity performs discovery without loading state or opening the
+// ledger. Standalone admission reloads commitments under its own writer lock.
+func ObserveCapacity(ctx context.Context) (*models.ClusterSnapshot, error) {
+	_, snap, err := discoverSnapshot(ctx)
+	return snap, err
+}
+
+func discoverSnapshot(ctx context.Context) (*config.Config, *models.ClusterSnapshot, error) {
 	cfg, err := loadConfig(config.DefaultConfigPath())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	discoveryResult := discoverNodes(ctx, cfg)
@@ -58,7 +64,15 @@ func LoadLive(ctx context.Context) (*Context, error) {
 	for _, warning := range discoveryResult.Warnings {
 		models.AppendWarningIfMissing(snap, warning)
 	}
+	return cfg, snap, nil
+}
 
+// LoadLive performs a live discovery sweep across all configured cluster nodes.
+func LoadLive(ctx context.Context) (*Context, error) {
+	cfg, snap, err := discoverSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	st, err := loadState()
 	if err != nil && st == nil {
 		return nil, err

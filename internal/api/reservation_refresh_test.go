@@ -13,6 +13,21 @@ import (
 	"github.com/toasterbook88/axis/internal/snapshot"
 )
 
+func TestOrdinaryHTTPVRAMRefused(t *testing.T) {
+	isolateLedgerHome(t)
+	d := daemon.New(time.Minute, nil)
+	d.Ledger().SetNodeCapacity("node-a", 16384)
+	mux := http.NewServeMux()
+	registerRoutes(mux, d, "test-token")
+	req := httptest.NewRequest(http.MethodPost, "/v2/reservations", strings.NewReader(`{"id":"one","node":"node-a","ram_mb":128,"vram_mb":6144}`))
+	req.Header.Set("Authorization", "Bearer test-token")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || len(d.Ledger().Entries()) != 0 {
+		t.Fatalf("expected VRAM refusal, got %d", rec.Code)
+	}
+}
+
 func TestReservationLimitsFollowAcceptedRefresh(t *testing.T) {
 	for _, change := range []string{"removed", "unreachable", "error", "missing resources", "invalidate", "invalidate during collection", "cancel"} {
 		t.Run(change, func(t *testing.T) {

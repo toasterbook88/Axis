@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -128,6 +129,8 @@ type Mesh struct {
 	self       Peer
 	cfg        Config
 	generation uint64
+	routeEpoch uint64 // local policy generation, independent of wire counters
+	suspended  bool
 	conn       *net.UDPConn
 	logger     *slog.Logger
 	cancel     context.CancelFunc
@@ -268,6 +271,7 @@ func (m *Mesh) Trust(id string) error {
 func (m *Mesh) AddSeed(p Peer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.routeEpoch++
 	key := m.peerKey(p)
 	p.State = PeerTrusted
 	p.Source = "config"
@@ -497,6 +501,11 @@ func (m *Mesh) detectFailures() {
 	}
 }
 
+const (
+	defaultGossipPort  = 42426
+	gossipWriteTimeout = 250 * time.Millisecond
+)
+
 // broadcastPeerList sends our peer knowledge to a random subset of peers.
 func (m *Mesh) broadcastPeerList() {
 	m.mu.Lock()
@@ -535,28 +544,76 @@ func (m *Mesh) broadcastPeerList() {
 		return
 	}
 
-	for _, target := range targets {
-		addr, err := net.ResolveUDPAddr("udp", target)
-		if err != nil {
-			m.logger.Debug("mesh: resolve gossip target", "target", target, "err", err)
-			continue
+	write := func(addr *net.UDPAddr) error {
+		if err := m.conn.SetWriteDeadline(time.Now().Add(gossipWriteTimeout)); err != nil {
+			return err
 		}
-		if _, err := m.conn.WriteToUDP(data, addr); err != nil {
-			m.logger.Debug("mesh: send gossip", "target", target, "err", err)
+		_, err := m.conn.WriteToUDP(data, addr)
+		return err
+	}
+	for _, target := range targets {
+		if err := m.sendGossip(target, net.ResolveUDPAddr, write); err != nil {
+			m.logger.Debug("mesh: send gossip", "target", target.address, "err", err)
 		}
 	}
 }
 
-// selectFanOut picks random peers to gossip with, up to cfg.FanOut.
-func (m *Mesh) selectFanOut() []string {
-	var addrs []string
-	for _, p := range m.peers {
-		if p.State != PeerDead && p.Hostname != "" {
-			port := p.Port
-			if port == 0 {
-				port = 42426
-			}
-			addrs = append(addrs, fmt.Sprintf("%s:%d", p.Hostname, port))
+type gossipTarget struct {
+	key, address string
+	epoch        uint64
+}
+
+// SuspendGossip revokes outstanding sends without discarding diagnostic rows.
+// Only a complete, validated seed reconciliation may resume them.
+func (m *Mesh) SuspendGossip() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.suspended = true
+	m.routeEpoch++
+}
+
+func (m *Mesh) gossipAddress(key string) string {
+	p := m.peers[key]
+	if m.suspended || p == nil || p.Source != "config" || p.State == PeerDead || p.Hostname == "" {
+		return ""
+	}
+	port := p.Port
+	if port == 0 {
+		port = defaultGossipPort
+	}
+	return net.JoinHostPort(p.Hostname, strconv.Itoa(port))
+}
+
+func (m *Mesh) sendGossip(target gossipTarget, resolve func(string, string) (*net.UDPAddr, error), write func(*net.UDPAddr) error) error {
+	current := func() bool {
+		return m.routeEpoch == target.epoch && target.address != "" && m.gossipAddress(target.key) == target.address
+	}
+	m.mu.RLock()
+	allowed := current()
+	m.mu.RUnlock()
+	if !allowed {
+		return nil
+	}
+	addr, err := resolve("udp", target.address)
+	if err != nil {
+		return err
+	}
+	// The write deadline bounds the read lock. A policy change either
+	// precedes the final check or waits for this one datagram.
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if !current() {
+		return nil
+	}
+	return write(addr)
+}
+
+// selectFanOut samples configured routes only. Caller holds m.mu.
+func (m *Mesh) selectFanOut() []gossipTarget {
+	var addrs []gossipTarget
+	for key := range m.peers {
+		if address := m.gossipAddress(key); address != "" {
+			addrs = append(addrs, gossipTarget{key: key, address: address, epoch: m.routeEpoch})
 		}
 	}
 	if len(addrs) <= m.cfg.FanOut {
