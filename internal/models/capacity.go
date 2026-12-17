@@ -77,7 +77,7 @@ func CapacityView(nodes []NodeFacts) []NodeFacts {
 		// cannot contradict a single claim; it already has no capacity.
 		case claimed && (claim == "" || (claim != id && n.ObservesIdentity())):
 			reason = "unresolved name claim"
-		case n.ReservationTargetID != "" && n.ReservationTargetID != id:
+		case n.ReservationTargetID != "" && n.ReservationTargetID != id && n.ObservesIdentity():
 			reason = "target does not match observation"
 		}
 		if reason == "" && n.Status == StatusComplete && n.Resources != nil {

@@ -86,7 +86,12 @@ func capacityRows(nodes []models.NodeFacts) ([]models.NodeFacts, map[string]stri
 	for i := range deduped {
 		n := &deduped[i]
 		name := strings.ToLower(strings.TrimSpace(n.Name))
-		n.ReservationTargetID = targets[name]
+		// A row that observed nothing cannot prove a target, even one a
+		// matching learned alias supplied for its name.
+		n.ReservationTargetID = ""
+		if n.ObservesIdentity() {
+			n.ReservationTargetID = targets[name]
+		}
 		if disputed[name] {
 			n.CapacityConflict = "conflicting name before deduplication"
 		}

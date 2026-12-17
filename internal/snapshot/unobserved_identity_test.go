@@ -71,6 +71,30 @@ func TestUnobservedPinStillConflictsWithAnotherObservation(t *testing.T) {
 	}
 }
 
+func TestUnobservedNodeWithMatchingLearnedAliasIsNotAConflict(t *testing.T) {
+	// The node is down over SSH but still visible through mesh with its own
+	// stable ID. That evidence confirms the pin; it must not disqualify the
+	// configured owner or raise a conflict.
+	alias := observed("delta", "id-d")
+	alias.Epistemic = &models.EpistemicState{VerifiedBy: models.VerifiedByMesh}
+	pinned := pinnedWithoutObservation("delta", "id-d", models.StatusUnreachable)
+	unpinned := pinned
+	unpinned.ReservationNameClaims = nil
+	for _, down := range []models.NodeFacts{pinned, unpinned} {
+		for _, in := range [][]models.NodeFacts{{down, alias}, {alias, down}} {
+			s := snapshot.Build(in)
+			if got := identityConflicts(s); len(got) != 0 {
+				t.Fatalf("matching alias of an unreachable node reported a conflict: %v", s.Warnings)
+			}
+			for _, n := range s.Nodes {
+				if n.CapacityConflict != "" || n.CapacityEligible() {
+					t.Fatalf("%s: conflict=%q eligible=%v; want no conflict and no capacity", n.Name, n.CapacityConflict, n.CapacityEligible())
+				}
+			}
+		}
+	}
+}
+
 func TestCompleteNodeMissingPinnedIdentityStillConflicts(t *testing.T) {
 	n := pinnedWithoutObservation("delta", "id-d", models.StatusComplete)
 	s := snapshot.Build([]models.NodeFacts{n})
