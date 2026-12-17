@@ -752,7 +752,7 @@ func buildContextBlock(snap *models.ClusterSnapshot, reqs models.TaskRequirement
 
 	best, ok := selectContextNode(snap.Nodes, reqs)
 	if !ok {
-		return "No nodes found in cluster."
+		return describeIneligibleNodes(snap.Nodes)
 	}
 
 	gpuSummary := ""

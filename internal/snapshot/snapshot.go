@@ -22,6 +22,11 @@ func capacityRows(nodes []models.NodeFacts) ([]models.NodeFacts, map[string]stri
 	targets := make(map[string]string)
 	disputed := make(map[string]bool)
 	for _, n := range nodes {
+		// A collection that did not complete and reported no identity is not
+		// an observation. Its own pin must not read as a contradiction.
+		if !n.ObservesIdentity() {
+			continue
+		}
 		name := strings.ToLower(strings.TrimSpace(n.Name))
 		if prior, ok := targets[name]; ok && prior != n.ObservedStableID() {
 			disputed[name] = true

@@ -12,6 +12,14 @@ func (n NodeFacts) ObservedStableID() string {
 	return NormalizeStableID(n.Identity.StableID)
 }
 
+// ObservesIdentity reports whether a row is evidence about who answers to
+// its name: a complete collection, or any row that reported a stable ID. An
+// unreachable or partial row without an ID observed nothing, so it is "not
+// observed", never a contradiction.
+func (n NodeFacts) ObservesIdentity() bool {
+	return n.Status == StatusComplete || n.ObservedStableID() != ""
+}
+
 // CapacityEligible applies after CapacityView checks the full observation set.
 func (n NodeFacts) CapacityEligible() bool {
 	return n.Status == StatusComplete && n.Resources != nil && n.CapacityConflict == ""
@@ -48,7 +56,9 @@ func CapacityView(nodes []NodeFacts) []NodeFacts {
 			reason = "missing or duplicate node name"
 		case ids[id] > 1:
 			reason = "duplicate stable ID"
-		case claimed && (claim == "" || claim != id):
+		// Contradictory claims always conflict. A row that observed nothing
+		// cannot contradict a single claim; it already has no capacity.
+		case claimed && (claim == "" || (claim != id && n.ObservesIdentity())):
 			reason = "unresolved name claim"
 		case n.ReservationTargetID != "" && n.ReservationTargetID != id:
 			reason = "target does not match observation"
