@@ -143,8 +143,8 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 	// remain. Lost and ambiguous targets retain their original name.
 	snap.RecheckCapacity()
 	reservedByNode := make(map[string]int64)
+	owners := reservation.NewChargeOwners(snap.Nodes)
 	if ledgerAvailable {
-		owners := reservation.NewChargeOwners(snap.Nodes)
 		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
 		adjusted := make(map[string]bool)
 		for _, entry := range entries {
@@ -157,13 +157,11 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 			reservedByNode[name] += entry.RAMMB
 		}
 	}
-	// A zero from an available ledger is authoritative. Only the legacy
-	// state view is scoped to names present in this snapshot.
+	// A zero from an available ledger is authoritative. Count each legacy
+	// state entry once, even after its last route disappears.
 	if !ledgerAvailable && st != nil && st.Nodes != nil {
-		for _, n := range snap.Nodes {
-			if ns, ok := st.Nodes[n.Name]; ok {
-				reservedByNode[n.Name] = ns.ReservedMB
-			}
+		for name, ns := range st.Nodes {
+			reservedByNode[owners.Node(reservation.Entry{Node: name})] += max(0, ns.ReservedMB)
 		}
 	}
 

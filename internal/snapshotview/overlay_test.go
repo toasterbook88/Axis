@@ -34,6 +34,19 @@ func TestUniqueCapacityCountEachHoldOnce(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityLegacyStateChargesRemovedNodes(t *testing.T) {
+	s := &models.ClusterSnapshot{Nodes: []models.NodeFacts{baseNode("ALPHA", 8192)}}
+	st := &state.ClusterState{Nodes: map[string]state.NodeState{"alpha": {ReservedMB: 512}, "removed": {ReservedMB: 1024}}}
+	snapshotview.ApplyReservationView(s, st, nil)
+	if s.Summary.TotalReservedMB != 1536 || s.Nodes[0].RAMReservedMB != 512 {
+		t.Fatalf("state-only charges: %+v", s.Summary)
+	}
+	snapshotview.ApplyReservationEntries(s, st, nil, true)
+	if s.Summary.TotalReservedMB != 0 || s.Nodes[0].RAMReservedMB != 0 {
+		t.Fatal("state overrode available ledger")
+	}
+}
+
 func TestUniqueCapacityOverlayRevokesStaleTotalsAndBindings(t *testing.T) {
 	a, b := baseNode("alpha", 8192), baseNode("beta", 8192)
 	for _, n := range []*models.NodeFacts{&a, &b} {

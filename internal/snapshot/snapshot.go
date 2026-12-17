@@ -15,7 +15,7 @@ import (
 // capacityRows preserves contradictory names even when a learned alias will
 // be hidden. In particular an empty observed ID and a contested name are
 // distinct, though both have an empty reservation target.
-func capacityRows(nodes []models.NodeFacts) []models.NodeFacts {
+func capacityRows(nodes []models.NodeFacts) ([]models.NodeFacts, map[string]string) {
 	var deduped []models.NodeFacts
 	seenStableID := make(map[string]bool)
 	seenName := make(map[string]bool)
@@ -91,13 +91,27 @@ func capacityRows(nodes []models.NodeFacts) []models.NodeFacts {
 			n.PopulateMemoryMetrics()
 		}
 	}
-	return models.CapacityView(deduped)
+	rows := models.CapacityView(deduped)
+	// An old lease can still name a matching learned alias. Retain the
+	// lookup only while a unique eligible owner proves that target.
+	owners := make(map[string]bool)
+	for _, n := range rows {
+		if n.CapacityEligible() && n.ReservationTargetID != "" {
+			owners[n.ReservationTargetID] = true
+		}
+	}
+	for _, n := range nodes {
+		name := strings.ToLower(strings.TrimSpace(n.Name))
+		if disputed[name] || !owners[targets[name]] || n.Status != models.StatusComplete || n.CapacityConflict != "" {
+			targets[name] = ""
+		}
+	}
+	return rows, targets
 }
 
 // Build keeps reachability distinct from the capacity of unique owners.
 func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
-	deduped := capacityRows(nodes)
-	targets := make(map[string]string, len(deduped))
+	deduped, targets := capacityRows(nodes)
 	snap := &models.ClusterSnapshot{
 		Timestamp:          time.Now().UTC(),
 		Status:             models.SnapshotHealthy,

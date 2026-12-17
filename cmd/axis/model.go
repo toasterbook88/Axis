@@ -718,6 +718,9 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if nf.CapacityConflict != "" {
 		return fmt.Errorf("cannot start model on %q: identity conflict: %s", nf.Name, nf.CapacityConflict)
 	}
+	if !nf.CapacityEligible() {
+		return fmt.Errorf("cannot start model on %q: complete resource observation required", nf.Name)
+	}
 	if profile.Engine == models.EngineOllama {
 		return placeOllamaModel(ctx, cmd, nf, cfgNode, profile, source, snap, startedAt, format)
 	}

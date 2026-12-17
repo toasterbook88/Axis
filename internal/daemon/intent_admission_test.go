@@ -31,6 +31,21 @@ func TestAdmissionRequiresTheCommittedLeaseNameInCurrentView(t *testing.T) {
 	if got := publicationAdmission(snapshot.Build(current[:1])); got != nil {
 		t.Fatalf("published an admission with a missing lease alias: %+v", got)
 	}
+	owner, alias := current[0], node("old", "target-a", false)
+	owner.Resources = &models.Resources{RAMTotalMB: 8192}
+	s := snapshot.Build([]models.NodeFacts{alias, owner})
+	if got := publicationAdmission(s); got == nil || got.Nodes["target-a"].RAMMB != 1024 || s.Summary.TotalRAMMB != 8192 || len(s.Nodes) != 1 {
+		t.Fatalf("lost lease alias or double-counted capacity: %+v, %+v", got, s.Summary)
+	}
+	clone := owner
+	clone.Name = "clone"
+	if s := snapshot.Build([]models.NodeFacts{owner, alias, clone}); s.ReservationTargets["old"] != "" {
+		t.Fatal("retained alias for conflicting target")
+	}
+	alias.Status = models.StatusPartial
+	if got := publicationAdmission(snapshot.Build([]models.NodeFacts{owner, alias})); got != nil {
+		t.Fatal("partial alias authorized admission")
+	}
 	ambiguous := append(current, node("old", "target-a", false))
 	if got := publicationAdmission(snapshot.Build(ambiguous)); got != nil {
 		t.Fatalf("published an admission with an ambiguous lease alias: %+v", got)

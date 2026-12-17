@@ -151,9 +151,7 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	}
 
 	nodes := make(map[string][]models.NodeFacts)
-	names := make(map[string]int)
-	for _, node := range snapshot.Nodes {
-		names[node.Name]++
+	for _, node := range models.CapacityView(snapshot.Nodes) {
 		if node.Identity != nil {
 			if node.CollectedAt.After(pub.Facts.ObservedAt) {
 				node.CollectedAt = time.Time{}
@@ -192,7 +190,7 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	conflicted := make(map[string]bool)
 	for _, receipt := range evidence.Receipts {
 		observed := nodes[receipt.NodeID]
-		if len(observed) == 1 && (observed[0].Name == "" || names[observed[0].Name] != 1) {
+		if len(observed) == 1 && observed[0].CapacityConflict != "" {
 			observed = nil
 		}
 		var deviceLimit *int64

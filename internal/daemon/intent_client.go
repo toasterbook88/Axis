@@ -54,6 +54,7 @@ func FetchEngineIntentPublication(ctx context.Context) (*models.ClusterSnapshot,
 		pub.Ledger.Admission.Digest != meta.AdmissionDigest {
 		return nil, fmt.Errorf("engine intent admission evidence changed during read")
 	}
+	snapshot.RecheckCapacity()
 	return &snapshot, nil
 }
 

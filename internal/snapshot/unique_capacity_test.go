@@ -75,6 +75,26 @@ func TestUniqueCapacityPreservesRoutesAndCharges(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityProvenOwnerWithoutResources(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	l := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	l.SetNodeLimits(snapshot.Build([]models.NodeFacts{observed("alpha", "one")}).Nodes)
+	if _, err := l.Reserve(reservation.Entry{ID: "old", Node: "alpha", RAMMB: 12000}); err != nil {
+		t.Fatal(err)
+	}
+	owner := observed("returned", "one")
+	owner.Resources = nil
+	s := snapshot.Build([]models.NodeFacts{observed("alpha", "two"), owner})
+	l.SetNodeLimits(s.Nodes)
+	snapshotview.ApplyReservationView(s, nil, l)
+	if s.Nodes[1].RAMReservedMB != 12000 || l.NodeSummaryFor("returned").ReservedRAMMB != 12000 || s.Summary.TotalReservedMB != 12000 || l.AllocatableRAM("returned") != 0 {
+		t.Fatalf("missing measurement changed charge or restored capacity: %+v", s.Summary)
+	}
+	if _, err := l.Reserve(reservation.Entry{ID: "new", Node: "alpha", RAMMB: 12000}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUniqueCapacityHiddenLearnedCollision(t *testing.T) {
 	a, b, c := observed("alpha", "one"), observed("ALPHA", "two"), observed("beta", "two")
 	b.Epistemic.VerifiedBy = models.VerifiedByMesh

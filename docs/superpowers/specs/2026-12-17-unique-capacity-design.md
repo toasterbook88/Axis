@@ -43,7 +43,8 @@ that answers is useful diagnostic evidence even when it cannot support a grant.
   Check the full input before subsetting. Task context fallbacks must respect
   exclusions too. Preserve conflicts across overlays and snapshot serialization.
   The same identity check applies to model placement, serving picks and named
-  starts before dispatch. Keep stop and inspection available.
+  starts before dispatch. Require a complete resource observation for a
+  named start. Keep stop and inspection available.
 - Keep commitments through quarantine. Attribute a bound charge to its unique
   proven target or retain it by original name otherwise. Count each charge once
   in the aggregate even for repeated, missing or resource-less rows. Preserve

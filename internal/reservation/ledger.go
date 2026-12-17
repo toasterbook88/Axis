@@ -618,11 +618,13 @@ type ChargeOwners struct {
 func NewChargeOwners(rows []models.NodeFacts) ChargeOwners {
 	o := ChargeOwners{byTarget: make(map[string]string), byName: make(map[string]string)}
 	for _, n := range rows {
-		if !n.CapacityEligible() {
+		// Identity proof can locate a historical charge even if this row
+		// lacks the resource measurements needed for a new grant.
+		if n.Status != models.StatusComplete || n.CapacityConflict != "" {
 			continue
 		}
 		o.byName[strings.ToLower(strings.TrimSpace(n.Name))] = n.Name
-		if n.ReservationTargetID != "" {
+		if n.ReservationTargetID != "" && n.ReservationTargetID == n.ObservedStableID() {
 			o.byTarget[n.ReservationTargetID] = n.Name
 		}
 	}
