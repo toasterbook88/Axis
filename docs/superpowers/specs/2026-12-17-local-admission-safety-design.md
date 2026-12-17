@@ -205,3 +205,23 @@ Date: 2026-12-17
 Verdict: approve
 
 Note: The reviewer checked the diff and replayed all earlier cases under the race detector. A successor retained the charge after shutdown. Separate failures of the recovery sync and the writer binding blocked takeover even when the binding returned. The marker depends on a writable, durable owner descriptor. No open findings or questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: 56a7cfe764870d83ec8fc3185c5c562ded0f5f2e
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer checked the shared ownership rule and ran the alias restart regression and an independent mixed-node serialization test under the race detector. Both the snapshot and ledger withheld predecessor capacity while retaining its charge. A fresh observation restored the correct balance. No findings or questions.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: 56a7cfe764870d83ec8fc3185c5c562ded0f5f2e
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer verified the publication change, the earlier regressions and the shutdown fault tests. A separate mixed-node test confirmed that only the current bound node received new capacity and that the cluster totals matched after serialization. No findings or questions.
