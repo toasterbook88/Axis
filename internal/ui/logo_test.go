@@ -11,6 +11,47 @@ import (
 
 var ansiEsc = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
+func TestWordmarkFitsBothDimensions(t *testing.T) {
+	for _, tc := range []struct{ cols, height, rows int }{
+		{26, 24, 0}, {100, 6, 0}, {27, 7, 7}, {33, 12, 8},
+		{41, 9, 8}, {41, 10, 10}, {51, 11, 10}, {51, 12, 12},
+	} {
+		mark := Wordmark(tc.cols, tc.height)
+		if len(mark) != tc.rows || maxRunes(mark) > tc.cols {
+			t.Errorf("%dx%d: got %dx%d", tc.cols, tc.height, maxRunes(mark), len(mark))
+		}
+		for _, row := range mark {
+			if strings.ContainsFunc(row, func(r rune) bool { return r != ' ' && (r < 0x2801 || r > 0x28ff) }) {
+				t.Errorf("unexpected glyph in %q", row)
+			}
+		}
+	}
+}
+
+func TestPrintLogoFitsNarrowPanes(t *testing.T) {
+	oldSize, oldColor := termGetSize, color.NoColor
+	t.Cleanup(func() { termGetSize, color.NoColor = oldSize, oldColor })
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("TERM", "xterm-256color")
+	Init(false)
+	for _, locale := range []string{"C.UTF-8", "C"} {
+		t.Setenv("LC_ALL", locale)
+		for _, width := range []int{16, 22, 23, 32, 38, 39, 44} {
+			termGetSize = func(int) (int, int, error) { return width, 20, nil }
+			var out strings.Builder
+			PrintLogo(&out, "0.34.0-rc.2")
+			for _, line := range strings.Split(out.String(), "\n") {
+				if len([]rune(line)) > width {
+					t.Fatalf("%s width %d wraps %q", locale, width, line)
+				}
+			}
+			if !strings.Contains(out.String(), "v0.34.0-rc.2") {
+				t.Fatal("missing version")
+			}
+		}
+	}
+}
+
 func TestPrintLogoColor(t *testing.T) {
 	color.NoColor = false
 	defer func() { color.NoColor = true }()
@@ -112,8 +153,8 @@ func TestASCIILogoLines(t *testing.T) {
 			}
 		}
 	}
-	if LogoWidth() != 27 {
-		t.Errorf("LogoWidth = %d, want 27", LogoWidth())
+	if LogoWidth() != 39 || len(axisLogo) != 5 {
+		t.Errorf("wordmark = %dx%d, want 39x5", LogoWidth(), len(axisLogo))
 	}
 	if ASCIILogoWidth() != 23 {
 		t.Errorf("ASCIILogoWidth = %d, want 23", ASCIILogoWidth())

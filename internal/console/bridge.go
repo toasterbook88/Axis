@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -201,12 +202,13 @@ func completeRuneBoundary(b []byte) int {
 }
 
 // Bridge implements agent.Observer, converting loop events into transcript
-// entries. Safe for concurrent use: it holds no mutable state after
-// construction, and Send is safe from any goroutine.
+// entries. Configure before use. Counters and Send are concurrency-safe.
 type Bridge struct {
-	to   sender
-	turn TurnID
-	now  func() time.Time
+	succeeded atomic.Uint64
+	failed    atomic.Uint64
+	to        sender
+	turn      TurnID
+	now       func() time.Time
 
 	// Verbose surfaces tool arguments and result sizes. Unlike the agent's own
 	// verbose flag this is purely a rendering choice; the observer always
@@ -295,8 +297,15 @@ func (b *Bridge) ToolSkipped(id, name, reason string) {
 	}
 }
 
+// ToolCounts returns the terminal callbacks observed on this turn, including
+// child calls. Read after the runner returns so both counts are final.
+func (b *Bridge) ToolCounts() (succeeded, failed uint64) {
+	return b.succeeded.Load(), b.failed.Load()
+}
+
 // ToolSucceeded records a completed call.
 func (b *Bridge) ToolSucceeded(id, name, summary string, resultLen int, elapsed time.Duration) {
+	b.succeeded.Add(1)
 	e := NewToolEntry(b.now(), id, name, "")
 	e.Result = summary
 	e.Elapsed = elapsed
@@ -314,6 +323,7 @@ func (b *Bridge) ToolSucceeded(id, name, summary string, resultLen int, elapsed 
 
 // ToolFailed records a call that returned an error.
 func (b *Bridge) ToolFailed(id, name string, err error, elapsed time.Duration) {
+	b.failed.Add(1)
 	e := NewToolEntry(b.now(), id, name, "")
 	e.Err = err
 	e.Elapsed = elapsed

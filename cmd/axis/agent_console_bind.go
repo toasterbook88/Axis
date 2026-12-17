@@ -112,7 +112,7 @@ func (l *consoleLauncher) bind(a *agent.Agent, mcpReg *mcpclient.Registry, targe
 	})
 	var safety agent.ShellSafetyGate
 	if a != nil {
-		run = a.RunWithSinks
+		run = a.RunConsoleTurn
 		safety = a.SafetyGate()
 	}
 	modelSwitch := consoleModelSwitch(a, loader, target, l.commitOperatorModel)

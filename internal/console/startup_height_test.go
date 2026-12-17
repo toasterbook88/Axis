@@ -11,7 +11,7 @@ import (
 
 // logoPresence counts how many of the logo's rows appear in the frame.
 func logoPresence(frame string) (found, total int) {
-	logo := ui.LogoLines(ui.ColorNone)
+	logo := ui.Wordmark(120, 40)
 	plain := ui.StripANSIAndControls(frame)
 	for _, row := range logo {
 		r := strings.TrimSpace(row)

@@ -94,14 +94,13 @@ func centered(block string, w, h int) []string {
 	return fitBlock(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, block), w, h)
 }
 
-// brand renders the AXIS wordmark with the logo's cyan → magenta ramp.
-func brand() string {
-	ramp := []lipgloss.Color{"51", "45", "141", "171"}
-	var b strings.Builder
-	for i, r := range "AXIS" {
-		b.WriteString(lipgloss.NewStyle().Foreground(ramp[i]).Bold(true).Render(string(r)))
+// brand uses the same peak as the single-line agent header.
+func brand(g glyphSet) string {
+	name := lipgloss.NewStyle().Bold(true).Render("AXIS")
+	if g.unicode {
+		return styleAccent.Render("▲") + " " + name
 	}
-	return b.String()
+	return name
 }
 
 // renderHeader: wordmark on the left; health, snapshot age, provenance and
@@ -109,7 +108,9 @@ func brand() string {
 // the view and how old it is.
 func renderHeader(m Model, width int) string {
 	g := m.glyphs
-	left := " " + brand() + styleMuted.Render("  cluster")
+	// Budget for observations before spending two columns on the peak.
+	suffix := styleMuted.Render("  cluster")
+	left := " " + brand(asciiGlyphs) + suffix
 
 	var segs []string
 	if m.loading && m.snapshot != nil {
@@ -149,6 +150,12 @@ func renderHeader(m Model, width int) string {
 	segs = append(segs, styleMuted.Render(source), styleFaint.Render("v"+buildinfo.Version))
 
 	right := joinFit(segs, styleFaint.Render(g.sep), max(width-lipgloss.Width(left)-3, 0))
+	if g.unicode {
+		full := " " + brand(g) + suffix
+		if lipgloss.Width(full)+lipgloss.Width(right)+3 <= width {
+			left = full
+		}
+	}
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right) - 1
 	if gap < 1 {
 		return left
@@ -294,7 +301,8 @@ func renderLoading(m Model, w, h int) string {
 	msg := styleMuted.Render("Loading cluster snapshot" + m.glyphs.ellipsis)
 	var logo []string
 	if m.glyphs.unicode {
-		if w >= ui.LogoWidth()+4 {
+		logo = ui.Wordmark(w-4, h-3)
+		if len(logo) == 0 && w >= ui.LogoWidth()+4 {
 			logo = ui.LogoLines(m.colorDepth)
 		}
 	} else if w >= ui.ASCIILogoWidth()+4 {
@@ -303,7 +311,11 @@ func renderLoading(m Model, w, h int) string {
 	if len(logo) == 0 || h < len(logo)+3 {
 		return msg
 	}
-	return lipgloss.JoinVertical(lipgloss.Center, strings.Join(logo, "\n"), "", msg)
+	// JoinVertical centers each line separately. Keep the globe's rows
+	// aligned as one rectangle, including the short arcs at top and bottom.
+	art := strings.Join(logo, "\n")
+	art = lipgloss.NewStyle().Width(lipgloss.Width(art)).Render(art)
+	return lipgloss.JoinVertical(lipgloss.Center, art, "", msg)
 }
 
 func renderSnapshotRecovery(err error, width int, g glyphSet) string {

@@ -65,32 +65,31 @@ func TestHeroScreen_Full(t *testing.T) {
 	all := strings.Join(plain, "\n")
 	for _, want := range []string{
 		"agent · v0.19.6",
-		"Tips for getting started:",
-		"1. Ask about the fleet, models, or placement.",
-		"2. /help for commands, /model to switch models.",
-		"3. ! runs a shell command, @ completes a node name.",
+		"Which nodes have the most free memory?",
+		"/help   Commands", "/model  Switch model",
+		"@  Complete a node name", "!  Run a shell command",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
 	}
-	logo := ui.LogoLines(ui.ColorNone)
-	for i := range 5 {
-		if lines[i].Text != logo[i] {
-			t.Errorf("row %d = %q want %q", i, lines[i].Text, logo[i])
-		}
+	logo := ui.Wordmark(99, 40)
+	if len(logo) != 12 {
+		t.Fatal("expected full banner")
 	}
-	if lines[5].Text != logo[5]+"  agent · v0.19.6" {
-		t.Errorf("row 6 = %q", lines[5].Text)
+	for i, row := range logo {
+		if lines[i].Text != strings.Repeat(" ", 24)+row {
+			t.Errorf("row %d = %q", i, lines[i].Text)
+		}
 	}
 }
 
 func TestHeroScreen_Medium(t *testing.T) {
 	all := joinText(HeroScreen{}.Render(60, 40, StartState{Version: "0.19.6", Unicode: true}))
-	if !strings.Contains(all, "2. /help · /model") || !strings.Contains(all, "1. Ask about the fleet or models.") {
+	if !strings.Contains(all, "/help commands    /model switch model") || !strings.Contains(all, "Which node has the most RAM?") {
 		t.Errorf("medium tips missing:\n%s", all)
 	}
-	if strings.Contains(all, "Tips for getting started:") {
+	if strings.Contains(all, "Run a shell command") {
 		t.Errorf("medium must not carry full tips")
 	}
 	if !strings.Contains(all, "agent · v0.19.6") {
@@ -99,7 +98,7 @@ func TestHeroScreen_Medium(t *testing.T) {
 }
 
 func TestHeroScreen_Compact(t *testing.T) {
-	lines := HeroScreen{}.Render(40, 40, StartState{Version: "0.19.6", Unicode: true})
+	lines := HeroScreen{}.Render(40, 12, StartState{Version: "0.19.6", Unicode: true})
 	if lines[0].Text != "▲ AXIS v0.19.6" {
 		t.Errorf("first = %q", lines[0].Text)
 	}
@@ -218,7 +217,7 @@ func TestHeroScreen_NilStatusAndEmptyVersion(t *testing.T) {
 
 func TestHeroScreen_UnknownHeight(t *testing.T) {
 	lines := HeroScreen{}.Render(80, 0, StartState{Version: "0.19.6", Unicode: true})
-	if !strings.Contains(joinText(lines), "Tips for getting started:") {
+	if !strings.Contains(joinText(lines), "Run a shell command") {
 		t.Error("height 0 should render the full tier")
 	}
 }
@@ -258,8 +257,17 @@ func TestHeroScreen_NoColorHasNoEscapes(t *testing.T) {
 
 func TestHeroScreen_PaintedKeepsPlainMeasure(t *testing.T) {
 	lines := HeroScreen{}.Render(100, 40, StartState{Version: "1", Unicode: true, Depth: ui.ColorTrue})
-	if lines[0].Painted == "" || !strings.Contains(lines[0].Painted, "38;2;") {
-		t.Errorf("logo row should be painted: %q", lines[0].Painted)
+	if lines[0].Painted != "" {
+		t.Fatal("banner should inherit terminal foreground")
+	}
+	for len(lines) > 0 && !strings.Contains(lines[0].Text, "/help") {
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		t.Fatal("missing commands")
+	}
+	if !strings.Contains(lines[0].Painted, "38;2;") {
+		t.Errorf("key row should be painted: %q", lines[0].Painted)
 	}
 	if Paint(lines[0]) != lines[0].Painted {
 		t.Error("Paint must return Painted verbatim")
@@ -275,6 +283,58 @@ func TestHeroScreen_256HasNoTruecolor(t *testing.T) {
 		out := PaintAll(HeroScreen{}.Render(w, 40, StartState{Version: "1", Unicode: true, Depth: ui.Color256, Status: st}))
 		if strings.Contains(out, "38;2;") {
 			t.Errorf("w=%d truecolor leaked at 256: %q", w, out)
+		}
+	}
+}
+
+func TestResponsiveWordmarkWithVersion(t *testing.T) {
+	for _, depth := range []ui.ColorDepth{ui.ColorNone, ui.Color16, ui.Color256, ui.ColorTrue} {
+		for _, width := range []int{26, 28, 32, 34, 40, 42, 44, 52, 60, 72, 80, 150} {
+			s := StartState{Version: "0.34.0-rc.2", Depth: depth, Unicode: true}
+			lines := HeroScreen{}.Render(width, 32, s)
+			found := 0
+			for _, l := range lines {
+				if l.Width() >= width {
+					t.Fatalf("overflow at %d: %q", width, l.Text)
+				}
+				if strings.ContainsFunc(l.Text, func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+					found++
+				}
+			}
+			want := len(ui.Wordmark(width-1, 32))
+			if found != want || !strings.Contains(joinText(lines), "v"+s.Version) {
+				t.Fatalf("width=%d depth=%d rows=%d want=%d", width, depth, found, want)
+			}
+		}
+	}
+}
+
+func TestWordmarkLeavesRoomForDiagnostics(t *testing.T) {
+	s := StartState{Unicode: true, Version: "1", Status: []StatusLine{
+		{State: StatusRunning, Text: "starting"},
+		{State: StatusFailed, Text: "connection failed"},
+	}}
+	for _, w := range []int{32, 40, 60, 100} {
+		for h := 6; h <= 30; h++ {
+			lines := HeroScreen{}.Render(w, h, s)
+			if len(lines) > h || !strings.Contains(joinText(lines), "connection failed") {
+				t.Fatalf("%dx%d: lost diagnostic or overflowed: %q", w, h, joinText(lines))
+			}
+			var rows []string
+			for _, l := range lines {
+				if strings.ContainsFunc(l.Text, func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+					rows = append(rows, l.Text)
+				}
+			}
+			mark := ui.Wordmark(w-1, len(rows))
+			if len(rows) != len(mark) {
+				t.Fatalf("%dx%d: incomplete banner", w, h)
+			}
+			for i, row := range rows {
+				if !strings.HasSuffix(row, mark[i]) {
+					t.Fatalf("%dx%d: clipped row %d", w, h, i)
+				}
+			}
 		}
 	}
 }

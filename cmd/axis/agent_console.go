@@ -29,7 +29,7 @@ import (
 // Yes is an explicit y; Enter does not approve; timeout and context cancel deny.
 
 // consoleRunner executes one agent turn. The launcher injects the real
-// Agent.RunWithSinks; tests inject a fake.
+// Agent.RunConsoleTurn; tests inject a fake.
 type consoleRunner func(ctx context.Context, prompt string, obs agent.Observer, out io.Writer) error
 
 // consoleLauncher owns the per-turn wiring: one context, one bridge, and one
@@ -148,7 +148,7 @@ func (l *consoleLauncher) submit(parent context.Context) console.SubmitFunc {
 
 		l.mu.Lock()
 		l.cancels[turn] = cancel
-		// RunWithSinks blocks on the agent's run lock, so a turn submitted
+		// RunConsoleTurn blocks on the agent's run lock, so a turn submitted
 		// while an abandoned one is still draining will wait rather than
 		// race it. Say so instead of presenting the new turn as independent.
 		waiting := l.inFlight > 0
@@ -180,6 +180,13 @@ func (l *consoleLauncher) submit(parent context.Context) console.SubmitFunc {
 			// Flush the tail before the completion lands so no streamed text
 			// arrives after the turn is reported done.
 			_ = writer.Close()
+			if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
+				ctx.Err() != context.Canceled && parent.Err() != context.Canceled {
+				if succeeded, failed := bridge.ToolCounts(); succeeded != 0 || failed != 0 {
+					progress := fmt.Sprintf("Turn incomplete. Tool calls succeeded %d, failed %d. Check tool cards before retrying.", succeeded, failed)
+					err = fmt.Errorf("%w\n%s", err, progress)
+				}
+			}
 			return console.TurnDoneMsg{Turn: turn, Err: err}
 		}
 	}

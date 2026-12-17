@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/toasterbook88/axis/internal/ui"
 )
 
 func TestWorkspaceInitStartsChatAndSnapshot(t *testing.T) {
@@ -246,13 +248,21 @@ func TestOverlayClipsTallBox(t *testing.T) {
 func TestLoadingScreen(t *testing.T) {
 	m := NewModel()
 	m.glyphs = unicodeGlyphs
-	if out := stripANSI(renderLoading(m, 120, 20)); !strings.Contains(out, "███") || !strings.Contains(out, "Loading cluster snapshot") {
+	out := stripANSI(renderLoading(m, 120, 20))
+	lines := strings.Split(out, "\n")
+	mark := ui.Wordmark(116, 17)
+	if len(lines) != len(mark)+2 || !strings.Contains(out, "Loading cluster snapshot") {
 		t.Fatalf("wide loading screen missing logo:\n%s", out)
+	}
+	for i, row := range mark {
+		if strings.TrimRight(lines[i], " ") != row {
+			t.Errorf("loading row %d: got %q, want %q", i, lines[i], row)
+		}
 	}
 	// Too narrow or too short for the logo: the message alone.
 	for _, sz := range [][2]int{{20, 20}, {120, 5}} {
 		out := stripANSI(renderLoading(m, sz[0], sz[1]))
-		if strings.Contains(out, "███") || !strings.Contains(out, "Loading") {
+		if strings.Contains(out, "\n") || !strings.Contains(out, "Loading") {
 			t.Fatalf("%dx%d loading = %q", sz[0], sz[1], out)
 		}
 	}

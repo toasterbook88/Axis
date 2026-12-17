@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -365,7 +366,7 @@ func (a *Agent) wrapConfirm(fn ConfirmFunc) ConfirmFunc {
 func (a *Agent) Run(ctx context.Context, userPrompt string) error {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	return a.runLocked(ctx, userPrompt)
+	return a.runLocked(ctx, userPrompt, time.Time{})
 }
 
 // SetAutonomy updates the autonomy mode and its confirmation policy,
@@ -427,6 +428,10 @@ func (a *Agent) refreshVisibleTools() {
 //
 // Either sink may be nil to leave that one unchanged.
 func (a *Agent) RunWithSinks(ctx context.Context, userPrompt string, obs Observer, out io.Writer) error {
+	return a.runWithSinks(ctx, userPrompt, obs, out, time.Time{})
+}
+
+func (a *Agent) runWithSinks(ctx context.Context, userPrompt string, obs Observer, out io.Writer, answerAt time.Time) error {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
 
@@ -439,7 +444,7 @@ func (a *Agent) RunWithSinks(ctx context.Context, userPrompt string, obs Observe
 	}
 	defer func() { a.observer, a.output = prevObs, prevOut }()
 
-	return a.runLocked(ctx, userPrompt)
+	return a.runLocked(ctx, userPrompt, answerAt)
 }
 
 func (a *Agent) dropLatestPrompt(prompt string) {
@@ -455,7 +460,7 @@ func (a *Agent) dropLatestPrompt(prompt string) {
 	}
 }
 
-func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
+func (a *Agent) runLocked(ctx context.Context, userPrompt string, answerAt time.Time) (err error) {
 	// stop is RunStopAnswered once the model answers. decided is set once,
 	// by decideStop from one ctx.Err() read (ctxErr), and everything after
 	// the decision reads it: the outcome, the session log and the ceiling
@@ -530,7 +535,14 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		// prompt (turn_context.go). It is built before compaction so the
 		// budget counts it; sendRound (request.go) fits and sends the request.
 		turnContext := []string{a.sessionSummary, a.sessionGit, currentDateLine(a.clock()), a.retrieveEvidence(userPrompt, class), a.clusterContextSnippet()}
-		resp, err := a.sendRound(ctx, backend, bud, userPrompt, turnContext)
+		final := turn > 0 && !answerAt.IsZero() && (turn+1 == a.maxTurns || !a.clock().Before(answerAt))
+		var resp chat.Message
+		var visible []chat.ToolDef
+		if final {
+			resp, visible, err = a.sendAnswer(ctx, backend, bud, userPrompt, turnContext)
+		} else {
+			resp, err = a.sendRound(ctx, backend, bud, userPrompt, turnContext)
+		}
 		if err != nil {
 			if turn == 0 {
 				a.dropLatestPrompt(userPrompt)
@@ -543,8 +555,13 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 			// its response is dropped and none of its tool calls run.
 			return err
 		}
-		a.sessionLog.noteResponse(resp)
 		a.accumulateUsage(resp.UsageTokensIn, resp.UsageTokensOut)
+		if final {
+			if err := validateAnswer(resp, visible); err != nil {
+				return errors.Join(err, runCtxErr())
+			}
+		}
+		a.sessionLog.noteResponse(resp)
 		a.conv.Append(resp)
 
 		// If no tool calls, the model produced a final text answer — done.

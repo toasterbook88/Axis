@@ -52,6 +52,15 @@ func tableColumns(nodes []models.NodeFacts, avail int) []column {
 		return t
 	}
 	for _, drop := range dropOrder {
+		// Before dropping state or either reading, trade the meters for
+		// four-column percentages. Both readings then fit in 26 columns.
+		if drop == colState && total() > avail {
+			for i, c := range cols {
+				if c.title == colCPU || c.title == colRAM {
+					cols[i].width = 4
+				}
+			}
+		}
 		if total() <= avail {
 			break
 		}
@@ -193,15 +202,16 @@ func renderCell(node models.NodeFacts, c column, selected bool, g glyphSet, bg l
 	case colState:
 		_, lvl := statusGlyph(node.Status, g)
 		return cell(lvl.style(), statusWord(node.Status), c.width)
-	case colCPU:
-		frac, ok := cpuLoadFrac(node.Resources)
-		if !ok {
-			return cell(styleFaint, "not observed", c.width)
+	case colCPU, colRAM:
+		reading := cpuLoadFrac
+		if c.title == colRAM {
+			reading = ramUsedFrac
 		}
-		return gauge(frac, c.width, g, bg)
-	case colRAM:
-		frac, ok := ramUsedFrac(node.Resources)
+		frac, ok := reading(node.Resources)
 		if !ok {
+			if c.width < len("not observed") {
+				return cell(styleFaint, "n/a", c.width)
+			}
 			return cell(styleFaint, "not observed", c.width)
 		}
 		return gauge(frac, c.width, g, bg)

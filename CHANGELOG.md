@@ -1,3 +1,26 @@
+## v0.34.0 (2026-12-17)
+
+### Interactive agent
+
+* Timed interactive sessions reserve a final answer after tool use. The model
+  gets up to 24 KiB of tool results and cannot run more tools in that round.
+  A tool or model request already in progress can still exhaust the deadline.
+* When a turn returns a deadline error after tools finish, the console shows
+  how many calls succeeded and how many failed. Plain and one-shot modes
+  keep their existing budgets.
+
+### Terminal interface
+
+* The start screen adapts the AXIS globe and wordmark to the available space.
+  Compact layouts prioritize the prompt and startup status over the artwork.
+* The dashboard distinguishes used and available space in monochrome. The
+  sidebar makes room for long node names and flags missing measurements.
+
+### Maintenance
+
+* Updated the installation instructions to the published v0.33.1 release.
+* Removed the expired vulnerability scan exception (#743).
+
 ## v0.33.1 (2026-12-17)
 
 ### Fixes

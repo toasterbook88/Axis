@@ -46,6 +46,16 @@ func assertGoldenFrame(t *testing.T, name, frame string) {
 func normalizeFrame(frame string) string {
 	lines := strings.Split(stripANSI(frame), "\n")
 	for i, l := range lines {
+		// The dashboard right-aligns the status before we mask the version.
+		// Restore only the gap consumed by a longer version (e.g. an RC).
+		header := " AXIS  cluster"
+		if strings.HasPrefix(l, " ▲ AXIS") {
+			header = " ▲ AXIS  cluster"
+		}
+		if extra := len(buildinfo.Version) - len("X.YY.Z"); extra > 0 &&
+			strings.HasPrefix(l, header) && strings.Contains(l, "v"+buildinfo.Version) {
+			l = header + strings.Repeat(" ", extra) + l[len(header):]
+		}
 		l = strings.ReplaceAll(l, "v"+buildinfo.Version, "vX.Y.Z")
 		lines[i] = strings.TrimRight(l, " ")
 	}

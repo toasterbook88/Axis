@@ -87,6 +87,106 @@ func TestConsoleUsesTheMainScreen(t *testing.T) {
 	}
 }
 
+func TestConsoleTimeoutProgress(t *testing.T) {
+	deadline := fmt.Errorf("stream idle timeout: %w", context.DeadlineExceeded)
+	other := errors.New("unavailable")
+	for _, tc := range []struct {
+		name                           string
+		ok, fail                       int
+		err                            error
+		stream, cancel, expire, notice bool
+	}{
+		{"with text", 19, 0, deadline, true, false, false, true},
+		{"without text", 19, 0, deadline, false, false, false, true},
+		{"mixed", 4, 3, context.DeadlineExceeded, false, false, false, true},
+		{"failed only", 0, 1, deadline, false, false, false, true},
+		{"no results", 0, 0, deadline, false, false, false, false},
+		{"success", 1, 0, nil, false, false, false, false},
+		{"expired but nil", 1, 0, nil, false, false, true, false},
+		{"other", 1, 0, other, false, false, false, false},
+		{"canceled", 1, 0, context.Canceled, false, false, false, false},
+		{"canceled parent", 1, 0, deadline, false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			timeout := time.Minute
+			if tc.expire {
+				timeout = 0
+			}
+			calls := 0
+			rec := &capture{}
+			l := newConsoleLauncher(func(ctx context.Context, _ string, obs agent.Observer, out io.Writer) error {
+				calls++
+				if calls > 1 {
+					return deadline
+				}
+				obs.ToolCalled("pending", "private", "args")
+				obs.ToolSkipped("skip", "private", "reason")
+				var wg sync.WaitGroup
+				for i := range tc.ok + tc.fail {
+					wg.Go(func() {
+						id := fmt.Sprint(i)
+						if i < tc.ok {
+							obs.ToolSucceeded(id, "private", "summary", 42, 0)
+						} else {
+							obs.ToolFailed(id, "private", other, 0)
+						}
+					})
+				}
+				wg.Wait()
+				if tc.stream {
+					fmt.Fprint(out, "partial")
+				}
+				if tc.cancel {
+					cancel()
+				}
+				if tc.expire && ctx.Err() == nil {
+					t.Fatal("expected expired context")
+				}
+				return tc.err
+			}, timeout, consoleClock)
+			l.prog = rec
+			submit := l.submit(parent)
+			done := submit(1, "inspect")().(console.TurnDoneMsg)
+			if calls != 1 || done.Turn != 1 || !errors.Is(done.Err, tc.err) {
+				t.Fatalf("calls=%d, completion=%+v", calls, done)
+			}
+			if tc.stream {
+				var text string
+				for _, m := range rec.all() {
+					if c, ok := m.(console.StreamChunkMsg); ok {
+						text += c.Text
+					}
+				}
+				if text != "partial" {
+					t.Fatalf("stream=%q", text)
+				}
+			}
+			if !tc.notice {
+				if done.Err != tc.err {
+					t.Fatalf("changed error: %v", done.Err)
+				}
+				return
+			}
+			want := fmt.Sprintf("%s\nTurn incomplete. Tool calls succeeded %d, failed %d. Check tool cards before retrying.", tc.err, tc.ok, tc.fail)
+			if done.Err.Error() != want {
+				t.Fatalf("error=%q, want %q", done.Err, want)
+			}
+			var rendered string
+			for _, line := range console.NewErrorEntry(consoleClock(), want).Render(44) {
+				rendered += line.Text
+			}
+			if strings.Join(strings.Fields(rendered), "") != strings.Join(strings.Fields(want), "") {
+				t.Fatalf("clipped: %q", rendered)
+			}
+			if next := submit(2, "again")().(console.TurnDoneMsg); next.Err != deadline {
+				t.Fatalf("leaked counts: %+v", next)
+			}
+		})
+	}
+}
+
 func TestConsoleSubmitProducesStreamThenCompletion(t *testing.T) {
 	rec := &capture{}
 	l := newConsoleLauncher(func(_ context.Context, prompt string, obs agent.Observer, out io.Writer) error {
