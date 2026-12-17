@@ -77,7 +77,9 @@ restarts. A claim is permanent even if preparation fails. The client writes
 the request, store fingerprint, both handles and timing evidence before
 the initial grant. A failed write stops the grant. Even a visible checksum
 is insufficient without the readiness marker created after both files sync.
-Recovery rechecks the entire intent before reporting a suggestion.
+Recovery must sync the marker directory again and recheck the entire
+intent before reporting a suggestion. A later successful sync can restore
+inspection of an intact record. It never restarts the original grant.
 Never clear a claim or
 create a replacement to work around a missing reply.
 

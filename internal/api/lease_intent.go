@@ -121,9 +121,15 @@ func (c *LocalLeaseClient) save(i leaseIntent) error {
 func (c *LocalLeaseClient) load(ref string) (leaseIntent, error) {
 	dir := c.path(ref)
 	path, sum := filepath.Join(dir, "intent.json"), filepath.Join(dir, "intent.sha256")
-	if !privatePath(c.dir, true) || !privatePath(dir, true) || !privatePath(filepath.Join(dir, "ready"), true) ||
+	ready := filepath.Join(dir, "ready")
+	if !privatePath(c.dir, true) || !privatePath(dir, true) || !privatePath(ready, true) ||
 		!privatePath(path, false) || !privatePath(sum, false) {
 		return leaseIntent{}, reservation.ErrReconcile
+	}
+	// The marker itself could have been visible before a failed final
+	// directory sync. Re-establish that barrier before trusting it.
+	if err := persist.SyncParentStrict(ready); err != nil {
+		return leaseIntent{}, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

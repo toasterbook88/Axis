@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -228,6 +229,31 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestLeaseRecoveryFutureReply(t *testing.T) {
+	_, l := replayIssuer(t, replayStore(t))
+	c := trialClient(t, l, "")
+	r := trialTerms()
+	post := c.post
+	c.post = func(ctx context.Context, data []byte) (int, []byte) {
+		code, body := post(ctx, data)
+		if code == 201 {
+			var e reservation.Entry
+			if err := json.Unmarshal(body, &e); err != nil {
+				t.Fatal(err)
+			}
+			e.CreatedAt = e.CreatedAt.Add(time.Minute)
+			e.LastHeartbeat = e.CreatedAt
+			e.ExpiresAt = e.CreatedAt.Add(time.Minute)
+			body, _ = json.Marshal(e)
+		}
+		return code, body
+	}
+	got, err := c.Start(t.Context(), r)
+	if err != nil || got.Polls != 1 || got.Entry == nil || got.Entry.LastHeartbeat.After(time.Now()) || got.WouldResend {
+		t.Fatalf("trusted future grant reply: %+v %v", got, err)
+	}
 }
 
 func TestLeaseRecoveryDamagedIntent(t *testing.T) {

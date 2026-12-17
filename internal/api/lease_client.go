@@ -133,10 +133,13 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	var entry reservation.Entry
 	// A delayed 201 describes creation, not necessarily current liveness.
 	// Bound the fast path by monotonic elapsed time since before prepare.
-	withinTTL := r.TTLSeconds == 0 || time.Since(i.Started) < time.Duration(r.TTLSeconds)*time.Second
-	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) &&
-		withinTTL && window.open() && ctx.Err() == nil && entry.ClassifyLiveness(time.Now(), reservation.DefaultLimits()) == reservation.LivenessActive {
-		return LeaseObservation{State: "active", Entry: &entry, Reason: "grant_confirmed"}, nil
+	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
+		now := time.Now()
+		withinTTL := r.TTLSeconds == 0 || now.Sub(i.Started) < time.Duration(r.TTLSeconds)*time.Second
+		if withinTTL && now.Before(window.until) && ctx.Err() == nil && !now.Before(entry.LastHeartbeat) &&
+			entry.ClassifyLiveness(now, reservation.DefaultLimits()) == reservation.LivenessActive {
+			return LeaseObservation{State: "active", Entry: &entry, Reason: "grant_confirmed"}, nil
+		}
 	}
 	// A conflict or error can follow a committed write. Query only this pair.
 	return c.observe(ctx, i, window)
