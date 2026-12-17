@@ -103,3 +103,27 @@ heartbeat expiry, pruning, a second restart and failure after replacement.
 Run hermetic Go tests, race detection, builds, lint and local repository gates.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: b87f9941af79c2b26e06820051d786c41077a377
+Date: 2026-12-17
+Verdict: revise
+
+1. Engine admission could use commitments from a different store. Fixed in 8f55d555.
+2. Reconciliation could drop recovered commitments on first refresh. Fixed in 8f55d555.
+3. Ambient parent credit could understate both grants and published charges. Fixed in 8f55d555.
+
+Note: The reviewer inspected the pinned source and the proposed design.
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: 8f55d5550b1e07d025e0bd5ccc1f4548118bfa0d
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer checked all three changes and the added test requirements against the original findings. No open questions.
