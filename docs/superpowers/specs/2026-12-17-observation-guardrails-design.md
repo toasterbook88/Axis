@@ -44,3 +44,55 @@ Verdict: approve-with-changes
 2. Avoid the implicit ledger load in live runtime discovery. Fixed in 1855d5f4 and implemented in 4c40a5a0.
 
 Note: The reviewer checked the pinned code and disposable synthetic fixtures. No open questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 1ebd5d7746227238803d1813572a39b6537eb35b
+Head: 4c40a5a04eba967a5e8a30d02c8bade731ef423b
+Date: 2026-12-17
+Verdict: revise
+
+1. Discovery could read rejected configurations while a collector held up mesh reconciliation. Fixed in 9ba953f8.
+2. The original spec findings lacked numbered resolutions. Fixed in 9ba953f8.
+3. MCP rounded a tiny nonzero VRAM value to zero. Fixed in b61d2d0b.
+4. Ordinary lease cleanup logged a managed grant. Fixed in b61d2d0b.
+
+Note: The reviewer checked the pinned diff and ran six packages, race probes, a blocked collector with stubbed sends, and a wire-level lease test. The two additional probes passed on the corrected branch. No open questions.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 1ebd5d7746227238803d1813572a39b6537eb35b
+Head: 4c40a5a04eba967a5e8a30d02c8bade731ef423b
+Date: 2026-12-17
+Verdict: revise
+
+1. The MCP wire handler lost nonzero values during floating-point conversion. Fixed in b61d2d0b.
+2. The spec review record failed the repository format check. Fixed in 9ba953f8.
+3. The cleanup event reported the wrong grant type. Fixed in b61d2d0b.
+
+Note: An independent reviewer ran six packages and focused race tests in a separate checkout. Raw JSON requests reproduced both signs of underflow. No open questions.
+
+Kind: diff
+Reviewer: independent subagent C
+Model: OpenAI GPT
+Base: 1ebd5d7746227238803d1813572a39b6537eb35b
+Head: 9ba953f82a76e7021b9cb4e6affbe7e778dcd0cc
+Date: 2026-12-17
+Verdict: revise
+
+1. Canceling the owning watcher discarded a queued manual refresh. Fixed in ac13d90c.
+2. The serve command reread the configuration outside the daemon and could override listener startup. Fixed in ac13d90c.
+
+Note: The reviewer inspected the corrected guardrails and ran focused race tests plus separate cancellation and startup probes. The independent discovery identity and read-only client fixes were outside this review. No open questions.
+
+Kind: diff
+Reviewer: independent subagent C
+Model: OpenAI GPT
+Base: 9ba953f82a76e7021b9cb4e6affbe7e778dcd0cc
+Head: ac13d90c099f13882ad8205da2bff7f00c929edb
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer inspected the two remaining fixes and repeated the cancellation and startup probes under the race detector in an isolated checkout. The manual refresh survived cancellation. Eligibility changed from one route to zero and back for invalid and disabled input. Initially disabled startup opened no mesh listener. Enabled UDP startup and HTTP were stubbed. No findings or questions on these fixes.
