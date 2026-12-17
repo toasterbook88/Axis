@@ -213,11 +213,11 @@ Head: e0304623f8173845c4d06195dbf57f3680f37e43
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Minor: when nodes exist but none is eligible, the task context block says "No nodes found in cluster." (cmd/axis/task.go:753-756 and 711-714, from selectContextNode at task.go:945). A probe with two unreachable nodes fails at Head and passes at Base. Use a distinct message when the snapshot has nodes, and list each node's status or capacity_conflict. Fixed in 34283609.
+1. Minor: when nodes exist but none is eligible, the task context block says "No nodes found in cluster." (cmd/axis/task.go:753-756 and 711-714, from selectContextNode at task.go:945). A probe with two unreachable nodes fails at Head and passes at Base. Use a distinct message when the snapshot has nodes, and list each node's status or capacity_conflict. Fixed in 75a5c1be.
 
 Questions:
 - Should per-node listings follow the same charge attribution? Ledger.EntriesForNode (ledger.go:959-969, used by mcp/reservations.go:68) still filters on the raw entry name, so it can disagree with NodeSummaryFor after a target moves. The same mismatch exists at Base. open: deferred by the operator as a follow-up; per-entry listings are outside the surfaces this spec names, and the behavior predates it.
-- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. verified: CapacityView caps a read-back reason at 128 bytes on a rune boundary in 2c1271ef; TestCapacityViewBoundsPersistedConflictReason checks node facts and warnings stay bounded and the node stays excluded.
+- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. verified: CapacityView caps a read-back reason at 128 bytes on a rune boundary in ba815f82; TestCapacityViewBoundsPersistedConflictReason checks node facts and warnings stay bounded and the node stays excluded.
 
 Note: The reviewer ran make test and hack/ci-preflight.sh in a fresh clone at Head (both exit 0) and wrote its own classification, serialization and ledger probes outside the repo. Every design bullet maps to code. The partial-node Ollama bootstrap removal matches the spec. Not probed: no real daemon, cluster or network.
 
@@ -229,11 +229,28 @@ Head: e0304623f8173845c4d06195dbf57f3680f37e43
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Major: an unreachable or partial node with a stable_id pin or a beacon ID is reported as an identity conflict. A row with no Identity records an empty observation, and discovery attaches the node's own pin claim to every row (discovery.go:286, udp.go:333), so snapshot.go:34 marks the name disputed. A probe with an unreachable pinned node and a partial one gives both "capacity excluded: conflicting name before deduplication". Capacity stays excluded either way, but the output reports a conflict nobody observed. Treat an empty observation from a row that is not complete as not observed, keep refusing a complete row that lacks its pinned identity, and add a test that an unreachable pinned node gets no identity_conflict. Fixed in 34283609.
-2. Minor: the task context block says "No nodes found in cluster." when nodes exist but none is eligible (task.go:945 and 755). This is the same defect as subagent C's finding 1. Fixed in 34283609.
+1. Major: an unreachable or partial node with a stable_id pin or a beacon ID is reported as an identity conflict. A row with no Identity records an empty observation, and discovery attaches the node's own pin claim to every row (discovery.go:286, udp.go:333), so snapshot.go:34 marks the name disputed. A probe with an unreachable pinned node and a partial one gives both "capacity excluded: conflicting name before deduplication". Capacity stays excluded either way, but the output reports a conflict nobody observed. Treat an empty observation from a row that is not complete as not observed, keep refusing a complete row that lacks its pinned identity, and add a test that an unreachable pinned node gets no identity_conflict. Fixed in 75a5c1be.
+2. Minor: the task context block says "No nodes found in cluster." when nodes exist but none is eligible (task.go:945 and 755). This is the same defect as subagent C's finding 1. Fixed in 75a5c1be.
 
 Questions:
-- Does a partial collection normally carry an Identity? If so, finding 1 is limited to unreachable rows and partial rows without one. verified: by reading internal/facts/remote_bundle.go at 2c1271ef, lines 241-247 set Identity from the bundle's identity key independently of the partial status set at line 429, so a partial row carries an Identity whenever its identity probe returned. Finding 1 therefore affected unreachable rows and partial rows whose identity probe failed; 34283609 covers both.
+- Does a partial collection normally carry an Identity? If so, finding 1 is limited to unreachable rows and partial rows without one. verified: by reading internal/facts/remote_bundle.go at ba815f82, lines 241-247 set Identity from the bundle's identity key independently of the partial status set at line 429, so a partial row carries an Identity whenever its identity probe returned. Finding 1 therefore affected unreachable rows and partial rows whose identity probe failed; 75a5c1be covers both.
 - Are the two diff reviews recorded? verified: the GPT diff blocks above were added after e0304623, so the reviewer, reading the spec at Head, did not see them.
 
 Note: The reviewer ran make test, make lint, the repository gates and focused race tests in a fresh clone at Head, all exit 0, and wrote probes outside the repo for legacy nodes, case-variant names, pinned unreachable nodes and the context block. The author of these blocks confirmed finding 1 by reading snapshot.go:26-37 and discovery.go:286 at Head.
+
+Kind: diff
+Reviewer: fresh-context subagent E (Claude Code)
+Model: Anthropic Claude
+Base: f2850a4f
+Head: b4fb96e2
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Major: a configured node that is down but visible through mesh with a matching stable ID was still reported as "target does not match observation". The unobserved row inherited the target its learned alias supplied (snapshot.go:90), and the target check in CapacityView was not gated on observation. A probe with an unreachable pinned or unpinned row plus a matching learned alias reported the conflict in both orders. Fixed in fb35b28c.
+2. Minor: the ineligible-node listing called a stale complete node "complete" under a header saying no node is complete, because it judged eligibility through CapacityView while selection used DecisionView. declined: does not apply on this branch, which has no DecisionView or CapacityUnavailable (grep of internal/models at fb35b28c finds neither); it is fixed where staleness exclusion lives, on fix/observation-safety-v9.
+
+Questions:
+- Should the JSON output of task context also explain an ineligible cluster? It still returns an empty node with no reason. open: an empty node is "not observed", which the Truth Rule allows; a reason field is an output-schema change and needs its own spec.
+- Does a partial collection normally carry an Identity? verified: answered under subagent D's questions above, by reading internal/facts/remote_bundle.go.
+
+Note: Reviewed on fix/observation-safety-v9, where f2850a4f..b4fb96e2 holds the commits ported here as 75a5c1be and 9757f52d. The reviewer ran make test, make lint and the repository gates in a fresh clone at Head, all exit 0, and probed matching aliases, pinned and unpinned rows, input order and stale nodes. Its ci-preflight run had not finished when it reported.
