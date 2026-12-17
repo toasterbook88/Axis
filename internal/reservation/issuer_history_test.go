@@ -22,7 +22,7 @@ func issuerHistoryFixture(t *testing.T, id string, spent []string) string {
 	}
 	records := "[]"
 	if id != "" {
-		records = fmt.Sprintf(`[{"id":%q,"node":"alpha","target_stable_id":"one","ram_mb":512}]`, id)
+		records = fmt.Sprintf(`[{"id":%q,"node":"alpha","target_stable_id":"one","ram_mb":512,"created_at":"2030-01-02T00:00:00Z","last_heartbeat":"2030-01-02T00:00:00Z"}]`, id)
 	}
 	return fmt.Sprintf(`{"schema":"axis.isolated-ledger/v2","entries":{"records":%s},"spent":%s,"spent_sha256":%q}`,
 		records, data, issuerHistoryDigest(spent))
@@ -31,21 +31,27 @@ func issuerHistoryFixture(t *testing.T, id string, spent []string) string {
 func TestIssuerRejectsInvalidHistory(t *testing.T) {
 	b := issuerFixture(t)
 	empty := issuerHistoryFixture(t, "", []string{})
+	prior := issuerHistoryFixture(t, "prior", []string{leaseFingerprint("prior")})
 	key := strings.Repeat("a", 64)
 	for name, data := range map[string]string{
-		"v1":              `{"schema":"axis.isolated-ledger/v1","entries":{"records":[]}}`,
-		"missing":         strings.Replace(empty, `"spent":[],`, "", 1),
-		"null":            issuerHistoryFixture(t, "", nil),
-		"empty item":      strings.Replace(empty, `"spent":[]`, `"spent":[null]`, 1),
-		"short":           issuerHistoryFixture(t, "", []string{"abc"}),
-		"uppercase":       issuerHistoryFixture(t, "", []string{strings.ToUpper(key)}),
-		"nonhex":          issuerHistoryFixture(t, "", []string{"x" + key[1:]}),
-		"duplicate":       issuerHistoryFixture(t, "", []string{key, key}),
-		"shadowed":        strings.Replace(empty, `"spent":[]`, `"spent":[],"Spent":[]`, 1),
-		"unrecognized":    strings.Replace(empty, `"spent":[]`, `"spent":[],"extra":0`, 1),
-		"unspent":         issuerHistoryFixture(t, "prior", []string{}),
-		"invalid ID":      issuerHistoryFixture(t, "bad/id", []string{leaseFingerprint("bad/id")}),
-		"lost retired ID": strings.Replace(issuerHistoryFixture(t, "", []string{key}), `"`+key+`"`, "", 1),
+		"v1":                 `{"schema":"axis.isolated-ledger/v1","entries":{"records":[]}}`,
+		"missing":            strings.Replace(empty, `"spent":[],`, "", 1),
+		"null":               issuerHistoryFixture(t, "", nil),
+		"empty item":         strings.Replace(empty, `"spent":[]`, `"spent":[null]`, 1),
+		"short":              issuerHistoryFixture(t, "", []string{"abc"}),
+		"uppercase":          issuerHistoryFixture(t, "", []string{strings.ToUpper(key)}),
+		"nonhex":             issuerHistoryFixture(t, "", []string{"x" + key[1:]}),
+		"duplicate":          issuerHistoryFixture(t, "", []string{key, key}),
+		"shadowed":           strings.Replace(empty, `"spent":[]`, `"spent":[],"Spent":[]`, 1),
+		"unrecognized":       strings.Replace(empty, `"spent":[]`, `"spent":[],"extra":0`, 1),
+		"unspent":            issuerHistoryFixture(t, "prior", []string{}),
+		"missing creation":   strings.Replace(prior, `"created_at":"2030-01-02T00:00:00Z",`, "", 1),
+		"null heartbeat":     strings.Replace(prior, `"last_heartbeat":"2030-01-02T00:00:00Z"`, `"last_heartbeat":null`, 1),
+		"backward heartbeat": strings.Replace(prior, "2030-01-02", "2030-01-03", 1),
+		"operation ID":       issuerHistoryFixture(t, "op-v1-id", []string{leaseFingerprint("op-v1-id")}),
+		"malformed lease":    issuerHistoryFixture(t, "lease-v1-bad", []string{leaseFingerprint("lease-v1-bad")}),
+		"invalid ID":         issuerHistoryFixture(t, "bad/id", []string{leaseFingerprint("bad/id")}),
+		"lost retired ID":    strings.Replace(issuerHistoryFixture(t, "", []string{key}), `"`+key+`"`, "", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(b.Directory, issuerData), []byte(data), 0600); err != nil {

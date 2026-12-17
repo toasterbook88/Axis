@@ -44,6 +44,23 @@ type leaseOperations struct {
 	pending map[string]*leaseAttempt
 }
 
+// Never unwind an observed deadline within one issuer lifetime. A lookup
+// advances only this in-process clock, never a heartbeat or persisted state.
+func (l *Ledger) leaseTime() (time.Time, bool) {
+	s := l.issuer
+	if s == nil {
+		return l.now(), false
+	}
+	s.clockMu.Lock()
+	defer s.clockMu.Unlock()
+	now := l.now().UTC()
+	if now.Before(s.latest) {
+		return s.latest, true
+	}
+	s.latest = now
+	return now, false
+}
+
 func (a *leaseAttempt) valid(now time.Time) bool {
 	return !now.Before(a.prepared) && now.Before(a.prepared.Add(preparationTTL))
 }
@@ -75,7 +92,10 @@ func (l *Ledger) PrepareLease(ctx context.Context, req Entry, ttl time.Duration)
 	ops := &l.issuer.operations
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
-	now := l.now()
+	now, reversed := l.leaseTime()
+	if reversed {
+		return empty, ErrReconcile
+	}
 	if ops.pending == nil {
 		ops.pending = make(map[string]*leaseAttempt)
 	}
@@ -123,7 +143,7 @@ func (l *Ledger) takeLease(operationID, leaseID string, cancel bool) (*leaseAtte
 	if a == nil || a.request.ID != leaseID || a.inProgress {
 		return nil, ErrReconcile
 	}
-	if !a.valid(l.now()) {
+	if now, reversed := l.leaseTime(); reversed || !a.valid(now) {
 		delete(ops.pending, operationID)
 		return nil, ErrReconcile
 	}
@@ -151,7 +171,7 @@ func (l *Ledger) GrantLease(ctx context.Context, operationID, leaseID string) (*
 		delete(ops.pending, operationID)
 		ops.mu.Unlock()
 	}()
-	return l.reserve(ctx, l.path(), a.request, grantWindow{ttl: a.ttl}, nil, nil)
+	return l.reserve(ctx, l.path(), a.request, grantWindow{ttl: a.ttl, before: a.prepared.Add(preparationTTL)}, nil, nil)
 }
 
 type LeaseStatus struct {
@@ -177,7 +197,7 @@ func (l *Ledger) LeaseStatus(ctx context.Context, operationID, leaseID string) (
 		if a.inProgress {
 			return LeaseStatus{State: "in_progress"}, nil
 		}
-		if !a.valid(l.now()) {
+		if now, reversed := l.leaseTime(); reversed || !a.valid(now) {
 			return unknown, nil
 		}
 		return LeaseStatus{State: "prepared"}, nil
@@ -199,14 +219,11 @@ func (l *Ledger) LeaseStatus(ctx context.Context, operationID, leaseID string) (
 		if e.ID != leaseID {
 			continue
 		}
-		now := l.now()
+		now, _ := l.leaseTime()
 		if now.Before(e.CreatedAt) || now.Before(e.LastHeartbeat) {
 			return unknown, nil
 		}
 		state := e.ClassifyLiveness(now, l.limits)
-		if !e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt) {
-			state = LivenessExpired
-		}
 		return LeaseStatus{State: string(state), Entry: e}, nil
 	}
 	return unknown, nil

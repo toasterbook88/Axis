@@ -107,15 +107,14 @@ func TestLeasePreparationConsumption(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "expiry", "backwards":
-				saved := now
 				now = p.Deadline
 				if kind == "backwards" {
-					now = saved.Add(-time.Second)
+					now = now.Add(-preparationTTL - time.Second)
 				}
 				if !errors.Is(grant(ctx), ErrReconcile) {
 					t.Fatal("accepted invalid clock")
 				}
-				now = saved
+				now = p.Deadline
 			case "capacity", "target":
 				target, total := "one", int64(1024)
 				if kind == "target" {
@@ -146,6 +145,54 @@ func TestLeasePreparationConsumption(t *testing.T) {
 	}
 }
 
+func TestLeaseDeadlinesDoNotReverse(t *testing.T) {
+	for _, kind := range []string{"prepared", "stale", "expired"} {
+		t.Run(kind, func(t *testing.T) {
+			l := ownIssuer(t, issuerFixture(t))
+			now := time.Now()
+			l.now = func() time.Time { return now }
+			observeIssuer(l)
+			ttl := time.Minute
+			if kind == "stale" {
+				ttl = 0
+			}
+			p := prepareTestLease(t, l, ttl)
+			ctx := t.Context()
+			status := func(want string) {
+				t.Helper()
+				s, err := l.LeaseStatus(ctx, p.OperationID, p.LeaseID)
+				if err != nil || s.State != want {
+					t.Fatalf("want %s, got %+v, %v", want, s, err)
+				}
+			}
+			if kind == "prepared" {
+				now = p.Deadline
+				status("reconciliation_required")
+				now = now.Add(-time.Second)
+				if _, err := l.GrantLease(ctx, p.OperationID, p.LeaseID); !errors.Is(err, ErrReconcile) {
+					t.Fatal("renewed preparation")
+				}
+				return
+			}
+			e, err := l.GrantLease(ctx, p.OperationID, p.LeaseID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now = e.ExpiresAt
+			if kind == "stale" {
+				now = e.CreatedAt.Add(l.limits.HeartbeatStaleWindow + time.Second)
+			}
+			for range 2 {
+				status(kind)
+				if l.Heartbeat(e.ID) == nil || l.Summary().ActiveEntries != 0 || l.NodeSummaryFor("alpha").ActiveEntries != 0 || l.Summary().TotalReservedMB != 512 {
+					t.Fatal("renewed or discarded inactive lease")
+				}
+				now = now.Add(-2 * time.Second)
+			}
+		})
+	}
+}
+
 func TestLeaseUncertainWrite(t *testing.T) {
 	l := ownIssuer(t, issuerFixture(t))
 	observeIssuer(l)
@@ -154,7 +201,7 @@ func TestLeaseUncertainWrite(t *testing.T) {
 	defer func() { syncIssuerDirectory = old }()
 	failure := errors.New("sync failure")
 	syncIssuerDirectory = func(*os.Root) error { return failure }
-	if _, err := l.GrantLease(t.Context(), p.OperationID, p.LeaseID); !errors.Is(err, failure) {
+	if _, err := l.GrantLease(t.Context(), p.OperationID, p.LeaseID); !errors.Is(err, failure) || !errors.Is(err, ErrReconcile) {
 		t.Fatalf("grant: %v", err)
 	}
 	syncIssuerDirectory = old

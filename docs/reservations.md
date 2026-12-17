@@ -59,6 +59,10 @@ means no hard expiry. The lease clock starts at admission. Status can report
 `reconciliation_required`. Inactive isolated charges remain reserved until
 explicitly released. No status authorizes execution or an automatic retry.
 All access is scoped to one trusted operator for the entire store.
+Within one issuer process a reversed clock cannot undo an observed deadline.
+Restart clears that in-memory time bound. A trustworthy clock is required
+across restart. On a clock correction, reconcile outstanding leases before
+resuming work.
 
 ### Storage requirements
 

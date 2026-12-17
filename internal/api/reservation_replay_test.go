@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -217,6 +218,40 @@ func TestReservationReplayRequiresToken(t *testing.T) {
 	unauth := http.NewServeMux()
 	registerRoutes(unauth, &fakeCache{ledger: issuer}, "")
 	replayPost(t, unauth, prepareBody, http.StatusUnauthorized)
+}
+
+func TestReservationIdentitySpelling(t *testing.T) {
+	mux, l := replayIssuer(t, replayStore(t))
+	for _, id := range []string{`broken\ud800`, `broken\udc00`, "a?b", "a#b", "a%31", "a/b"} {
+		replayPost(t, mux, `{"node":"one","ram_mb":128,"id":"`+id+`"}`, http.StatusBadRequest)
+	}
+	replayPost(t, mux, `{"node":"one","ram_mb":128,"id":"valid\ud83d\ude00"}`, http.StatusCreated)
+	if got := l.Entries(); len(got) != 1 || got[0].ID != "valid\U0001F600" {
+		t.Fatalf("unexpected identities: %+v", got)
+	}
+}
+
+func TestReservationUnsettledReleaseStatus(t *testing.T) {
+	b := replayStore(t)
+	mux, _ := replayIssuer(t, b)
+	p := preparePair(t, mux)
+	replayPost(t, mux, p.action("grant"), http.StatusCreated)
+	data, err := os.ReadFile(filepath.Join(b.Directory, "ledger.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(b.Directory, "ledger.json.releasing")
+	if err := os.WriteFile(marker, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := replayPost(t, mux, p.action("status"), http.StatusConflict)
+	var got reservation.LeaseStatus
+	if json.Unmarshal(result, &got) != nil || got.State != "reconciliation_required" || got.Entry != nil {
+		t.Fatalf("unexpected outcome: %s", result)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("status changed release marker")
+	}
 }
 
 func TestReservationReplayStandalone(t *testing.T) {

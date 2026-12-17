@@ -69,9 +69,9 @@ func (e Entry) IsStale(now time.Time, window time.Duration) bool {
 	return diff > window
 }
 
-// IsExpired returns true if the entry has a hard expiry that has passed.
+// IsExpired includes the deadline itself.
 func (e Entry) IsExpired(now time.Time) bool {
-	return e.Managed == (ManagedHold{}) && !e.ExpiresAt.IsZero() && now.After(e.ExpiresAt)
+	return e.Managed == (ManagedHold{}) && !e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt)
 }
 
 type LivenessState string
@@ -619,7 +619,11 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			now = l.now()
+			var reversed bool
+			now, reversed = l.leaseTime()
+			if reversed || (l.IsIssuer() && !window.before.IsZero() && !now.Before(window.before)) {
+				return nil, ErrReconcile
+			}
 			if !l.currentSource(req.Node, now, window.sourceLimit) ||
 				(!window.observedAt.IsZero() && (now.Before(window.observedAt) || !now.Before(window.before))) {
 				return nil, errors.New("reservation: observation expired during admission")
@@ -681,6 +685,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		l.reserveFailures++
 		l.mu.Unlock()
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
+		if store == nil {
+			return nil, fmt.Errorf("%w: persist ledger: %w", ErrReconcile, errors.Join(writeErr, readErr))
+		}
 		return nil, fmt.Errorf("reservation: persist ledger: %w", errors.Join(writeErr, readErr))
 	}
 	// Leases staged for reclamation are now persisted with the grant.
@@ -857,9 +864,8 @@ func (l *Ledger) Heartbeat(id string) error {
 		if e.Managed != (ManagedHold{}) {
 			return ErrManagedHold
 		}
-		now := l.now()
-		if l.IsIssuer() && (e.ClassifyLiveness(now, l.limits) != LivenessActive || now.Before(e.LastHeartbeat) ||
-			(!e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt))) {
+		now, reversed := l.leaseTime()
+		if l.IsIssuer() && (reversed || e.ClassifyLiveness(now, l.limits) != LivenessActive || now.Before(e.LastHeartbeat)) {
 			return errors.New("reservation: inactive lease requires reconciliation")
 		}
 		e.LastHeartbeat = now
@@ -1000,7 +1006,7 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now := l.now()
+	now, _ := l.leaseTime()
 	summary := NodeSummary{
 		Node:       node,
 		TotalRAMMB: l.nodeRAM[node],
@@ -1030,7 +1036,7 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 func (l *Ledger) Summary() ClusterSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now := l.now()
+	now, _ := l.leaseTime()
 
 	nodeMap := make(map[string]*NodeSummary)
 	for node, ram := range l.nodeRAM {

@@ -27,6 +27,11 @@ func (p *reservationPost) decode(data []byte) bool {
 	if persist.DecodeStrictJSON(data, &fields) != nil || fields == nil || json.Unmarshal(data, p) != nil {
 		return false
 	}
+	// The JSON decoder substitutes U+FFFD for an unmatched surrogate.
+	// Reject that ambiguous spelling in IDs, including caller references.
+	if strings.ContainsRune(p.ID, '\uFFFD') {
+		return false
+	}
 	for key, value := range fields {
 		var allowed bool
 		switch key {
@@ -108,10 +113,22 @@ func postReservation(w http.ResponseWriter, r *http.Request, ledger *reservation
 		result = map[string]bool{"ok": true}
 	case "status":
 		result, err = ledger.LeaseStatus(r.Context(), req.OperationID, req.LeaseID)
+		if err != nil {
+			// A pending release or unreadable image cannot prove absence.
+			writeJSON(w, http.StatusConflict, result)
+			return
+		}
 	}
 	if err != nil {
 		code = http.StatusBadRequest
-		if errors.Is(err, reservation.ErrDuplicateID) || errors.Is(err, reservation.ErrReconcile) {
+		if errors.Is(err, reservation.ErrReconcile) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"state": "reconciliation_required",
+				"error": "Check the original lease status before requesting new work.",
+			})
+			return
+		}
+		if errors.Is(err, reservation.ErrDuplicateID) {
 			code = http.StatusConflict
 		}
 		writeError(w, code, err.Error())

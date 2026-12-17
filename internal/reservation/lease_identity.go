@@ -23,7 +23,7 @@ var ErrDuplicateID = errors.New("reservation: duplicate ID")
 
 func validLeaseID(id string) bool {
 	return id != "" && id != "." && id != ".." && strings.TrimSpace(id) == id &&
-		utf8.ValidString(id) && !strings.ContainsAny(id, "/\\") && strings.IndexFunc(id, unicode.IsControl) < 0
+		utf8.ValidString(id) && !strings.ContainsAny(id, "/\\%?#\uFFFD") && strings.IndexFunc(id, unicode.IsControl) < 0
 }
 
 func validSpentKey(digest string) bool {

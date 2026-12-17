@@ -28,7 +28,11 @@ processes. No conversion of pre-trial history or claim about earlier requests.
    including active ones in an issuer-only v2 envelope. Validate the history
    on reload, refuse old or malformed envelopes, preserve it in both release
    images and fail closed at the size limit. Never evict history. Never renew
-   an inactive issuer record. Keep existing capacity and rollback checks.
+   an inactive issuer record. Reject missing or reversed liveness timestamps.
+   Keep a per-process time floor so observed inactivity cannot reverse.
+   Require trustworthy time across restart. Reject literal URL query,
+   fragment, percent and replacement characters in physical IDs. Keep
+   existing capacity and rollback checks.
 2. **Operations.** On the authenticated reservations POST for the isolated
    issuer, add explicit prepare, grant, cancel and status actions. Prepare
    freezes the validated ordinary request (including optional caller reference,

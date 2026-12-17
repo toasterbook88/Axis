@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -132,6 +134,8 @@ type issuerLease struct {
 	owner      *os.File
 	sealed     atomic.Bool
 	operations leaseOperations
+	clockMu    sync.Mutex
+	latest     time.Time
 	spent      []string // guarded by fileMu, refreshed from disk before each mutation
 }
 
@@ -416,7 +420,12 @@ func validateIssuerImage(entries []*Entry, spent []string) error {
 	}
 	var total int64
 	for _, e := range entries {
-		if e == nil || !validLeaseID(e.ID) || !seen[leaseFingerprint(e.ID)] || e.VRAMMB != 0 || e.RAMMB > math.MaxInt64-total {
+		if e == nil || strings.HasPrefix(e.ID, operationPrefix) ||
+			(strings.HasPrefix(e.ID, leasePrefix) && !validSpentKey(strings.TrimPrefix(e.ID, leasePrefix))) ||
+			e.CreatedAt.IsZero() || e.LastHeartbeat.Before(e.CreatedAt) || e.LastHeartbeat.IsZero() {
+			return errors.New("invalid issuer identity or liveness timestamps")
+		}
+		if !validLeaseID(e.ID) || !seen[leaseFingerprint(e.ID)] || e.VRAMMB != 0 || e.RAMMB > math.MaxInt64-total {
 			return errors.New("invalid isolated commitment")
 		}
 		total += e.RAMMB
