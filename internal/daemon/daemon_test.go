@@ -642,11 +642,16 @@ func TestWatchFileWithFingerprintReportsFingerprintErrors(t *testing.T) {
 	}, 2)
 	prevReport := reportWatchFingerprintError
 	reportWatchFingerprintError = func(path, trigger string, err error) {
-		errCh <- struct {
+		// Only the first report is needed. Repeated poll errors must not
+		// block shutdown if the test goroutine is descheduled.
+		select {
+		case errCh <- struct {
 			path    string
 			trigger string
 			err     error
-		}{path: path, trigger: trigger, err: err}
+		}{path: path, trigger: trigger, err: err}:
+		default:
+		}
 	}
 
 	d := New(time.Minute, func(context.Context) (*models.ClusterSnapshot, error) {
@@ -656,9 +661,7 @@ func TestWatchFileWithFingerprintReportsFingerprintErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
 		cancel()
-		waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
-		defer waitCancel()
-		d.WaitStopped(waitCtx)
+		d.wg.Wait()
 		reportWatchFingerprintError = prevReport
 	}()
 
