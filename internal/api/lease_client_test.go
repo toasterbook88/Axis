@@ -227,6 +227,100 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 	})
 }
 
+func TestLeaseRecoveryUnsettledPreparation(t *testing.T) {
+	for _, fault := range []string{"ledger.json", "ledger.json.releasing", "canceled"} {
+		b := replayStore(t)
+		_, l := replayIssuer(t, b)
+		c := trialClient(t, l, "")
+		i, err := c.prepare(t.Context(), trialTerms())
+		if err != nil {
+			t.Fatal(err)
+		}
+		post := c.post
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			code, body := post(ctx, data)
+			if fault == "canceled" {
+				if err := l.CancelLease(i.Pair.OperationID, i.Pair.LeaseID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				image := trialImage(t, b)
+				if fault == "ledger.json" {
+					image = []byte("broken")
+				}
+				if err := os.WriteFile(filepath.Join(b.Directory, fault), image, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return code, body
+		}
+		got, err := c.Recover(t.Context(), i.Terms.ID, trustedTrial())
+		_, statErr := os.Stat(filepath.Join(c.path(i.Terms.ID), "suggestion.json"))
+		if !errors.Is(err, reservation.ErrReconcile) || got.WouldResend || !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("%s after status: %+v err=%v", fault, got, err)
+		}
+		if fault == "ledger.json.releasing" {
+			if _, err := os.Stat(filepath.Join(b.Directory, fault)); err != nil {
+				t.Error("settled release during status")
+			}
+		}
+	}
+}
+
+func TestLeaseRecoveryFinalVerification(t *testing.T) {
+	_, l := replayIssuer(t, replayStore(t))
+	c := trialClient(t, l, "")
+	i, err := c.prepare(t.Context(), trialTerms())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	c.verify = func(ctx context.Context, id string, p reservation.LeasePreparation) error {
+		calls++
+		err := l.VerifyPreparation(ctx, id, p)
+		if calls == 2 {
+			cancel()
+		}
+		return err
+	}
+	got, err := c.Recover(ctx, i.Terms.ID, trustedTrial())
+	if calls != 2 || got.WouldResend || !errors.Is(err, context.Canceled) {
+		t.Fatalf("final verification calls=%d: %+v %v", calls, got, err)
+	}
+	data, readErr := os.ReadFile(filepath.Join(c.path(i.Terms.ID), "stop.json"))
+	var rec shadowDecision
+	if readErr != nil || persist.DecodeStrictJSON(data, &rec) != nil || rec.Reason != "canceled" || rec.WouldResend {
+		t.Fatalf("final cancellation: %+v %v", rec, readErr)
+	}
+	got, err = trialClient(t, l, c.dir).Recover(t.Context(), i.Terms.ID, trustedTrial())
+	if err != nil || got.WouldResend || got.Reason != "suggestion_spent" {
+		t.Fatalf("slot not spent: %+v %v", got, err)
+	}
+}
+
+func TestLeaseRecoveryDelayedSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, l := replayIssuer(t, replayStore(t))
+		c := trialClient(t, l, "")
+		r := trialTerms()
+		r.TTLSeconds = 1
+		post := c.post
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			code, body := post(ctx, data)
+			if code == 201 {
+				time.Sleep(time.Second)
+			}
+			return code, body
+		}
+		got, err := c.Start(t.Context(), r)
+		if err != nil || got.WouldResend || got.State != "expired" || got.Polls != 1 || len(l.Entries()) != 1 {
+			t.Fatalf("delayed grant: %+v %v", got, err)
+		}
+	})
+}
+
 func TestLeaseRecoveryInterruptedShadow(t *testing.T) {
 	for _, fault := range []string{"sync", "cancel"} {
 		_, l := replayIssuer(t, replayStore(t))

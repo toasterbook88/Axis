@@ -23,6 +23,7 @@ type LocalLeaseClient struct {
 	dir    string
 	post   func(context.Context, []byte) (int, []byte)
 	write  func(string, []byte) error
+	verify func(context.Context, string, reservation.LeasePreparation) error
 }
 
 func NewLocalLeaseClient(l *reservation.Ledger, dir string) (*LocalLeaseClient, error) {
@@ -43,7 +44,7 @@ func NewLocalLeaseClient(l *reservation.Ledger, dir string) (*LocalLeaseClient, 
 		handler.ServeHTTP(rec, req)
 		return rec.Code, rec.Body.Bytes()
 	}
-	return &LocalLeaseClient{ledger: l, dir: dir, post: post, write: writeDurable}, nil
+	return &LocalLeaseClient{ledger: l, dir: dir, post: post, write: writeDurable, verify: l.VerifyPreparation}, nil
 }
 
 type leaseAction struct {
@@ -130,7 +131,11 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	code, body := c.post(grantCtx, i.action("grant"))
 	cancel()
 	var entry reservation.Entry
-	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
+	// A delayed 201 describes creation, not necessarily current liveness.
+	// Bound the fast path by monotonic elapsed time since before prepare.
+	withinTTL := r.TTLSeconds == 0 || time.Since(i.Started) < time.Duration(r.TTLSeconds)*time.Second
+	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) &&
+		withinTTL && window.open() && ctx.Err() == nil && entry.ClassifyLiveness(time.Now(), reservation.DefaultLimits()) == reservation.LivenessActive {
 		return LeaseObservation{State: "active", Entry: &entry, Reason: "grant_confirmed"}, nil
 	}
 	// A conflict or error can follow a committed write. Query only this pair.

@@ -162,7 +162,7 @@ func (s *issuerLease) spend(keys []string) error {
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
 
 // IssuerFingerprint identifies the enrollment originally opened. A cached
-// identity cannot establish current qualification. See VerifyIssuer.
+// identity cannot establish current qualification. See VerifyPreparation.
 func (l *Ledger) IssuerFingerprint() string {
 	if !l.IsIssuer() || l.issuer.sealed.Load() {
 		return ""
@@ -171,10 +171,10 @@ func (l *Ledger) IssuerFingerprint() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.Generation+"\x00"+b.DirectoryID+"\x00"+b.OwnerID+"\x00"+b.WriterID)))
 }
 
-// VerifyIssuer validates both permanent markers under the lifecycle lock.
-// A pending operation can answer status without visiting the disk writer.
-// Do not acquire the writer's flock or change the ledger to check identity.
-func (l *Ledger) VerifyIssuer(ctx context.Context, fingerprint string) error {
+// VerifyPreparation supplements a pending status, which by itself does not
+// inspect the committed image. Never settle an uncertain release here.
+// The check does not consume the pair or exclude a later competing grant.
+func (l *Ledger) VerifyPreparation(ctx context.Context, fingerprint string, pair LeasePreparation) error {
 	if !l.IsIssuer() || fingerprint == "" {
 		return ErrReconcile
 	}
@@ -185,16 +185,29 @@ func (l *Ledger) VerifyIssuer(ctx context.Context, fingerprint string) error {
 	if l.IssuerFingerprint() != fingerprint {
 		return ErrReconcile
 	}
-	s := l.issuer
-	f, err := s.root.OpenFile(issuerWriter, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err := l.lockIssuerWriter(ctx); err != nil {
+		return errors.Join(ErrReconcile, err)
+	}
+	defer l.unlockFileLocked()
+	entries, err := l.inspectIssuer()
 	if err != nil {
 		return errors.Join(ErrReconcile, err)
 	}
-	defer f.Close()
-	if err := s.check(f); err != nil {
-		return errors.Join(ErrReconcile, err)
+	for _, entry := range entries {
+		if entry.ID == pair.LeaseID {
+			return ErrReconcile
+		}
 	}
-	return nil
+	ops := &l.issuer.operations
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	a := ops.pending[pair.OperationID]
+	now, reversed := l.leaseTime()
+	if a == nil || a.inProgress || a.request.ID != pair.LeaseID || reversed || !a.valid(now) ||
+		!a.prepared.Add(preparationTTL).Equal(pair.Deadline) || l.issuer.sealed.Load() {
+		return ErrReconcile
+	}
+	return ctx.Err()
 }
 
 // IssuerCapacityIssue applies the same ownership constraints to published

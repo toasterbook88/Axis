@@ -119,7 +119,7 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 			continue
 		}
 		if got.State == "prepared" {
-			if err := c.ledger.VerifyIssuer(ctx, i.Issuer); err != nil {
+			if err := c.verify(ctx, i.Issuer, i.Pair); err != nil {
 				unknown.Reason = "issuer_unqualified"
 				return unknown, err
 			}

@@ -54,27 +54,41 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 		}
 	}
 	positive := got.Reason == "same_pair"
-	decision := shadowDecision{At: time.Now().UTC(), State: got.State, Reason: got.Reason, Polls: got.Polls, WouldResend: positive}
-	data, err := json.Marshal(decision)
-	if err == nil {
-		err = c.write(path, data)
-	}
-	if err != nil {
+	if err := c.saveDecision(path, got, positive); err != nil {
 		got.Reason = "shadow_write_failed"
 		return got, err
 	}
-	// A slow sync may outlive the authority that justified the record.
-	// Retain the spent slot, but never surface a late suggestion.
-	if err := ctx.Err(); err != nil {
-		if positive {
-			got.Reason = "canceled"
-		}
-		return got, err
+	if !positive {
+		return got, ctx.Err()
 	}
-	if positive && (c.ledger.VerifyIssuer(ctx, i.Issuer) != nil || !w.open()) {
-		got.Reason = "window_closed"
-		return got, reservation.ErrReconcile
+
+	// A sync or the final issuer read can outlive the original decision.
+	// Retain its spent slot and record why the suggestion was suppressed.
+	verifyErr := c.verify(ctx, i.Issuer, i.Pair)
+	err := ctx.Err()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		got.Reason = "timeout"
+	case err != nil:
+		got.Reason = "canceled"
+	case verifyErr != nil:
+		got.Reason = "issuer_unqualified"
+		err = errors.Join(reservation.ErrReconcile, verifyErr)
+	case !w.open():
+		got.Reason = "deadline"
+		err = reservation.ErrReconcile
+	default:
+		got.WouldResend = true
+		return got, nil
 	}
-	got.WouldResend = positive
-	return got, nil
+	return got, errors.Join(err, c.saveDecision(filepath.Join(dir, "stop.json"), got, false))
+}
+
+func (c *LocalLeaseClient) saveDecision(path string, got LeaseObservation, positive bool) error {
+	decision := shadowDecision{At: time.Now().UTC(), State: got.State, Reason: got.Reason, Polls: got.Polls, WouldResend: positive}
+	data, err := json.Marshal(decision)
+	if err != nil {
+		return err
+	}
+	return c.write(path, data)
 }
