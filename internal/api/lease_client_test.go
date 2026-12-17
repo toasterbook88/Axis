@@ -112,3 +112,59 @@ func checkFailedIntent(t *testing.T) {
 }
 
 func TestLeaseIntentFailures(t *testing.T) { checkFailedIntent(t) }
+
+func TestLeaseRecoveryStatus(t *testing.T) {
+	_, l := replayIssuer(t, replayStore(t))
+	c := trialClient(t, l, "")
+	r := trialTerms()
+	post := c.post
+	calls := 0
+	c.post = func(ctx context.Context, data []byte) (int, []byte) {
+		calls++
+		code, body := post(ctx, data)
+		if calls == 2 {
+			if code != 201 {
+				t.Fatalf("grant=%d", code)
+			}
+			return 409, []byte(`{"state":"reconciliation_required"}`)
+		}
+		return code, body
+	}
+	got, err := c.Start(t.Context(), r)
+	if err != nil || got.State != "active" || calls != 3 {
+		t.Fatalf("grant conflict: %+v %v calls=%d", got, err, calls)
+	}
+	i, err := c.load(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		code int
+		body string
+	}{
+		{200, `{"state":"reconciliation_required"}`},
+		{409, `{"state":"reconciliation_required"}`},
+		{409, `{"state":"prepared"}`},
+		{200, `{"state":"active"}`},
+		{200, `{"state":"active","entry":{"id":"other"}}`},
+		{200, `{"state":"prepared","entry":{}}`},
+		{200, `{"state":"prepared","state":"prepared"}`},
+		{200, `{"state":"prepared","extra":true}`},
+		{200, `{"state":"unexpected"}`},
+		{200, `{`},
+		{401, `{}`},
+	} {
+		reopened := trialClient(t, l, c.dir)
+		n := 0
+		reopened.post = func(ctx context.Context, data []byte) (int, []byte) {
+			n++
+			if !bytes.Equal(data, i.action("status")) {
+				t.Fatal("wrong action or pair")
+			}
+			return bad.code, []byte(bad.body)
+		}
+		if got, err := reopened.Recover(t.Context(), r.ID); err == nil || got.State != "reconciliation_required" || n != 1 {
+			t.Fatalf("accepted %+v: %+v %v, calls=%d", bad, got, err, n)
+		}
+	}
+}

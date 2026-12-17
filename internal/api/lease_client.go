@@ -125,5 +125,6 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
 		return LeaseObservation{State: "active", Entry: &entry}, nil
 	}
-	return LeaseObservation{}, reservation.ErrReconcile
+	// A conflict or error can follow a committed write. Query only this pair.
+	return c.observe(ctx, i)
 }
