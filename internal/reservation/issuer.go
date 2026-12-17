@@ -161,6 +161,16 @@ func (s *issuerLease) spend(keys []string) error {
 
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
 
+// IssuerFingerprint binds an in-process trial client to the qualified store,
+// including its permanent files. It conveys no authority to open the store.
+func (l *Ledger) IssuerFingerprint() string {
+	if !l.IsIssuer() || l.issuer.sealed.Load() {
+		return ""
+	}
+	b := l.issuer.binding
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.Generation+"\x00"+b.DirectoryID+"\x00"+b.OwnerID+"\x00"+b.WriterID)))
+}
+
 // IssuerCapacityIssue applies the same ownership constraints to published
 // headroom and ledger limits. A recent row may belong to the previous owner.
 func (l *Ledger) IssuerCapacityIssue(n models.NodeFacts) string {
