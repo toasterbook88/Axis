@@ -13,9 +13,6 @@ internal/daemon/client.go RunGuarded
 internal/daemon/daemon.go CanReserve
 internal/daemon/daemon.go ApplyReservationView
 internal/daemon/issuer.go NewIsolatedIssuer # Isolated reservation trial exercised by HTTP restart tests only.
-internal/reservation/issuer.go ProvisionIssuerStore # Offline trial provisioning must remain outside production startup.
-internal/reservation/issuer.go OpenIssuer # Trial ownership and restart recovery are exercised in isolated tests.
-internal/reservation/lease_operations.go clockForGeneration # Only OpenIssuer acquires a trial clock across local restarts.
 internal/discovery/discovery.go Discover
 internal/discovery/discovery.go DiscoverWithWarnings
 internal/discovery/discovery.go DiscoverSeeded

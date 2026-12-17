@@ -103,8 +103,11 @@ func (c *LocalLeaseClient) prepare(ctx context.Context, r LeaseTerms) (leaseInte
 
 // LeaseObservation is evidence about capacity, never execution permission.
 type LeaseObservation struct {
-	State string
-	Entry *reservation.Entry
+	State       string
+	Entry       *reservation.Entry
+	Reason      string
+	Polls       int
+	WouldResend bool
 }
 
 // Start is the only initial grant path. Reusing the caller reference cannot
@@ -117,14 +120,15 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	if err := ctx.Err(); err != nil {
 		return LeaseObservation{}, err
 	}
-	if !time.Now().Before(i.Started.Add(admissionLimit)) || c.ledger.IssuerFingerprint() != i.Issuer {
+	window := leaseWindow{until: i.Started.Add(admissionLimit)}
+	if !window.open() || c.ledger.IssuerFingerprint() != i.Issuer {
 		return LeaseObservation{}, reservation.ErrReconcile
 	}
 	code, body := c.post(ctx, i.action("grant"))
 	var entry reservation.Entry
 	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
-		return LeaseObservation{State: "active", Entry: &entry}, nil
+		return LeaseObservation{State: "active", Entry: &entry, Reason: "grant_confirmed"}, nil
 	}
 	// A conflict or error can follow a committed write. Query only this pair.
-	return c.observe(ctx, i)
+	return c.observe(ctx, i, window)
 }

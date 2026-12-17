@@ -50,7 +50,7 @@ func (i leaseIntent) valid(ref, issuer string) bool {
 	return i.Version == 1 && issuer != "" && i.Issuer == issuer && i.Terms.valid() &&
 		i.Terms.ID == ref && i.Pair.Reference == ref && operationHandle.MatchString(i.Pair.OperationID) &&
 		physicalHandle.MatchString(i.Pair.LeaseID) && !i.Started.IsZero() &&
-		i.Pair.Deadline.After(i.Started) && !i.Pair.Deadline.After(i.Started.Add(2*admissionLimit))
+		!i.Pair.Deadline.Add(-admissionLimit).Before(i.Started) && !i.Pair.Deadline.After(i.Started.Add(2*admissionLimit))
 }
 
 func (c *LocalLeaseClient) path(ref string) string {

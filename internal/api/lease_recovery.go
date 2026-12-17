@@ -1,42 +1,132 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"math/rand/v2"
 	"net/http"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
+const (
+	pollLimit   = 4
+	pollTimeout = time.Second
+	restartSkew = 2 * time.Second
+)
+
+// RecoveryEvidence is explicit on every reopen. ClockTrusted means the
+// relative wall-clock error since preparation is independently known to
+// be at most restartSkew. The zero value permits inspection only.
+type RecoveryEvidence struct {
+	Authorized   bool
+	ClockTrusted bool
+}
+
+type leaseWindow struct {
+	until  time.Time
+	reason string
+}
+
+func (w leaseWindow) open() bool {
+	return w.reason == "" && time.Now().Before(w.until)
+}
+
+func (i leaseIntent) restartWindow(now time.Time, evidence RecoveryEvidence) leaseWindow {
+	if !evidence.Authorized {
+		return leaseWindow{reason: "authorization_missing"}
+	}
+	if !evidence.ClockTrusted || now.Before(i.Started) || now.Before(i.Pair.Deadline.Add(-admissionLimit)) {
+		return leaseWindow{reason: "clock_uncertain"}
+	}
+	// Serialized times have no monotonic component. Bound the remaining
+	// wall interval once, subtract skew, then anchor it on this process.
+	remaining := min(i.Started.Add(admissionLimit).Sub(now), i.Pair.Deadline.Sub(now)) - restartSkew
+	if remaining <= 0 {
+		return leaseWindow{reason: "deadline"}
+	}
+	return leaseWindow{until: now.Add(remaining)}
+}
+
 // Recover reopens an existing intent. There is deliberately no path from
 // missing evidence back to prepare, even for a dropped initial request.
-func (c *LocalLeaseClient) Recover(ctx context.Context, ref string) (LeaseObservation, error) {
+func (c *LocalLeaseClient) Recover(ctx context.Context, ref string, evidence RecoveryEvidence) (LeaseObservation, error) {
 	i, err := c.load(ref)
 	if err != nil {
 		return unknownLease(), err
 	}
-	return c.observe(ctx, i)
+	return c.observe(ctx, i, i.restartWindow(time.Now(), evidence))
 }
 
 func unknownLease() LeaseObservation {
-	return LeaseObservation{State: "reconciliation_required"}
+	return LeaseObservation{State: "reconciliation_required", Reason: "reconciliation_required"}
 }
 
-func (c *LocalLeaseClient) observe(ctx context.Context, i leaseIntent) (LeaseObservation, error) {
-	if err := ctx.Err(); err != nil {
-		return unknownLease(), err
+func (c *LocalLeaseClient) observe(ctx context.Context, i leaseIntent, w leaseWindow) (LeaseObservation, error) {
+	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	got, err := c.poll(ctx, i)
+	if err == nil && got.State == "prepared" {
+		switch {
+		case w.reason != "":
+			got.Reason = w.reason
+		case !w.open():
+			got.Reason = "deadline"
+		default:
+			got.Reason = "same_pair"
+			got.WouldResend = true
+		}
 	}
-	if c.ledger.IssuerFingerprint() != i.Issuer {
-		return unknownLease(), reservation.ErrReconcile
+	return got, err
+}
+
+func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObservation, error) {
+	status := i.action("status")
+	unknown := unknownLease()
+	inProgress := false
+	for n := 0; n < pollLimit; n++ {
+		if n > 0 {
+			delay := 10 * time.Millisecond << (n - 1)
+			select {
+			case <-ctx.Done():
+				return unknown, ctx.Err()
+			case <-time.After(delay + rand.N(delay/2)):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return unknown, err
+		}
+		if c.ledger.IssuerFingerprint() != i.Issuer {
+			return unknown, reservation.ErrReconcile
+		}
+		code, body := c.post(ctx, status)
+		unknown.Polls++
+		if err := ctx.Err(); err != nil {
+			return unknown, err
+		}
+		if c.ledger.IssuerFingerprint() != i.Issuer {
+			return unknown, reservation.ErrReconcile
+		}
+		if code == 0 {
+			continue
+		} // lost status request or reply
+		got, err := i.classify(code, body)
+		if err != nil || (inProgress && got.State == "prepared") {
+			return unknown, reservation.ErrReconcile
+		}
+		if got.State == "in_progress" {
+			inProgress = true
+			continue
+		}
+		got.Polls = unknown.Polls
+		got.Reason = got.State
+		return got, nil
 	}
-	code, body := c.post(ctx, i.action("status"))
-	if err := ctx.Err(); err != nil {
-		return unknownLease(), err
-	}
-	if c.ledger.IssuerFingerprint() != i.Issuer {
-		return unknownLease(), reservation.ErrReconcile
-	}
-	return i.classify(code, body)
+	unknown.Reason = "poll_limit"
+	return unknown, reservation.ErrReconcile
 }
 
 func (i leaseIntent) classify(code int, body []byte) (LeaseObservation, error) {
@@ -46,7 +136,10 @@ func (i leaseIntent) classify(code int, body []byte) (LeaseObservation, error) {
 	if code == http.StatusOK && persist.DecodeStrictJSON(body, &status) == nil {
 		switch status.State {
 		case "prepared", "in_progress":
-			if status.Entry == nil {
+			// Only this exact response shape from the pinned local handler
+			// can support a positive decision. Even an explicit null is suspect.
+			canonical, _ := json.Marshal(status)
+			if status.Entry == nil && bytes.Equal(bytes.TrimSpace(body), canonical) {
 				return LeaseObservation{State: status.State}, nil
 			}
 		case "active", "stale", "expired":

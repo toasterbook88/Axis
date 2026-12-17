@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/reservation"
 )
@@ -163,8 +165,56 @@ func TestLeaseRecoveryStatus(t *testing.T) {
 			}
 			return bad.code, []byte(bad.body)
 		}
-		if got, err := reopened.Recover(t.Context(), r.ID); err == nil || got.State != "reconciliation_required" || n != 1 {
+		if got, err := reopened.Recover(t.Context(), r.ID, RecoveryEvidence{}); err == nil || got.State != "reconciliation_required" || n != 1 {
 			t.Fatalf("accepted %+v: %+v %v, calls=%d", bad, got, err, n)
 		}
 	}
+}
+
+func TestLeaseRecoveryBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, l := replayIssuer(t, replayStore(t))
+		c := trialClient(t, l, "")
+		i, err := c.prepare(t.Context(), trialTerms())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"lost", "busy", "regression", "timeout", "canceled"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			var times []time.Time
+			c.post = func(ctx context.Context, data []byte) (int, []byte) {
+				times = append(times, time.Now())
+				if !bytes.Equal(i.action("status"), data) {
+					t.Fatal("mutation while polling")
+				}
+				switch mode {
+				case "lost":
+					return 0, nil
+				case "regression":
+					if len(times) > 1 {
+						return 200, []byte(`{"state":"prepared"}`)
+					}
+				case "timeout":
+					<-ctx.Done()
+					return 0, nil
+				case "canceled":
+					cancel()
+				}
+				return 200, []byte(`{"state":"in_progress"}`)
+			}
+			got, err := c.Recover(ctx, i.Terms.ID, RecoveryEvidence{Authorized: true, ClockTrusted: true})
+			cancel()
+			want := map[string]int{"lost": 4, "busy": 4, "regression": 2, "timeout": 1, "canceled": 1}[mode]
+			if err == nil || got.WouldResend || len(times) != want || got.Polls != want {
+				t.Fatalf("%s: %+v %v %v", mode, got, err, times)
+			}
+			for n := 1; n < len(times); n++ {
+				delta := times[n].Sub(times[n-1])
+				base := 10 * time.Millisecond << (n - 1)
+				if delta < base || delta >= base+base/2 {
+					t.Fatalf("delay %v, want [%v,%v)", delta, base, base+base/2)
+				}
+			}
+		}
+	})
 }
