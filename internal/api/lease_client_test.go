@@ -218,3 +218,40 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 		}
 	})
 }
+
+func TestLeaseRecoveryInactive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, state := range []string{"expired", "stale", "reconciliation_required"} {
+			b := replayStore(t)
+			_, l := replayIssuer(t, b)
+			c := trialClient(t, l, "")
+			r := trialTerms()
+			if state == "stale" {
+				r.TTLSeconds = 0
+			}
+			first, err := c.Start(t.Context(), r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			image := trialImage(t, b)
+			if state == "reconciliation_required" {
+				if err := os.WriteFile(filepath.Join(b.Directory, "ledger.json.releasing"), image, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				time.Sleep(3 * time.Minute)
+			}
+			got, err := c.Recover(t.Context(), r.ID, trustedTrial())
+			if got.WouldResend || got.State != state || got.Polls != 1 || !bytes.Equal(image, trialImage(t, b)) {
+				t.Fatalf("%s: %+v %v", state, got, err)
+			}
+			if state == "reconciliation_required" {
+				if !errors.Is(err, reservation.ErrReconcile) || got.Entry != nil {
+					t.Fatal("unsettled release")
+				}
+			} else if err != nil || got.Entry == nil || got.Entry.ID != first.Entry.ID || !got.Entry.ExpiresAt.Equal(first.Entry.ExpiresAt) {
+				t.Fatal("lost or extended inactive charge")
+			}
+		}
+	})
+}
