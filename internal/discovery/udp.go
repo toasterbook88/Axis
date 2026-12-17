@@ -315,10 +315,9 @@ func mergeBeaconNode(discovered map[string]config.NodeConfig, b Beacon) {
 func mergeDiscoveredNode(discovered map[string]config.NodeConfig, incoming config.NodeConfig) {
 	if key, exists := discoveredNodeKey(discovered, incoming.Name, incoming.StableID); exists {
 		existing := discovered[key]
+		// Keep conflicting alias evidence for reservation checks. A hint
+		// must never fill a missing identity pin used to choose a collector.
 		existing.ReservationNameClaims = mergeReservationClaims(existing, incoming)
-		if existing.StableID == "" {
-			existing.StableID = models.NormalizeStableID(incoming.StableID)
-		}
 		discovered[key] = existing
 		return
 	}

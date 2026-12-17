@@ -1145,6 +1145,49 @@ func TestBeaconSenderDeliversEverySend(t *testing.T) {
 	}
 }
 
+func TestDiscoveryKeepsConfiguredIdentitySeparateFromBeacons(t *testing.T) {
+	cfg := &config.Config{
+		Nodes:     []config.NodeConfig{{Name: "approved", Hostname: "approved.example", SSHUser: "operator"}},
+		Discovery: &config.DiscoveryConfig{Enabled: true},
+	}
+	candidates := []Beacon{
+		{Name: "approved", StableID: "claimed-local", Role: "worker", IP: "other.example"},
+		{Name: "extra", StableID: "extra-id", Role: "worker", IP: "extra.example"},
+	}
+	defer stubDiscoveryIsLocalConfig(t, func(nc config.NodeConfig) bool {
+		return nc.StableID == "claimed-local"
+	})()
+	defer stubLocalDiscoveryCollector(t, func(name, _ string, _ map[string]string) facts.Collector {
+		t.Errorf("beacon redirected %s to local collection", name)
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) { return &models.NodeFacts{Name: name}, nil })
+	})()
+	defer stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
+		if nc.Name == "approved" && (nc.StableID != "" || nc.Hostname != "approved.example" || nc.SSHUser != "operator" || nc.Role != "") {
+			t.Errorf("beacon changed configured collector input: %+v", nc)
+		}
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
+			return &models.NodeFacts{Name: nc.Name, Status: models.StatusComplete}, nil
+		})
+	})()
+	assertOrigin := func(nodes []models.NodeFacts) {
+		t.Helper()
+		if len(nodes) != 2 || nodes[0].Name != "approved" || nodes[0].Epistemic.VerifiedBy != models.VerifiedByConfig ||
+			nodes[1].Name != "extra" || nodes[1].Epistemic.VerifiedBy != models.VerifiedByMesh {
+			t.Errorf("beacon role changed configuration attribution: %+v", nodes)
+		}
+	}
+	assertOrigin(DiscoverSeeded(t.Context(), cfg, []config.NodeConfig{beaconNodeConfig(candidates[0]), beaconNodeConfig(candidates[1])}))
+	defer stubDiscoveryStartUDP(t, func(_ context.Context, _ *config.Config, nodes map[string]config.NodeConfig, mu *sync.Mutex) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, b := range candidates {
+			mergeBeaconNode(nodes, b)
+		}
+	})()
+	defer stubDiscoveryBeaconWait(t, func(context.Context, time.Duration) bool { return true })()
+	assertOrigin(Discover(t.Context(), cfg))
+}
+
 func TestDiscoveryPreservesConflictingNameClaimsForAdmission(t *testing.T) {
 	defer stubDiscoveryIsLocalConfig(t, func(config.NodeConfig) bool { return false })()
 	defer stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {

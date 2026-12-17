@@ -152,9 +152,12 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 		seededCount = len(cfg.Nodes)
 	}
 
-	// Prefill with static config
+	// Record the origin before adding any hints. An advertised role or
+	// identity does not make a beacon part of the configured roster.
+	configured := make(map[string]bool, seededCount)
 	for _, n := range cfg.Nodes {
 		discovered[n.Name] = n
+		configured[n.Name] = true
 	}
 	for _, n := range seeded {
 		mergeDiscoveredNode(discovered, n)
@@ -198,6 +201,10 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for i, node := range finalNodes {
+		verifiedBy := models.VerifiedByMesh
+		if configured[node.Name] {
+			verifiedBy = models.VerifiedByConfig
+		}
 		wg.Add(1)
 		select {
 		case sem <- struct{}{}:
@@ -212,7 +219,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 				CollectedAt:           time.Now().UTC(),
 				Epistemic: &models.EpistemicState{
 					Source:     models.SourceLiveProbe,
-					VerifiedBy: models.VerifiedByConfig,
+					VerifiedBy: verifiedBy,
 					Degraded:   true,
 				},
 			}
@@ -262,19 +269,6 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 
 			// Assign Epistemic identity
 			if nf.Epistemic == nil {
-				verifiedBy := models.VerifiedByMesh
-				// If a node has a Role or was defined statically in config, it's configured
-				if nc.Role != "" {
-					verifiedBy = models.VerifiedByConfig
-				} else if cfg != nil {
-					for _, c := range cfg.Nodes {
-						if c.Name == nc.Name {
-							verifiedBy = models.VerifiedByConfig
-							break
-						}
-					}
-				}
-
 				nf.Epistemic = &models.EpistemicState{
 					Source:     models.SourceLiveProbe,
 					VerifiedBy: verifiedBy,

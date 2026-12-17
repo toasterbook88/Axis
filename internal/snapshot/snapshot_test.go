@@ -28,6 +28,21 @@ func completeNode(name string, totalRAM, freeRAM int64, pressure string) models.
 
 // --- Healthy scenarios ---
 
+func TestBuildMeshRoleDoesNotOverrideConfiguredIdentity(t *testing.T) {
+	configured := models.NodeFacts{Name: "configured", Status: models.StatusComplete,
+		Identity:  models.NewNodeIdentity("shared", "fixture"),
+		Epistemic: &models.EpistemicState{VerifiedBy: models.VerifiedByConfig}}
+	learned := models.NodeFacts{Name: "learned", Role: "worker", Status: models.StatusComplete,
+		Identity:  models.NewNodeIdentity("SHARED", "fixture"),
+		Epistemic: &models.EpistemicState{VerifiedBy: models.VerifiedByMesh}}
+	for _, rows := range [][]models.NodeFacts{{configured, learned}, {learned, configured}} {
+		got := Build(rows)
+		if len(got.Nodes) != 1 || got.Nodes[0].Name != "configured" {
+			t.Errorf("beacon role bypassed deduplication, kept %d rows", len(got.Nodes))
+		}
+	}
+}
+
 func TestBuild_AllComplete_Healthy(t *testing.T) {
 	nodes := []models.NodeFacts{
 		completeNode("m3", 8192, 4000, "none"),

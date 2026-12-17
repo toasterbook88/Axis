@@ -35,30 +35,37 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 		}
 	}
 
+	// An explicit origin wins over an advertised role. Preserve the role
+	// fallback for legacy rows with no recorded verification method.
+	configured := func(n models.NodeFacts) bool {
+		if n.Epistemic != nil && n.Epistemic.VerifiedBy != "" {
+			return n.Epistemic.VerifiedBy == models.VerifiedByConfig
+		}
+		return n.Role != ""
+	}
 	// Pass 1: Config nodes win.
 	for _, n := range nodes {
-		isConfig := (n.Epistemic != nil && n.Epistemic.VerifiedBy == models.VerifiedByConfig) || (n.Role != "")
-		if !isConfig {
+		if !configured(n) {
 			continue
 		}
 		deduped = append(deduped, n)
-		if n.Identity != nil && n.Identity.StableID != "" {
-			seenStableID[n.Identity.StableID] = true
+		if n.Identity != nil {
+			seenStableID[models.NormalizeStableID(n.Identity.StableID)] = true
 		}
 		seenName[n.Name] = true
 	}
 
 	// Pass 2: Mesh/Beacon nodes.
 	for _, n := range nodes {
-		isConfig := (n.Epistemic != nil && n.Epistemic.VerifiedBy == models.VerifiedByConfig) || (n.Role != "")
-		if isConfig {
+		if configured(n) {
 			continue
 		}
-		if n.Identity != nil && n.Identity.StableID != "" {
-			if seenStableID[n.Identity.StableID] {
+		if n.Identity != nil {
+			id := models.NormalizeStableID(n.Identity.StableID)
+			if id != "" && seenStableID[id] {
 				continue // deduplicated
 			}
-			seenStableID[n.Identity.StableID] = true
+			seenStableID[id] = true
 		}
 		if seenName[n.Name] {
 			continue // deduplicated by name to be safe
