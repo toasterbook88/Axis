@@ -86,7 +86,10 @@ Run the separate 39-case local characterization pack (11 HTTP, nine MCP,
 expiry, subprocess crash and release replay. Commit regression tests with
 headroom for two grants that check one charge after reopening. Test execution
 first, then expiry, snapshot reuse refusal and delayed execution cleanup
-beside a fresh unrelated grant using separate ledger instances.
+beside a fresh unrelated grant using separate ledger instances. Repeat in
+reverse with a snapshot grant, release, reopen and direct reuse refusal.
+Use a fresh child ID for the second parent-credit fixture so the spent-ID
+check cannot mask the capacity assertion. Assert spent-ID refusal separately.
 For replacements requiring a
 second grant under the same reference, explicitly prepare fresh intent and
 assert different physical IDs while preserving stale actions. Cover altered
