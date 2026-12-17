@@ -219,7 +219,7 @@ func TestWorkspaceSidebarToggleResizesChat(t *testing.T) {
 func TestWorkspaceSidebarShowsObservedCluster(t *testing.T) {
 	ws, _ := newTestWorkspace(t, 140, 40)
 	out := stripANSI(ws.View())
-	for _, want := range []string{"3/4 reachable", "2m ago", "node-a", "down", "ALERTS 2"} {
+	for _, want := range []string{"3/4 reachable", "2m ago", "node-a", "down", "A L E R T S " + strings.Repeat("─", 17) + " 2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sidebar missing %q:\n%s", want, out)
 		}

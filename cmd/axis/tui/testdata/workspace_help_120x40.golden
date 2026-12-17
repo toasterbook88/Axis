@@ -1,9 +1,9 @@
-CHAT-PANE                                                                             │ AXIS  vX.Y.Z
+CHAT-PANE                                                                             │ ▲ AXIS  vX.Y.Z
                                                                                       │
-                                                                                      │ CLUSTER
+                                                                                      │ C L U S T E R ─────────────────
                                                                                       │ ▲ 3/4 reachable
                                                                                       │ 2m ago · daemon-cache
-                                                                                      │ mem ━━━━━━━━━━━━━━━━━━━━━━  63%
+                                                                                      │ mem ▪▪▪▪▪▪▪▪▪▪▪▪▪▪········  63%
                               ╭─────────────────────────────────────────────────────────╮
                               │                                                         │
                               │   Conversation                                          │
@@ -33,8 +33,8 @@ CHAT-PANE                                                                       
                               ╰─────────────────────────────────────────────────────────╯
                                                                                       │
                                                                                       │
-                                                                                      │ KEYS
-                                                                                      │ ctrl+o commands
-                                                                                      │ ctrl+x d dashboard
-                                                                                      │ ctrl+x h help
- AXIS agent                                                   ctrl+o commands  ctrl+x leader  f2 dashboard  ctrl+c quit
+                                                                                      │ K E Y S ───────────────────────
+                                                                                      │ ctrl+o    commands
+                                                                                      │ ctrl+x d  dashboard
+                                                                                      │ ctrl+x h  help
+ ▲ AXIS agent                                                 ctrl+o commands  ctrl+x leader  f2 dashboard  ctrl+c quit

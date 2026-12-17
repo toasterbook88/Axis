@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -60,6 +61,33 @@ func capToolResult(content string, capBytes int) string {
 		keep--
 	}
 	return body[:keep] + "\n" + toolCapNote(total, keep)
+}
+
+// LimitToolResults shares a byte budget across tool responses in a private
+// request copy. Short results give their unused space to the remaining ones.
+// Return false if even the minimum space for clipping notes is unavailable.
+func LimitToolResults(msgs []Message, budget int) bool {
+	const markerRoom = 128
+	var indices []int
+	for i, m := range msgs {
+		if m.Role == RoleTool {
+			msgs[i].Content = asSent(m.Content)
+			indices = append(indices, i)
+		}
+	}
+	sort.Slice(indices, func(i, j int) bool {
+		return len(msgs[indices[i]].Content) < len(msgs[indices[j]].Content)
+	})
+	for i, index := range indices {
+		share := budget / (len(indices) - i)
+		m := &msgs[index]
+		if share < markerRoom && len(m.Content) > share {
+			return false
+		}
+		m.Content = capToolResult(m.Content, share)
+		budget -= len(m.Content)
+	}
+	return budget >= 0
 }
 
 // capToolMessage caps m's content when m is a tool result.

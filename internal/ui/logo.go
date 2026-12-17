@@ -7,23 +7,20 @@ import (
 	"strings"
 )
 
-// axisLogo is the 6-row Unicode ANSI Shadow figlet of "AXIS" (27 columns).
-// Lines are stored at their natural width; the gradient maps columns against
-// the widest row so every row shares the same horizontal color position.
-// Strokes are block and box-drawing runes. There is no '_' ground line.
+// The peak and inset diamond use two vertical pixels per terminal cell.
+// Keep the wordmark within the 44-column medium splash, with no trailing pad.
 var axisLogo = []string{
-	` █████╗ ██╗  ██╗██╗███████╗`,
-	`██╔══██╗╚██╗██╔╝██║██╔════╝`,
-	`███████║ ╚███╔╝ ██║███████╗`,
-	`██╔══██║ ██╔██╗ ██║╚════██║`,
-	`██║  ██║██╔╝ ██╗██║███████║`,
-	`╚═╝  ╚═╝╚═╝  ╚═╝╚═╝╚══════╝`,
+	`    ▄██▄      ██▄    ▄██  ██  ▄████████`,
+	`   ▄█▀▀█▄      ▀██▄▄██▀   ██  ██`,
+	`  ▄█▀  ▀█▄       ████     ██  ▀███████▄`,
+	` ▄█▀ ▄▄ ▀█▄    ▄██▀▀██▄   ██         ██`,
+	`██▀ ▀██▀ ▀██  ██▀    ▀██  ██  ████████▀`,
 }
 
-// logo gradient endpoints: bright cyan (top-left) → magenta (bottom-right).
+// Ice blue to lavender, keeping the right edge legible on dark backgrounds.
 const (
-	logoStartR, logoStartG, logoStartB = 0.0, 240.0, 255.0
-	logoEndR, logoEndG, logoEndB       = 185.0, 30.0, 255.0
+	logoStartR, logoStartG, logoStartB = 47.0, 239.0, 229.0
+	logoEndR, logoEndG, logoEndB       = 186.0, 130.0, 255.0
 )
 
 // asciiLogo is the 5-row '#' fallback for terminals that cannot render the
@@ -64,8 +61,8 @@ func LogoLines(d ColorDepth) []string { return paintLogo(axisLogo, d) }
 // that want a gradient apply it themselves per depth.
 func ASCIILogoLines() []string { return append([]string(nil), asciiLogo...) }
 
-// paintLogo applies the diagonal gradient (t = 0.75*col + 0.25*row) from cyan
-// to magenta, emitting color through FgRGB so it degrades per depth. Spaces
+// paintLogo applies the diagonal gradient (t = 0.75*col + 0.25*row),
+// emitting color through FgRGB so it degrades per depth. Spaces
 // and '_' stay uncolored so letterforms pop against the background.
 func paintLogo(rows []string, d ColorDepth) []string {
 	out := make([]string, len(rows))
@@ -76,13 +73,13 @@ func paintLogo(rows []string, d ColorDepth) []string {
 	width := maxRunes(rows)
 	for row, line := range rows {
 		var sb strings.Builder
-		rowFrac := float64(row) / float64(len(rows)-1)
+		rowFrac := float64(row) / float64(max(len(rows)-1, 1))
 		for col, ch := range []rune(line) {
 			if ch == ' ' || ch == '_' {
 				sb.WriteRune(ch)
 				continue
 			}
-			colFrac := float64(col) / float64(width-1)
+			colFrac := float64(col) / float64(max(width-1, 1))
 			t := 0.75*colFrac + 0.25*rowFrac
 			if t > 1 {
 				t = 1
@@ -108,10 +105,29 @@ func PrintLogo(w io.Writer, version string) {
 	if Enabled() {
 		depth = DetectColorDepth(os.Getenv)
 	}
-	rows, width := axisLogo, LogoWidth()
-	if !UnicodeSupported(os.Getenv) {
-		rows, width = asciiLogo, ASCIILogoWidth()
+	rows, compact := axisLogo, "▲ AXIS"
+	unicode := UnicodeSupported(os.Getenv)
+	if !unicode {
+		rows, compact = asciiLogo, "^ AXIS"
 	}
+	// The version command buffers its output, so its writer has no fd.
+	terminal := os.Stdout
+	if f, ok := w.(*os.File); ok {
+		terminal = f
+	}
+	if cols, height, err := termGetSize(int(terminal.Fd())); err == nil && cols > 0 {
+		// Leave space for build and daemon details below the banner.
+		if unicode && height >= 19 {
+			if mark := Wordmark(cols, min(8, height-12)); len(mark) > 0 {
+				rows = mark
+				depth = ColorNone // inherit the foreground, even on a light terminal
+			}
+		}
+		if cols < maxRunes(rows) {
+			rows = []string{compact}
+		}
+	}
+	width := maxRunes(rows)
 
 	for _, line := range paintLogo(rows, depth) {
 		if depth == ColorNone {

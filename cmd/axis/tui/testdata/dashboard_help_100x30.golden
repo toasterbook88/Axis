@@ -1,5 +1,5 @@
- AXIS  cluster                                    ▲ 3/4 reachable · 2m ago · daemon-cache · vX.Y.Z
- memory ━━━━━━━━━━━━ 63%  68 GB / 108 GB used · 32 GB allocatable · 8.0 GB reserved    ⚠ 2 warnings
+ ▲ AXIS  cluster                                  ▲ 3/4 reachable · 2m ago · daemon-cache · vX.Y.Z
+ memory ▪▪▪▪▪▪▪▪···· 63%  68 GB / 108 GB used · 32 GB allocatable · 8.0 GB reserved    ⚠ 2 warnings
 
 
 

@@ -119,3 +119,17 @@ func TestLoadDaemonSnapshotRemainsFileScoped(t *testing.T) {
 		t.Fatalf("expected nil snapshot, got %+v", snap)
 	}
 }
+
+func TestHeaderKeepsStatusBeforeBranding(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{{32, "3/4 reachable"}, {41, "2m ago"}, {56, "daemon-cache"}} {
+		for _, w := range []int{tc.width, tc.width + 1} {
+			header := stripANSI(renderHeader(loadedModel(t, w, 18), w))
+			if !strings.Contains(header, tc.want) {
+				t.Errorf("width %d lost %q in %q", w, tc.want, header)
+			}
+		}
+	}
+}

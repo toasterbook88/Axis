@@ -3,19 +3,19 @@ package tui
 import "github.com/charmbracelet/lipgloss"
 
 // Palette. 256-color codes; lipgloss downsamples for 16-color terminals and
-// drops color entirely under NO_COLOR. The cyan → magenta accents match the
+// drops color entirely under NO_COLOR. The cyan → lavender accents match the
 // gradient AXIS logo in internal/ui.
 var (
 	colAccent  = lipgloss.Color("45")  // cyan
-	colAccent2 = lipgloss.Color("171") // magenta
+	colAccent2 = lipgloss.Color("147") // lavender
 	colOK      = lipgloss.Color("78")
 	colWarn    = lipgloss.Color("214")
 	colBad     = lipgloss.Color("203")
 	colText    = lipgloss.Color("252")
-	colMuted   = lipgloss.Color("245")
-	colFaint   = lipgloss.Color("240")
-	colTrack   = lipgloss.Color("237")
-	colSelBg   = lipgloss.Color("236")
+	colMuted   = lipgloss.Color("248")
+	colFaint   = lipgloss.Color("244")
+	colTrack   = lipgloss.Color("242")
+	colSelBg   = lipgloss.Color("#203344")
 )
 
 var (
@@ -92,7 +92,7 @@ var unicodeGlyphs = glyphSet{
 	unicode: true,
 	ok:      "●", warn: "▲", bad: "✖", unknown: "○",
 	cursor:  "▌",
-	barFull: "━", barEmpty: "━",
+	barFull: "▪", barEmpty: "·",
 	sep:        " · ",
 	ellipsis:   "…",
 	rule:       "─",

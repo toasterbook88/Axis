@@ -2,6 +2,8 @@ package console
 
 import (
 	"strings"
+
+	"github.com/toasterbook88/axis/internal/chat"
 )
 
 func joinNonEmptyThoughts(parts ...string) string {
@@ -19,7 +21,7 @@ func joinNonEmptyThoughts(parts ...string) string {
 // and answer is the original text. Multiple spans across tool rounds are joined
 // in order while preserving visible text outside tags.
 func extractThought(s string) (thought, answer string) {
-	thoughts, ans, inThought, found := splitThoughtSpans(s)
+	thoughts, ans, inThought, found := chat.SplitThoughtSpans(s)
 	if !found && !inThought {
 		return "", s
 	}
@@ -30,7 +32,7 @@ func extractThought(s string) (thought, answer string) {
 // <think>...</think> spans. inThought is true if a final unclosed <think>
 // block is currently being streamed.
 func parseStreamThought(s string) (thought, answer string, inThought bool) {
-	thoughts, ans, inThought, found := splitThoughtSpans(s)
+	thoughts, ans, inThought, found := chat.SplitThoughtSpans(s)
 	if !found && !inThought {
 		return "", s, false
 	}
@@ -38,32 +40,4 @@ func parseStreamThought(s string) (thought, answer string, inThought bool) {
 		return strings.Join(thoughts, "\n\n"), "", true
 	}
 	return strings.Join(thoughts, "\n\n"), strings.TrimSpace(ans), false
-}
-
-func splitThoughtSpans(s string) (thoughts []string, answer string, inThought, found bool) {
-	var answerBuf strings.Builder
-	rest := s
-	for {
-		startIdx := strings.Index(rest, "<think>")
-		if startIdx == -1 {
-			answerBuf.WriteString(rest)
-			break
-		}
-		found = true
-		answerBuf.WriteString(rest[:startIdx])
-		afterStart := rest[startIdx+len("<think>"):]
-		before, after, ok := strings.Cut(afterStart, "</think>")
-		if !ok {
-			if t := strings.TrimSpace(afterStart); t != "" {
-				thoughts = append(thoughts, t)
-			}
-			inThought = true
-			break
-		}
-		if t := strings.TrimSpace(before); t != "" {
-			thoughts = append(thoughts, t)
-		}
-		rest = after
-	}
-	return thoughts, answerBuf.String(), inThought, found
 }

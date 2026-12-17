@@ -96,7 +96,7 @@ func asciiFallback(s string) string {
 	}, s)
 }
 
-// HeroScreen is the Option B splash: gradient logo, tips, startup status.
+// HeroScreen shows the wordmark, shortcuts and startup status.
 type HeroScreen struct{}
 
 // seg is a run of text with an optional pre-painted form carrying SGR.
@@ -137,16 +137,13 @@ func build(max int, style Style, segs ...seg) Line {
 
 // Render lays out the splash for the given terminal size.
 func (h HeroScreen) Render(width, height int, s StartState) []Line {
-	tier := pickTier(width, height, func(t startTier) int { return len(h.renderTier(t, width, s)) })
-	return h.renderTier(tier, width, s)
+	tier := pickTier(width, height, func(t startTier) int { return len(h.renderTier(t, width, height, s)) })
+	return h.renderTier(tier, width, height, s)
 }
 
 // renderTier lays out the splash in one tier.
-func (HeroScreen) renderTier(tier startTier, width int, s StartState) []Line {
-	max := width - 1
-	if max < 0 {
-		max = 0
-	}
+func (HeroScreen) renderTier(tier startTier, width, height int, s StartState) []Line {
+	cols := max(width-1, 0)
 	// fix applies the ASCII mapping and strips control characters before any
 	// width math so measuring and clipping see the final glyphs.
 	fix := func(t string) string {
@@ -165,52 +162,75 @@ func (HeroScreen) renderTier(tier startTier, width int, s StartState) []Line {
 	var out []Line
 	add := func(l Line) { out = append(out, l) }
 	blank := func() { add(Line{}) }
+	key := func(text string) seg {
+		if accent := ui.FgRGB(99, 209, 255, s.Depth); accent != "" {
+			return seg{text, accent + text + resetSGR}
+		}
+		return plainSeg(text)
+	}
 
+	// Lay out the useful rows first so the art never displaces a status.
 	switch tier {
 	case tierCompact:
-		head := "▲ AXIS"
-		if s.Version != "" {
-			head += " v" + fix(s.Version)
-		}
-		mark := fix("▲ AXIS")
-		accent := ui.FgRGB(0, 240, 255, s.Depth)
-		pm := mark
-		if accent != "" {
-			pm = accent + mark + resetSGR
-		}
-		rest := strings.TrimPrefix(fix(head), mark)
-		add(build(max, StylePlain, seg{mark, pm}, plainSeg(rest)))
-		add(build(max, StyleMuted, dimSeg("/help for commands")))
+		add(build(cols, StyleMuted, key("/help"), dimSeg(" for commands")))
 		if st, ok := compactStatus(s.Status); ok {
-			add(statusLine(max, s, st, fix))
+			add(statusLine(cols, s, st, fix))
 		}
-		return out
 	case tierMedium:
-		out = append(out, s.logoRows(max, "")...)
-		add(build(max, StyleMuted, dimSeg(label)))
 		blank()
-		add(build(max, StyleMuted, dimSeg(fix("1. Ask about the fleet or models."))))
-		add(build(max, StyleMuted, dimSeg(fix("2. /help · /model"))))
+		add(build(cols, StylePlain, plainSeg("Try asking  Which node has the most RAM?")))
+		add(build(cols, StyleMuted, key("/help"), dimSeg(" commands    "), key("/model"), dimSeg(" switch model")))
 	default:
-		out = append(out, s.logoRows(max, "  "+label)...)
 		blank()
-		for _, t := range []string{
-			"Tips for getting started:",
-			"1. Ask about the fleet, models, or placement.",
-			"2. /help for commands, /model to switch models.",
-			"3. ! runs a shell command, @ completes a node name.",
-		} {
-			add(build(max, StyleMuted, dimSeg(fix(t))))
+		add(build(cols, StylePlain, dimSeg("Try asking  "), plainSeg("Which nodes have the most free memory?")))
+		blank()
+		add(build(cols, StyleMuted, key("/help"), dimSeg("   Commands        "), key("@"), dimSeg("  Complete a node name")))
+		add(build(cols, StyleMuted, key("/model"), dimSeg("  Switch model    "), key("!"), dimSeg("  Run a shell command")))
+	}
+	if tier != tierCompact {
+		blank()
+		for _, st := range s.Status {
+			add(statusLine(cols, s, st, fix))
+		}
+		if len(s.Status) > 0 {
+			blank()
 		}
 	}
-	blank()
-	for _, st := range s.Status {
-		add(statusLine(max, s, st, fix))
+	body := out
+	out = nil
+	var mark []string
+	if s.Unicode && (height == 0 || height >= minTallHeight) {
+		room := height - len(body) - 1 // reserve a version line
+		if height == 0 {
+			room = minTallHeight
+		}
+		mark = ui.Wordmark(cols, room)
 	}
-	if len(s.Status) > 0 {
-		blank()
+	if len(mark) > 0 {
+		widest := 0
+		for _, row := range mark {
+			widest = max(widest, visibleWidth(row))
+		}
+		pad := strings.Repeat(" ", (cols-widest)/2)
+		for _, row := range mark {
+			add(build(cols, StylePlain, plainSeg(pad+row)))
+		}
+		indent := max((cols-visibleWidth(label))/2, 0)
+		add(build(cols, StyleMuted, dimSeg(strings.Repeat(" ", indent)+label)))
+	} else if tier == tierCompact {
+		version := ""
+		if s.Version != "" {
+			version = " v" + fix(s.Version)
+		}
+		add(build(cols, StylePlain, key(fix("▲ AXIS")), plainSeg(version)))
+	} else if tier == tierMedium {
+		out = append(out, s.logoRows(cols, "")...)
+		add(build(cols, StyleMuted, dimSeg(label)))
+	} else {
+		out = append(out, s.logoRows(cols, "  "+label)...)
 	}
-	return out
+
+	return append(out, body...)
 }
 
 const resetSGR = "\x1b[0m"

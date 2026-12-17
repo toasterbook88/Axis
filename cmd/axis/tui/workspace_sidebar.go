@@ -17,24 +17,32 @@ import (
 func renderSidebar(d Model, width, height int) []string {
 	g := d.glyphs
 	inner := width - 3 // rule, space, ..., space
-	section := func(title string) string { return styleColHdr.Render(strings.ToUpper(title)) }
-
-	lines := []string{brand() + styleFaint.Render("  v"+buildinfo.Version), ""}
+	lines := []string{brand(g) + styleMuted.Render("  v"+buildinfo.Version), ""}
 	switch {
 	case d.snapshot == nil && d.loading:
 		lines = append(lines, styleMuted.Render("loading snapshot"+g.ellipsis))
 	case d.snapshot == nil:
 		lines = append(lines, styleBad.Render("no snapshot"), styleMuted.Render("ctrl+x d for setup steps"))
 	default:
-		lines = append(lines, sidebarCluster(d, inner)...)
+		cluster := sidebarCluster(d, inner)
+		// A short split can clip the alerts below a long node list.
+		// Keep their count next to the cluster heading without costing a row.
+		if n := len(d.snapshot.Warnings); n > 0 && len(lines)+len(cluster) > height {
+			label := "alerts"
+			if n == 1 {
+				label = "alert"
+			}
+			cluster[0] = sidebarHeading("Cluster", fmt.Sprintf("%d %s", n, label), inner, g)
+		}
+		lines = append(lines, cluster...)
 	}
 
 	keys := []string{
 		"",
-		section("Keys"),
-		styleKey.Render("ctrl+o") + styleMuted.Render(" commands"),
-		styleKey.Render("ctrl+x d") + styleMuted.Render(" dashboard"),
-		styleKey.Render("ctrl+x h") + styleMuted.Render(" help"),
+		sidebarHeading("Keys", "", inner, g),
+		styleKey.Render("ctrl+o") + styleMuted.Render("    commands"),
+		styleKey.Render("ctrl+x d") + styleMuted.Render("  dashboard"),
+		styleKey.Render("ctrl+x h") + styleMuted.Render("  help"),
 	}
 	// Keys stay pinned to the bottom when there is room for them.
 	if len(lines)+len(keys) <= height {
@@ -55,10 +63,23 @@ func renderSidebar(d Model, width, height int) []string {
 	return out
 }
 
+func sidebarHeading(label, unit string, inner int, g glyphSet) string {
+	title := strings.ToUpper(label)
+	spaced := strings.Join(strings.Split(title, ""), " ")
+	if g.unicode && lipgloss.Width(spaced)+lipgloss.Width(unit)+4 <= inner {
+		title = spaced
+	}
+	title = styleColHdr.Render(title)
+	if unit != "" {
+		unit = " " + styleColHdr.Render(unit)
+	}
+	n := inner - lipgloss.Width(title) - lipgloss.Width(unit) - 1
+	return title + " " + lipgloss.NewStyle().Foreground(colTrack).Render(strings.Repeat(g.rule, max(n, 0))) + unit
+}
+
 func sidebarCluster(d Model, inner int) []string {
 	g := d.glyphs
 	snap := d.snapshot
-	section := func(title string) string { return styleColHdr.Render(strings.ToUpper(title)) }
 	n := len(snap.Nodes)
 	up := reachable(snap.Nodes)
 	lvl := levelOK
@@ -70,7 +91,7 @@ func sidebarCluster(d Model, inner int) []string {
 	}
 
 	lines := []string{
-		section("Cluster"),
+		sidebarHeading("Cluster", "", inner, g),
 		lvl.style().Render(fmt.Sprintf("%s %d/%d reachable", healthGlyph(lvl, g), up, n)),
 		ageLevel(d.observedAt, d.now()).style().Render(formatAge(d.observedAt, d.now())) +
 			styleFaint.Render(g.sep+sourceLabel(d.source)),
@@ -81,13 +102,13 @@ func sidebarCluster(d Model, inner int) []string {
 			usageLevel(frac).style().Render(fmt.Sprintf("%3d%%", int(frac*100+0.5))))
 	}
 
-	lines = append(lines, "", section("Nodes"))
+	lines = append(lines, "", sidebarHeading("Nodes", "RAM", inner, g))
 	for _, node := range snap.Nodes {
 		lines = append(lines, sidebarNode(node, inner, g))
 	}
 
 	if len(snap.Warnings) > 0 {
-		lines = append(lines, "", section(fmt.Sprintf("Alerts %d", len(snap.Warnings))))
+		lines = append(lines, "", sidebarHeading("Alerts", fmt.Sprint(len(snap.Warnings)), inner, g))
 		for i, w := range snap.Warnings {
 			if i == 4 {
 				lines = append(lines, styleFaint.Render(fmt.Sprintf("+%d more in dashboard", len(snap.Warnings)-4)))
@@ -108,7 +129,13 @@ func sidebarNode(node models.NodeFacts, inner int, g glyphSet) string {
 		right = styleBad.Render("down")
 	default:
 		if frac, ok := ramUsedFrac(node.Resources); ok {
-			right = usageLevel(frac).style().Render(fmt.Sprintf("%3d%%", int(frac*100+0.5)))
+			// Keep the name and numeric reading ahead of the optional meter.
+			meterWidth := min(21, max(12, inner-lipgloss.Width(node.Name)-4))
+			if lipgloss.Width(node.Name)+3+meterWidth <= inner {
+				right = gauge(frac, meterWidth, g, lipgloss.NewStyle())
+			} else {
+				right = usageLevel(frac).style().Render(fmt.Sprintf("%3d%%", int(frac*100+0.5)))
+			}
 		} else {
 			right = styleFaint.Render(" n/a")
 		}
@@ -131,7 +158,7 @@ func renderStatusBar(w Workspace) string {
 	if w.view == viewDashboard {
 		where = "dashboard"
 	}
-	left := " " + brand() + styleMuted.Render(" "+where)
+	left := " " + brand(w.dash.glyphs) + styleMuted.Render(" "+where)
 
 	var hints []string
 	if w.leader {

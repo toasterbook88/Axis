@@ -11,7 +11,7 @@ Truth rule: no generated output may present itself as cluster truth unless it is
 Refresh this section with `./hack/refresh-current-state.sh`.
 
 <!-- BEGIN GENERATED CURRENT STATE FACTS -->
-- Repo version: `0.33.1`
+- Repo version: `0.34.0`
 <!-- END GENERATED CURRENT STATE FACTS -->
 
 ## Executive Summary
@@ -126,6 +126,8 @@ The live repo currently contains:
 - `axis model managed-guard -- <activation-socket> <effect-id>` is a hidden Linux child command that systemd runs inside a managed unit. It skips ordinary AXIS startup, asks the activation broker to authorize one scheduled effect, and then executes the approved engine. Operators do not run it.
 - `axis agent -p` reports how a run ended through its exit code: `0` answered, `8` stopped at the `--max-turns` ceiling without a final answer, `9` needs input (a step needed an approval a piped run cannot give, whether or not the model went on to answer), `4` failed. `--format json` (with `-p` only) writes one `axis.output/v1` document to stdout and sends the streamed text to stderr; see `docs/machine-output.md`. A positional one-shot without `-p` keeps its output contract and exits the same way for an answer (`0`), the ceiling (`8`) and a failure (`4`); it asks on stdin, so it never exits `9`
 - `axis agent` can delegate to sub-agents in observe, edit and exec (not cluster): `spawn_subagent`, `check_task` and `list_background_tasks` load through `tool_search`, as do the bounded remote reads `remote_read_file`, `remote_grep` and `remote_list`, so an observe session can read files on any node in `nodes.yaml`. A child gets the session's scope at spawn and never more, follows the operator down when `/autonomy` is lowered, and asks through the root's single approval prompt; an async child cannot ask and reports what needs approval instead. Its node is set by the parent, named in the brief, or suggested by placement for a workload-shaped brief, and every spawn returns a receipt line naming the node, the rule that picked it, scope, depth, `max_turns` and the outcome. Depth is capped at 2 and six sub-agents run at once per session. A child's own async tasks fold into its answer. Ending the session (`-p`, a one-shot, the REPL, the console or `axis tui`) cancels running sub-agents and prints one line on stderr naming them; their tasks end `cancelled`
+- Interactive console prompts with a deadline reserve 40% of the remaining time at entry, capped at two minutes. After at least one tool round, the next round in that interval or the last allowed round requests a concise answer without tools. It limits tool results on that request to at most 24 KiB in total. A running batch may still exhaust the deadline. Plain and one-shot modes keep their existing behavior.
+- Interactive `axis agent` and `axis tui` show counts of successful and failed tool calls when the runner returns a deadline error after observing tool results. The counts include forwarded child calls. They describe progress only. The console preserves partial text and does not retry the turn.
 - `axis agent` appends private, bounded daily JSONL session logs beneath `~/.axis/logs` for interactive and one-shot runs. Logging failures do not fail a turn, and one-shot runs do not overwrite `agent-history.json`; only the interactive REPL/console saves the resume file. See `docs/runbooks/agent-session-logs.md` for captured fields, redaction, retention and storage limits.
 
 The core observation pipeline is reasonably clean. The execution and chat surfaces are where most of the risk now lives.
@@ -226,7 +228,7 @@ Refresh this section with `./hack/refresh-current-state.sh`.
     - `coverage gate passed: internal/knowledge 100.0% >= 90.0%`
     - `coverage gate passed: internal/api 74.1% >= 65.0%`
     - `coverage gate passed: internal/mcp 83.6% >= 70.0%`
-    - `coverage gate passed: internal/ui 91.6% >= 80.0%`
+    - `coverage gate passed: internal/ui 91.7% >= 80.0%`
     - `coverage gate passed: total 78.9% >= 65.0%`
 <!-- END GENERATED CURRENT STATE VERIFICATION -->
 

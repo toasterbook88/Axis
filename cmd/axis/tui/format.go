@@ -150,7 +150,11 @@ func bar(frac float64, width int, g glyphSet, bg lipgloss.Style) string {
 	if frac > 0 && filled == 0 {
 		filled = 1
 	}
-	fill := usageLevel(frac).style().Inherit(bg)
+	ink := usageLevel(frac).style()
+	if usageLevel(frac) == levelOK {
+		ink = styleAccent
+	}
+	fill := ink.Inherit(bg)
 	track := lipgloss.NewStyle().Foreground(colTrack).Inherit(bg)
 	return fill.Render(strings.Repeat(g.barFull, filled)) +
 		track.Render(strings.Repeat(g.barEmpty, width-filled))

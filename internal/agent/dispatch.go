@@ -20,6 +20,10 @@ import (
 // completedToolSummary keeps the outer call identity for observer correlation,
 // including summaries for tools run through the deferred bridge.
 func (a *Agent) completedToolSummary(tc chat.ToolCall, result string) string {
+	return formatToolResultSummary(a.summaryToolName(tc), result)
+}
+
+func (a *Agent) summaryToolName(tc chat.ToolCall) string {
 	name := tc.Function.Name
 	if name == toolCallName {
 		var req deferredToolCallArgs
@@ -30,7 +34,7 @@ func (a *Agent) completedToolSummary(tc chat.ToolCall, result string) string {
 			}
 		}
 	}
-	return formatToolResultSummary(name, result)
+	return name
 }
 
 func formatToolResultSummary(toolName, result string) string {
