@@ -12,6 +12,8 @@ Ordinary requests have a VRAM amount but no verified physical device. Two 6144 M
 - Suspend outbound gossip on observed configuration changes before parsing or reconciling. Keep the previous peers for diagnosis on failure, including unreadable, invalid or restart-required input. Resume only on successful revalidation, including a return to the last good bytes. Initial seeds come from approved configuration. A reload cannot retract an already submitted datagram.
 - Fix the existing daemon coalescer. Use one critical section for deciding whether to join a refresh and for claiming the next set of pending triggers. A single late trigger must run without an unrelated wake. Keep coalescing, existing refresh labels and bounded scheduling. Do not start a second collector concurrently.
 
+For standalone MCP the live path reuses only configuration, discovery and snapshot assembly. It must not load a runtime ledger. For both live and cached requests use a request-private ledger, reload under the one writer lock, stage the existing ordinary inactivity sweep there, and persist that sweep only with a successful grant. A refusal leaves the original bytes and counters unchanged. Retain active and managed charges. Test observation with a contended real ledger and stub discovery, plus a rejected then successful grant with an expired sibling.
+
 ## Non-goals
 
 No new routes, credentials, configuration keys, disk schema, network services or rollout. This is local protection for existing interfaces. It does not implement the future sole issuer, cross-observer accounting, physical device selection, target inventory export, or a per-peer scheduler. No managed activation. Existing charges must survive these changes.
@@ -29,3 +31,13 @@ Summing device memory overstates the largest usable device and cannot account fo
 Use synthetic fixtures. Race two requests without a managed hold, check unchanged disk state and successful RAM-only and managed controls. Verify HTTP and MCP refusal and historical VRAM accounting. Prove another handle can lock during observation, and test contention, cancellation and stale evidence during the wait. Exercise learned and promoted peers, invalid input then recovery, changed and restored routes during resolution, send ordering and dead destinations. Submit a single late refresh with no ticker and require exactly one follow-up. Run affected packages and focused race tests.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT
+Base: 1ebd5d7746227238803d1813572a39b6537eb35b
+Head: 5bd38cac87141141ed55f35a8b5963da403b44d7
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+The reviewer checked the pinned code and disposable synthetic fixtures. F1 covered reclaiming expired ordinary leases in the grant transaction. F2 covered the live runtime's implicit ledger load. The standalone MCP paragraph incorporates both requirements. No open questions.
