@@ -84,3 +84,16 @@ charges or events, no expiry extension, and terminal handling of both reconcilia
 Require all 51 cases in each run, no skips and no race reports.
 
 ## Review
+
+Kind: spec
+Reviewer: Fresh-context local reviewer
+Model: OpenAI GPT
+Base: 77bc55498a038ac9724c55bbed170f6cc38d2dba
+Head: 4935bc28820a9f84e9b374fdb0ddcd585a486c39
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Test positive shadow decisions and concurrent owners. Fixed in 3514106e.
+2. Distinguish grant conflicts from status conflicts and test an active charge. Fixed in 3514106e.
+
+Note: Static review checked the issuer, action handler, persistence and existing restart tests.
