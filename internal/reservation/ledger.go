@@ -299,6 +299,9 @@ func checkOrdinaryRequest(req Entry) error {
 	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
 		return ErrManagedHold
 	}
+	if !validLeaseID(req.ID) || strings.HasPrefix(req.ID, leasePrefix) || strings.HasPrefix(req.ID, operationPrefix) {
+		return errors.New("reservation: invalid or reserved lease ID")
+	}
 	if req.VRAMMB != 0 {
 		return errors.New("reservation: ordinary grants require zero VRAM; a device-bound managed claim is required for VRAM")
 	}
@@ -314,15 +317,28 @@ func (l *Ledger) ReserveContext(ctx context.Context, req Entry) (*Entry, error) 
 }
 
 type grantWindow struct {
+	intent      string // optional anonymous request fingerprint
+	ttl         time.Duration
 	observedAt  time.Time // set only for a standalone snapshot grant
 	before      time.Time
 	sourceLimit time.Duration
 }
 
-// ReserveFromSnapshot uses a private ledger. Reclamation and admission share
-// one reload and one write, so refusal cannot persist a partial sweep.
-func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration) (*Entry, error) {
-	if err := checkOrdinaryRequest(req); err != nil {
+// ReserveFromSnapshot uses a private ledger. The optional relative TTL is
+// resolved at admission and is required for anonymous triangle requests.
+// Reclamation and admission share one write, so refusal cannot persist a sweep.
+func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration, ttl ...time.Duration) (*Entry, error) {
+	var window grantWindow
+	if len(ttl) != 0 {
+		if len(ttl) != 1 || ttl[0] <= 0 || !req.ExpiresAt.IsZero() {
+			return nil, errors.New("invalid lease duration")
+		}
+		var err error
+		req, window, err = legacyGrant(req, "lease", ttl[0])
+		if err != nil {
+			return nil, err
+		}
+	} else if err := checkOrdinaryRequest(req); err != nil {
 		return nil, err
 	}
 	if snap == nil || snap.Timestamp.IsZero() || maxAge <= 0 {
@@ -331,7 +347,7 @@ func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSna
 	if snap.Publication != nil && snap.Publication.Ledger.Isolated {
 		return nil, errors.New("reservation: isolated snapshots require the owning issuer")
 	}
-	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge), sourceLimit: min(maxAge, models.CoreMaxAge)}
+	window.observedAt, window.before, window.sourceLimit = snap.Timestamp, snap.Timestamp.Add(maxAge), min(maxAge, models.CoreMaxAge)
 	now := time.Now()
 	if now.Before(window.observedAt) || !now.Before(window.before) {
 		return nil, errors.New("reservation: cluster snapshot is stale or from the future")
@@ -391,6 +407,10 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		}
 		if !window.observedAt.IsZero() {
 			l.mu.Lock()
+			if l.entries[req.ID] != nil {
+				l.mu.Unlock()
+				return nil, fmt.Errorf("%w %q", ErrDuplicateID, req.ID)
+			}
 			_, reclaimReceipts, reclaimedMB = l.dropInactiveLocked(false)
 			l.mu.Unlock()
 		}
@@ -489,7 +509,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 				copy := *previous
 				return &copy, nil
 			}
-			return nil, fmt.Errorf("reservation: duplicate ID %q", req.ID)
+			return nil, fmt.Errorf("%w %q", ErrDuplicateID, req.ID)
 		}
 		// Check per-node cap
 		nodeCount := 0
@@ -586,6 +606,27 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		}
 		if managedAdmission == nil && !l.currentSource(req.Node, l.now(), window.sourceLimit) {
 			return nil, errors.New("reservation: source measurement missing, incomplete, stale or from the future")
+		}
+		if managedAdmission == nil {
+			// Keep readers free during durable history I/O. Both writer locks
+			// and the capacity read lock still fence changes to admission.
+			l.mu.Unlock()
+			err := l.spendLease(path, req.ID, window.intent)
+			l.mu.Lock()
+			if err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			now = l.now()
+			if !l.currentSource(req.Node, now, window.sourceLimit) ||
+				(!window.observedAt.IsZero() && (now.Before(window.observedAt) || !now.Before(window.before))) {
+				return nil, errors.New("reservation: observation expired during admission")
+			}
+			if window.ttl > 0 {
+				req.ExpiresAt = now.Add(window.ttl)
+			}
 		}
 		req.CreatedAt = now
 		if managedAdmission == nil {
@@ -816,7 +857,12 @@ func (l *Ledger) Heartbeat(id string) error {
 		if e.Managed != (ManagedHold{}) {
 			return ErrManagedHold
 		}
-		e.LastHeartbeat = l.now()
+		now := l.now()
+		if l.IsIssuer() && (e.ClassifyLiveness(now, l.limits) != LivenessActive || now.Before(e.LastHeartbeat) ||
+			(!e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt))) {
+			return errors.New("reservation: inactive lease requires reconciliation")
+		}
+		e.LastHeartbeat = now
 		snap = l.snapshotEntriesLocked()
 		return nil
 	}()

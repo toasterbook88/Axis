@@ -3,12 +3,14 @@ package reservation
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -29,7 +31,7 @@ type IssuerBinding struct {
 }
 
 const (
-	issuerSchema   = "axis.isolated-ledger/v1"
+	issuerSchema   = "axis.isolated-ledger/v2"
 	issuerData     = "ledger.json"
 	issuerOwner    = issuerData + ".issuer"
 	issuerWriter   = issuerData + ".lock"
@@ -86,7 +88,7 @@ func ProvisionIssuerStore(directory string) (IssuerBinding, error) {
 	if err != nil {
 		return empty, err
 	}
-	data, err := encodeIssuer([]*Entry{})
+	data, err := encodeIssuer([]*Entry{}, []string{})
 	if err != nil {
 		return empty, err
 	}
@@ -129,6 +131,30 @@ type issuerLease struct {
 	root       *os.Root
 	owner      *os.File
 	sealed     atomic.Bool
+	operations leaseOperations
+	spent      []string // guarded by fileMu, refreshed from disk before each mutation
+}
+
+// spend stages a lease ID and, for an anonymous request, its intent. Admit
+// both keys or neither. The next write commits them with the charge, and
+// readIssuer discards any uncommitted keys on reload.
+func (s *issuerLease) spend(keys []string) error {
+	if s.spent == nil || len(keys) < 1 || len(keys) > 2 {
+		return errors.New("invalid issuer history or key count")
+	}
+	for i, key := range keys {
+		if !validSpentKey(key) {
+			return errors.New("invalid issuer history key")
+		}
+		if slices.Contains(s.spent, key) || slices.Contains(keys[:i], key) {
+			return ErrDuplicateID
+		}
+	}
+	if len(s.spent)+len(keys) > maxSpentKeys {
+		return errors.New("issuer history exhausted")
+	}
+	s.spent = append(s.spent, keys...)
+	return nil
 }
 
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
@@ -289,6 +315,16 @@ func (l *Ledger) loadIssuer(ctx context.Context) error {
 }
 
 func (l *Ledger) readIssuer() ([]*Entry, error) {
+	return l.readIssuerImage(true)
+}
+
+// inspectIssuer runs under fileMu and the writer lock. An inquiry must not
+// settle a pending release or replace the writer's in-memory history.
+func (l *Ledger) inspectIssuer() ([]*Entry, error) {
+	return l.readIssuerImage(false)
+}
+
+func (l *Ledger) readIssuerImage(recoverRelease bool) ([]*Entry, error) {
 	if err := l.issuer.check(l.lockFile); err != nil {
 		return nil, err
 	}
@@ -296,6 +332,9 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 	// includes a restart between replacing the ledger and syncing it.
 	name := issuerData
 	if _, err := l.issuer.root.Lstat(issuerRollback); err == nil {
+		if !recoverRelease {
+			return nil, errors.New("unconfirmed issuer release")
+		}
 		name = issuerRollback
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -314,8 +353,10 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 		return nil, err
 	}
 	var envelope struct {
-		Schema  string `json:"schema"`
-		Entries struct {
+		Schema      string   `json:"schema"`
+		Spent       []string `json:"spent"`
+		SpentSHA256 string   `json:"spent_sha256"`
+		Entries     struct {
 			Records json.RawMessage `json:"records"`
 		} `json:"entries"`
 	}
@@ -326,12 +367,14 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var total int64
-	for _, e := range entries {
-		if e.VRAMMB != 0 || e.RAMMB > math.MaxInt64-total {
-			return nil, errors.New("invalid isolated commitment")
-		}
-		total += e.RAMMB
+	if err := validateIssuerImage(entries, envelope.Spent); err != nil {
+		return nil, err
+	}
+	if issuerHistoryDigest(envelope.Spent) != envelope.SpentSHA256 {
+		return nil, errors.New("invalid issuer history checksum")
+	}
+	if !recoverRelease {
+		return entries, nil
 	}
 	if name == issuerRollback {
 		s := l.issuer
@@ -346,13 +389,56 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 			return nil, err
 		}
 	}
+	l.issuer.spent = envelope.Spent
 	return entries, nil
+}
+
+// Fixed-width fingerprints make the concatenation unambiguous. This catches
+// accidental loss of retired keys, which have no entry to cross-check.
+func issuerHistoryDigest(spent []string) string {
+	h := sha256.New()
+	for _, key := range spent {
+		h.Write([]byte(key))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func validateIssuerImage(entries []*Entry, spent []string) error {
+	if entries == nil || spent == nil || len(spent) > maxSpentKeys {
+		return errors.New("missing or oversized issuer history")
+	}
+	seen := make(map[string]bool, len(spent))
+	for _, key := range spent {
+		if !validSpentKey(key) || seen[key] {
+			return errors.New("invalid or duplicate issuer history key")
+		}
+		seen[key] = true
+	}
+	var total int64
+	for _, e := range entries {
+		if e == nil || !validLeaseID(e.ID) || !seen[leaseFingerprint(e.ID)] || e.VRAMMB != 0 || e.RAMMB > math.MaxInt64-total {
+			return errors.New("invalid isolated commitment")
+		}
+		total += e.RAMMB
+	}
+	return nil
 }
 
 // The object shape for entries makes older array readers fail closed even
 // if they do not recognize the schema discriminator.
-func encodeIssuer(entries []*Entry) ([]byte, error) {
-	data, err := json.Marshal(managedDiskFormat{Schema: issuerSchema, Entries: managedDiskEntries{Records: entries}})
+func encodeIssuer(entries []*Entry, spent []string) ([]byte, error) {
+	if err := validateIssuerImage(entries, spent); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(struct {
+		managedDiskFormat
+		Spent       []string `json:"spent"`
+		SpentSHA256 string   `json:"spent_sha256"`
+	}{
+		managedDiskFormat: managedDiskFormat{Schema: issuerSchema, Entries: managedDiskEntries{Records: entries}},
+		Spent:             spent,
+		SpentSHA256:       issuerHistoryDigest(spent),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +449,7 @@ func encodeIssuer(entries []*Entry) ([]byte, error) {
 }
 
 func (l *Ledger) writeIssuer(entries []*Entry) error {
-	data, err := encodeIssuer(entries)
+	data, err := encodeIssuer(entries, l.issuer.spent)
 	if err != nil {
 		return err
 	}
@@ -383,7 +469,7 @@ func (l *Ledger) writeIssuer(entries []*Entry) error {
 // capacity-increasing replacement visible, including to a successor.
 func (l *Ledger) releaseIssuer(next []*Entry, released *Entry) error {
 	s := l.issuer
-	data, err := encodeIssuer(append(next, released))
+	data, err := encodeIssuer(append(next, released), s.spent)
 	if err != nil {
 		return err
 	}

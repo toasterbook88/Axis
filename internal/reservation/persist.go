@@ -160,9 +160,13 @@ func (l *Ledger) lockFileAtLocked(ctx context.Context, ledgerPath string) error 
 	if err := persist.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("creating config directory for lock: %w", err)
 	}
-	f, err := persist.OpenPrivateFile(path, os.O_CREATE|os.O_RDWR)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, persist.PrivateFileMode)
 	if err != nil {
 		return fmt.Errorf("opening lock file: %w", err)
+	}
+	if info, err := f.Stat(); err != nil || privateID(info, false) == "" {
+		_ = f.Close()
+		return errors.New("reservation: unsafe ordinary writer lock")
 	}
 	return l.takeFileLock(ctx, f)
 }

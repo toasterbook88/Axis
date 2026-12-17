@@ -672,9 +672,9 @@ func TestReserve_ParentReservationInheritance(t *testing.T) {
 	}
 
 	// Try child of 3000MB without parent env, should fail
-	childReq.ID = "child-exec-id"
+	childReq.ID = "second-child"
 	_, err = l.Reserve(childReq)
-	if err == nil {
+	if err == nil || !strings.Contains(err.Error(), "overcommit") {
 		t.Fatal("expected reservation of 3000MB to fail")
 	}
 
