@@ -86,7 +86,7 @@ func loadDaemonSnapshot() (*models.ClusterSnapshot, time.Time, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return nil, time.Time{}, err
 	}
-	snapshot.RecheckCachedCapacity()
+	snapshot.RecheckCapacity()
 
 	// Use the snapshot's actual collection timestamp, not file mtime.
 	// Degraded fallback: file mtime when the timestamp is absent. If even

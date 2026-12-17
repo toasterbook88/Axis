@@ -166,7 +166,7 @@ type Ledger struct {
 	nodeRAM map[string]int64
 	// nodeTargets binds names to the physical targets observed at grant time.
 	nodeTargets map[string]string
-	targetNodes map[string]string // reverse map for charges after a rename
+	owners      ChargeOwners
 
 	// granted holds the IDs this ledger reserved and has not released. A reload
 	// can drop one that another process removed; Release then treats it as
@@ -235,8 +235,9 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 	clear(l.nodeRAM)
 	clear(l.nodeReserve)
 	l.nodeTargets = make(map[string]string)
-	l.targetNodes = make(map[string]string)
-	for _, n := range models.CapacityView(nodes) {
+	rows := models.CapacityView(nodes)
+	l.owners = NewChargeOwners(rows)
+	for _, n := range rows {
 		// A cleared binding may reflect a conflict hidden by deduplication
 		// in an older publication. Never recreate it by name.
 		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID {
@@ -248,7 +249,6 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 		}
 		if target := n.ReservationTargetID; target != "" {
 			l.nodeTargets[n.Name] = target
-			l.targetNodes[target] = n.Name
 		}
 	}
 }
@@ -466,7 +466,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 					return nil, fmt.Errorf("%w: deployment generation already holds capacity", ErrManagedHold)
 				}
 			}
-			if l.chargeNode(e) == req.Node {
+			if l.owners.Node(*e) == req.Node {
 				nodeCount++
 				nodeReserved += e.RAMMB
 				if managedAdmission == nil && e.Managed == (ManagedHold{}) && parentID != "" && (e.ID == parentID || e.OwnerExecID == parentID) {
@@ -608,10 +608,34 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 	return result, nil
 }
 
-// A bound charge follows its sole proven owner. Without one, the old
-// name stays charged even when that name now resolves to another ID.
-func (l *Ledger) chargeNode(entry *Entry) string {
-	if name := l.targetNodes[entry.TargetStableID]; name != "" {
+// ChargeOwners resolves existing commitments identically for the ledger
+// and snapshot overlay. This lookup never authorizes a new grant.
+type ChargeOwners struct {
+	byTarget, byName map[string]string
+}
+
+// NewChargeOwners indexes a complete, classified CapacityView.
+func NewChargeOwners(rows []models.NodeFacts) ChargeOwners {
+	o := ChargeOwners{byTarget: make(map[string]string), byName: make(map[string]string)}
+	for _, n := range rows {
+		if !n.CapacityEligible() {
+			continue
+		}
+		o.byName[strings.ToLower(strings.TrimSpace(n.Name))] = n.Name
+		if n.ReservationTargetID != "" {
+			o.byTarget[n.ReservationTargetID] = n.Name
+		}
+	}
+	return o
+}
+
+// Node follows the sole proven owner, falling back to the original name
+// when a target disappears or becomes ambiguous.
+func (o ChargeOwners) Node(entry Entry) string {
+	if name := o.byTarget[models.NormalizeStableID(entry.TargetStableID)]; name != "" {
+		return name
+	}
+	if name := o.byName[strings.ToLower(strings.TrimSpace(entry.Node))]; name != "" {
 		return name
 	}
 	return entry.Node
@@ -834,7 +858,7 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	allocatable := total - l.systemReserveFor(node)
 	var reserved int64
 	for _, e := range l.entries {
-		if l.chargeNode(e) == node {
+		if l.owners.Node(*e) == node {
 			reserved += e.RAMMB
 		}
 	}
@@ -855,7 +879,7 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 		TotalRAMMB: l.nodeRAM[node],
 	}
 	for _, e := range l.entries {
-		if l.chargeNode(e) != node {
+		if l.owners.Node(*e) != node {
 			continue
 		}
 		summary.ReservedRAMMB += e.RAMMB
@@ -884,7 +908,7 @@ func (l *Ledger) Summary() ClusterSummary {
 	}
 	var cs ClusterSummary
 	for _, e := range l.entries {
-		name := l.chargeNode(e)
+		name := l.owners.Node(*e)
 		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
 		cs.TotalReservedMB += e.RAMMB
 		cs.TotalVRAMMB += e.VRAMMB

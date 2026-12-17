@@ -98,6 +98,4 @@ Verdict: approve-with-changes
 2. Test original-name charge fallback at admission and after recovery. Fixed in aa3bbdd6.
 3. Include CLI device totals alongside HTTP. Fixed in aa3bbdd6.
 
-Note: The reviewer reproduced the collisions, lost charge and excess devices
-in a disposable clone. The author reran those probes. The missing-identity
-question is resolved above for pins, unresolved hints and legacy rows.
+Note: The reviewer reproduced the collisions, lost charge and excess devices in a disposable clone. The author reran those probes. The missing-identity question is resolved above for pins, unresolved hints and legacy rows.

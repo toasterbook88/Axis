@@ -157,7 +157,7 @@ func (l *Ledger) measureCommitments(node string, managed bool) (physicalCommitme
 			}
 		}
 	}
-	return sumCommitments(l.entries, func(entry Entry) bool { return l.chargeNode(&entry) == node })
+	return sumCommitments(l.entries, func(entry Entry) bool { return l.owners.Node(entry) == node })
 }
 
 func sumCommitments(entries map[string]*Entry, shares func(Entry) bool) (physicalCommitments, error) {

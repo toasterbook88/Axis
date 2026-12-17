@@ -80,9 +80,9 @@ func CapacityView(nodes []NodeFacts) []NodeFacts {
 	return nodes
 }
 
-// RecheckCachedCapacity restricts an already decoded publication without
+// RecheckCapacity restricts an assembled or cached snapshot without
 // retimestamping it or inferring new bindings or ledger commitments.
-func (s *ClusterSnapshot) RecheckCachedCapacity() {
+func (s *ClusterSnapshot) RecheckCapacity() {
 	for i := range s.Nodes {
 		n := &s.Nodes[i]
 		if n.Status == StatusComplete && n.ObservedStableID() != "" && n.ReservationTargetID == "" && n.CapacityConflict == "" {
@@ -98,6 +98,9 @@ func (s *ClusterSnapshot) RecheckCachedCapacity() {
 			AppendWarningIfMissing(s, Warning{Node: n.Name, Kind: "identity_conflict", Message: "capacity excluded: " + n.CapacityConflict})
 		}
 		if !n.CapacityEligible() {
+			if s.ReservationTargets != nil && n.ReservationTargetID == "" {
+				s.ReservationTargets[strings.ToLower(strings.TrimSpace(n.Name))] = ""
+			}
 			restricted = true
 			continue
 		}

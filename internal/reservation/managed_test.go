@@ -351,6 +351,35 @@ func TestOrdinaryGrantOnNodeThatLostIdentityStillSharesItsManagedHold(t *testing
 	}
 }
 
+func TestUniqueCapacityNameReusePreservesManagedBudget(t *testing.T) {
+	l, _ := managedLedgers(t)
+	if _, err := l.ReserveManaged(t.Context(), testManagedClaim("old", "", 3000, 0), fixedObservation(t)); err != nil {
+		t.Fatal(err)
+	}
+	replacement := managedFacts(strings.ToUpper(managedNode), "replacement")
+	l.SetNodeLimits([]models.NodeFacts{replacement})
+	if got := l.NodeSummaryFor(replacement.Name).ReservedRAMMB; got != 3000 {
+		t.Errorf("case change lost managed charge: %d", got)
+	}
+	before := readLedgerBytes(t)
+	req := Entry{ID: "ordinary", Node: replacement.Name, RAMMB: 3500}
+	if _, err := l.Reserve(req); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("ordinary request escaped managed budget: %v", err)
+	}
+	claim := testManagedClaim("new", "", 3500, 0)
+	claim.Node, claim.TargetStableID = replacement.Name, replacement.ReservationTargetID
+	if _, err := l.ReserveManaged(t.Context(), claim, fixedObservation(t)); !errors.Is(err, ErrManagedHold) {
+		t.Fatalf("managed request escaped existing budget: %v", err)
+	}
+	if !bytes.Equal(before, readLedgerBytes(t)) {
+		t.Fatal("refusal changed committed bytes")
+	}
+	l.SetNodeLimits([]models.NodeFacts{replacement, managedFacts("returned", managedID)})
+	if _, err := l.Reserve(req); err != nil {
+		t.Fatalf("charge stayed on replacement after recovery: %v", err)
+	}
+}
+
 func TestTargetClaimedByTwoNodesIsUnverifiedForEveryGrant(t *testing.T) {
 	a, _ := managedLedgers(t)
 	if _, err := a.Reserve(Entry{ID: "taken", Node: managedNode, RAMMB: 6000}); err != nil {

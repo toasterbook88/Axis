@@ -172,7 +172,7 @@ func TestUniqueCapacityAlternateRoutesAndMissingIdentity(t *testing.T) {
 		if err = json.Unmarshal(data, &cached); err != nil {
 			t.Fatal(err)
 		}
-		cached.RecheckCachedCapacity()
+		cached.RecheckCapacity()
 		if len(cached.Nodes) != 1 || cached.Summary.TotalRAMMB != tc.want || cached.Nodes[0].CapacityEligible() != (tc.want != 0) {
 			t.Fatalf("case %+v: %+v", tc, cached.Summary)
 		}

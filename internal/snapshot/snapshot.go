@@ -46,8 +46,12 @@ func capacityRows(nodes []models.NodeFacts) []models.NodeFacts {
 		return n.Role != ""
 	}
 	// Pass 1: Config nodes win.
+	learnedIDs := make(map[string]int)
 	for _, n := range nodes {
 		if !configured(n) {
+			if id := n.ObservedStableID(); id != "" {
+				learnedIDs[id]++
+			}
 			continue
 		}
 		deduped = append(deduped, n)
@@ -65,6 +69,11 @@ func capacityRows(nodes []models.NodeFacts) []models.NodeFacts {
 		}
 		if seenStableID[n.ObservedStableID()] || seenName[strings.ToLower(strings.TrimSpace(n.Name))] {
 			continue
+		}
+		// A second learner may be hidden by a configured name even though
+		// the configured member has a different physical identity.
+		if learnedIDs[n.ObservedStableID()] > 1 {
+			n.CapacityConflict = "duplicate stable ID"
 		}
 		deduped = append(deduped, n)
 	}

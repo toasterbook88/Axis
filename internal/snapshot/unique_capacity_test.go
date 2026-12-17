@@ -75,6 +75,18 @@ func TestUniqueCapacityPreservesRoutesAndCharges(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityHiddenLearnedCollision(t *testing.T) {
+	a, b, c := observed("alpha", "one"), observed("ALPHA", "two"), observed("beta", "two")
+	b.Epistemic.VerifiedBy = models.VerifiedByMesh
+	c.Epistemic.VerifiedBy = models.VerifiedByMesh
+	for _, rows := range [][]models.NodeFacts{{a, b, c}, {c, b, a}} {
+		s := snapshot.Build(rows)
+		if s.Summary.TotalRAMMB != 0 || placement.SelectBestNode(models.TaskRequirements{}, s.Nodes, nil).OK {
+			t.Errorf("hidden learned collision: %+v", s.Summary)
+		}
+	}
+}
+
 func TestUniqueCapacityNoFirstLearnedOwner(t *testing.T) {
 	a, b := observed("learned-a", "shared"), observed("learned-b", " SHARED ")
 	a.Epistemic.VerifiedBy = models.VerifiedByMesh

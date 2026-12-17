@@ -34,6 +34,42 @@ func TestUniqueCapacityCountEachHoldOnce(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityOverlayRevokesStaleTotalsAndBindings(t *testing.T) {
+	a, b := baseNode("alpha", 8192), baseNode("beta", 8192)
+	for _, n := range []*models.NodeFacts{&a, &b} {
+		n.Identity = models.NewNodeIdentity("shared", "fixture")
+		n.ReservationTargetID = "shared"
+	}
+	s := &models.ClusterSnapshot{
+		Nodes: []models.NodeFacts{a, b}, ReservationTargets: map[string]string{"alpha": "shared", "beta": "shared"},
+		Summary: models.ClusterSummary{TotalRAMMB: 32768, TotalFreeRAMMB: 16384},
+	}
+	snapshotview.ApplyReservationEntries(s, nil, nil, true)
+	if s.Summary.TotalRAMMB != 0 || s.Summary.TotalFreeRAMMB != 0 || s.ReservationTargets["alpha"] != "" || s.ReservationTargets["beta"] != "" {
+		t.Errorf("contradictory snapshot: %+v, targets=%v", s.Summary, s.ReservationTargets)
+	}
+}
+
+func TestUniqueCapacityOverlayNameReuseAndRecovery(t *testing.T) {
+	replacement := baseNode("ALPHA", 8192)
+	replacement.ReservationTargetID = "new"
+	replacement.Identity = models.NewNodeIdentity("new", "fixture")
+	s := &models.ClusterSnapshot{Nodes: []models.NodeFacts{replacement}}
+	entries := []reservation.Entry{{Node: "alpha", TargetStableID: "old", RAMMB: 3000}}
+	snapshotview.ApplyReservationEntries(s, nil, entries, true)
+	if s.Nodes[0].RAMReservedMB != 3000 || s.Summary.TotalAllocatableMB != 5192 {
+		t.Errorf("charge lost on name reuse: %+v", s.Summary)
+	}
+	returned := baseNode("returned", 8192)
+	returned.ReservationTargetID = "old"
+	returned.Identity = models.NewNodeIdentity("old", "fixture")
+	s.Nodes = append(s.Nodes, returned)
+	snapshotview.ApplyReservationEntries(s, nil, entries, true)
+	if s.Nodes[0].RAMReservedMB != 0 || s.Nodes[1].RAMReservedMB != 3000 || s.Summary.TotalReservedMB != 3000 {
+		t.Fatal("charge did not move exactly once")
+	}
+}
+
 func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
 	node := baseNode("partial", 8192)
 	node.Status = models.StatusPartial
