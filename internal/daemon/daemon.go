@@ -161,6 +161,7 @@ type Daemon struct {
 	executable string
 
 	pendingMu          sync.Mutex
+	refreshLifetime    context.Context // service lifetime for coalesced work
 	pendingTriggers    map[string]bool
 	pendingRequestedAt time.Time
 	refreshDone        chan struct{} // non-nil while a collector owns the queue
@@ -326,6 +327,7 @@ func New(interval time.Duration, collector Collector) *Daemon {
 		snapshotPath:    DefaultSnapshotPath(),
 		ledger:          reservation.NewLedger(reservation.DefaultLimits(), nil),
 		pendingTriggers: make(map[string]bool),
+		refreshLifetime: context.Background(),
 		snapshotHooks:   make(map[string]*snapshotHook),
 		startedAt:       time.Now(),
 
@@ -381,6 +383,9 @@ func (d *Daemon) SetStaleThreshold(threshold time.Duration) {
 }
 
 func (d *Daemon) Start(ctx context.Context) {
+	d.pendingMu.Lock()
+	d.refreshLifetime = ctx
+	d.pendingMu.Unlock()
 	d.mu.Lock()
 	d.nextRefreshAt = time.Now().UTC().Add(d.interval)
 	d.publishMetadataLocked()
@@ -426,6 +431,12 @@ func (d *Daemon) Start(ctx context.Context) {
 // is cancelled. This is the primary config-driven cache trigger.
 func (d *Daemon) WatchConfig(ctx context.Context, configPath string) {
 	if d.mesh != nil {
+		// The listener may start before the first poll runs. Revalidate
+		// the constructor's seeds before authorizing the first batch.
+		d.configObservation.mu.Lock()
+		d.mesh.SuspendGossip()
+		d.configObservation.applied = 0
+		d.configObservation.mu.Unlock()
 		d.watchMeshConfig(ctx, configPath)
 		return
 	}
@@ -693,22 +704,22 @@ func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
 		return nil
 	}
 	err := d.doRefresh(ctx, trigger)
-	if next, queued := d.takePending(requested); next != "" {
-		go d.drainRefreshes(context.Background(), next, queued)
+	if next, queued, lifetime := d.takePending(requested); next != "" {
+		go d.drainRefreshes(lifetime, next, queued)
 	}
 	return err
 }
 
 // takePending transfers ownership directly to the next batch or goes idle.
 // A caller joining after this decision either sees an owner or becomes one.
-func (d *Daemon) takePending(requested time.Time) (string, time.Time) {
+func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Context) {
 	d.pendingMu.Lock()
 	defer d.pendingMu.Unlock()
 	d.maxRefreshLatency = max(d.maxRefreshLatency, time.Since(requested))
 	if len(d.pendingTriggers) == 0 {
 		close(d.refreshDone)
 		d.refreshDone = nil
-		return "", time.Time{}
+		return "", time.Time{}, nil
 	}
 	keys := make([]string, 0, len(d.pendingTriggers))
 	for key := range d.pendingTriggers {
@@ -718,7 +729,9 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time) {
 	queued := d.pendingRequestedAt
 	clear(d.pendingTriggers)
 	d.pendingRequestedAt = time.Time{}
-	return strings.Join(keys, ","), queued
+	// A stopped watcher does not own the lifetime of unrelated requests
+	// that arrived while its collector was running.
+	return strings.Join(keys, ","), queued, d.refreshLifetime
 }
 
 func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requested time.Time) {
@@ -728,7 +741,7 @@ func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requeste
 			_ = d.doRefresh(ctx, trigger)
 		}
 		cancel()
-		trigger, requested = d.takePending(requested)
+		trigger, requested, parent = d.takePending(requested)
 	}
 }
 

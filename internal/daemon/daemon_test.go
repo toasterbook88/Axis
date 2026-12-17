@@ -1113,6 +1113,39 @@ func TestCanReserveUsesReservableRAMCap(t *testing.T) {
 	}
 }
 
+func TestQueuedRefreshSurvivesWatcherCancellation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	owner, stop := context.WithCancel(ctx)
+	defer stop()
+	started := make(chan struct{})
+	var calls atomic.Int32
+	d := New(time.Hour, func(run context.Context) (*models.ClusterSnapshot, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-run.Done()
+			return nil, run.Err()
+		}
+		return &models.ClusterSnapshot{Status: models.SnapshotHealthy}, nil
+	})
+	d.SetSnapshotPath("")
+	d.scheduleRefresh(owner, RefreshTriggerConfigChange)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := d.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	d.WaitStopped(ctx)
+	if ctx.Err() != nil || calls.Load() != 2 || !d.Meta().Ready || d.Meta().LastRefreshTrigger != RefreshTriggerManual {
+		t.Fatalf("lost pending manual refresh after stopping watcher: calls=%d trigger=%s", calls.Load(), d.Meta().LastRefreshTrigger)
+	}
+}
+
 func TestDaemonRefreshCoalescingAndLatency(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
