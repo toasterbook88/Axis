@@ -25,6 +25,53 @@ When you run a task via the CLI, the execution path (`internal/execution/guarded
 ### HTTP API
 `POST /v2/reservations` creates a manual ledger entry after validating its node and positive RAM request. The authenticated API also supports listing reservations, fetching or deleting an entry by ID, and posting heartbeats to `/v2/reservations/{id}/heartbeat`.
 
+### Single-use IDs and lost replies
+
+Keep the original physical ID for release and heartbeat. Each ordinary
+grant spends its ID permanently within that store, across expiry, release,
+reclamation and restart. HTTP and `triangle_request_lease` still accept an
+omitted ID. An identical anonymous request counts as the same intent,
+including its requested duration. A second intentional grant needs a fresh
+explicit ID or a fresh preparation. Never create one just to retry a timeout.
+
+After losing a reply, inspect the original ID or listing first. Standalone
+MCP provides `inspect_reservation` and `list_reservations`. A missing entry
+cannot establish whether an earlier grant committed. Resolve uncertain
+outcomes and outstanding deliveries before authorizing new work.
+
+### Isolated issuer trial
+
+Only a separately provisioned local issuer with an authenticated HTTP
+operator supports the following POST actions on `/v2/reservations`. The
+standard daemon and standalone MCP do not provide prepared grants.
+
+| Action | Request fields besides `action` | Result |
+|---|---|---|
+| `prepare` | `node`, `ram_mb`, optional `id` as a reference, `description`, `ttl_seconds` (0–86400) | Save both `operation_id` and `lease_id` before sending a grant. No charge yet. |
+| `grant` | Both IDs only | One attempt using the prepared terms. A duplicate or unknown operation returns 409. |
+| `cancel` | Both IDs only | Retire an unused preparation. |
+| `status` | `lease_id`, optionally `operation_id` | Read pending work by pair or the current commitment by physical ID, including after restart. |
+
+Preparations expire after 30 seconds and disappear on restart. Each issuer
+holds at most 256 requests of up to 8 KiB each. Omitted or zero lease TTL
+means no hard expiry. The lease clock starts at admission. Status can report
+`prepared`, `in_progress`, `active`, `stale`, `expired` or
+`reconciliation_required`. Inactive isolated charges remain reserved until
+explicitly released. No status authorizes execution or an automatic retry.
+All access is scoped to one trusted operator for the entire store.
+
+### Storage requirements
+
+Keep the private ordinary writer lock (`ledger.json.lock`) with its ledger.
+It stores checksummed fingerprints of spent IDs. Never truncate, replace or
+recreate it to clear a failure. A crash before the charge commits may still
+consume an ID. The isolated trial stores its history in a v2 ledger and
+refuses v1 stores. No history can be inferred for grants retired before
+adoption. Use current writers only and exclude out-of-band replacements
+or rollback. Each store accepts up to 65,536 fingerprints, one per ordinary
+grant plus one per anonymous grant. At exhaustion or on invalid history,
+new grants stop. Reconcile with the operator before changing stores.
+
 ## 3. How reservations expire
 
 Reservations are liveness-sensitive. Each reservation carries a `LastHeartbeat` timestamp. The runner sends heartbeats every **15 seconds** (`executionHeartbeatInterval` in `internal/execution/guarded.go`).
