@@ -72,3 +72,18 @@ offsets at and just above 1 MiB, and direct and deferred summaries for no leaked
 or extra source line. Run the agent race suite and repository checks.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context Codex subagent
+Model: OpenAI GPT
+Base: 16ff13daa820921b52abff28ef2c8a8604876487
+Head: 0b854906fdd361e423a9a0282cd72c449b5729c5
+Date: 2026-12-16
+Verdict: approve-with-changes
+
+1. The next page could exceed the skip limit. Fixed in 0895a0da by distinguishing
+   an unreachable continuation from EOF and testing the raw offset boundary.
+2. Cancellation and completion summaries needed explicit checks. Fixed in 0895a0da
+   with executor cancellation points and direct and deferred feedback tests.
+
+Note: A separate clone reproduced the 13,940-byte result and over-budget follow-up.
