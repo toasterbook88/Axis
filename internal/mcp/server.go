@@ -414,6 +414,15 @@ func clusterSnapshotTool(ctx context.Context, req mcpproto.CallToolRequest, cach
 	return mcpproto.NewToolResultJSON(snap)
 }
 
+func placementSnapshot(snap *models.ClusterSnapshot, st *state.ClusterState) *models.ClusterSnapshot {
+	// Live and daemon publications already include their ledger overlay.
+	// State loaded separately can be empty or belong to a different instant.
+	if snap.Publication == nil || !snap.Publication.Ledger.Available {
+		snapshotview.ApplyReservationView(snap, st, nil)
+	}
+	return snap
+}
+
 func placementDecisionTool(ctx context.Context, req mcpproto.CallToolRequest, cache *SessionCache) (*mcpproto.CallToolResult, error) {
 	desc, err := req.RequireString("description")
 	if err != nil {
@@ -429,9 +438,7 @@ func placementDecisionTool(ctx context.Context, req mcpproto.CallToolRequest, ca
 		return mcpproto.NewToolResultError(err.Error()), nil
 	}
 
-	snapCopy := daemon.CloneSnapshot(snap)
-
-	snapshotview.ApplyReservationView(snapCopy, st, nil)
+	snapCopy := placementSnapshot(snap, st)
 	reqs := placement.InferRequirements(desc)
 	reqs.Objective = obj
 	decision := placement.SelectBestNode(reqs, snapCopy.Nodes, st)
@@ -489,8 +496,7 @@ func simulateWorkloadPlanTool(ctx context.Context, req mcpproto.CallToolRequest,
 		return mcpproto.NewToolResultError(err.Error()), nil
 	}
 
-	snapCopy := daemon.CloneSnapshot(snap)
-	snapshotview.ApplyReservationView(snapCopy, st, nil)
+	snapCopy := placementSnapshot(snap, st)
 
 	obj, objErr := placement.ParseObjective(req.GetString("objective", ""))
 	if objErr != nil {

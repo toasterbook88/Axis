@@ -116,6 +116,33 @@ func TestPlacementDecisionToolUsesLiveRuntimeStateAndWarnings(t *testing.T) {
 	}
 }
 
+func TestPlacementDecisionKeepsPublishedReservations(t *testing.T) {
+	restore := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		busy := mcpNode("alpha", "alpha.example", 8192, 8192, "low", "git")
+		busy.RAMReservedMB = 6144
+		return &models.ClusterSnapshot{
+			Status: models.SnapshotHealthy,
+			Publication: &models.PublicationEnvelope{
+				ID: "committed", Ledger: models.PublicationLedgerEvidence{Available: true},
+			},
+			Nodes: []models.NodeFacts{busy, mcpNode("beta", "beta.example", 6144, 6144, "low", "git")},
+		}, "daemon-cache", nil
+	})
+	defer restore()
+	defer stubMCPStateLoader(t, func() (*state.ClusterState, error) { return &state.ClusterState{}, nil })()
+	cache := NewSessionCache(time.Minute, true, "stub")
+	result, err := placementDecisionTool(t.Context(), toolRequest(map[string]any{
+		"description": "analyze a git repo",
+	}), cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, ok := result.StructuredContent.(models.PlacementDecision)
+	if !ok || decision.Node != "beta" {
+		t.Fatalf("empty local state erased published reservation, selected %q", decision.Node)
+	}
+}
+
 func TestPlacementDecisionToolCachedPathAppendsRecoveredStateWarning(t *testing.T) {
 	restoreFetch := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{

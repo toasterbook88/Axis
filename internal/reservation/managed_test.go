@@ -51,6 +51,10 @@ func TestManagedAndOrdinaryShareRAMAndVRAMInBothOrders(t *testing.T) {
 					return err
 				}
 				grantOrdinary := func() error {
+					if ordinary.VRAMMB > 0 {
+						_, err := reserveLegacyVRAM(b, ordinary)
+						return err
+					}
 					_, err := b.Reserve(ordinary)
 					return err
 				}
@@ -75,7 +79,7 @@ func TestManagedAndOrdinaryShareRAMAndVRAMInBothOrders(t *testing.T) {
 
 func TestManagedDeviceCommitmentsSurviveRenameAndProtectBothDevices(t *testing.T) {
 	a, b := managedLedgers(t)
-	if _, err := a.Reserve(Entry{ID: "unscoped", Node: managedNode, RAMMB: 200, VRAMMB: 512}); err != nil {
+	if _, err := reserveLegacyVRAM(a, Entry{ID: "unscoped", Node: managedNode, RAMMB: 200, VRAMMB: 512}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1600, 3000), fixedObservation(t)); err != nil {
@@ -89,7 +93,7 @@ func TestManagedDeviceCommitmentsSurviveRenameAndProtectBothDevices(t *testing.T
 	if _, err := a.ReserveManaged(t.Context(), second, fixedObservation(t)); err != nil {
 		t.Fatalf("device A scoped commitment blocked independent device B: %v", err)
 	}
-	if _, err := b.Reserve(Entry{ID: "too-much-legacy-vram", Node: "renamed", RAMMB: 50, VRAMMB: 800}); !errors.Is(err, ErrManagedHold) {
+	if _, err := reserveLegacyVRAM(b, Entry{ID: "too-much-legacy-vram", Node: "renamed", RAMMB: 50, VRAMMB: 800}); !errors.Is(err, ErrManagedHold) {
 		t.Fatalf("unscoped legacy VRAM failed to debit both devices: %v", err)
 	}
 	if _, err := b.Reserve(Entry{ID: "replacement-host", Node: managedNode, RAMMB: 7000}); err != nil {
@@ -269,7 +273,7 @@ func TestManagedUnifiedMemoryRefusesUnaccountedLegacyVRAM(t *testing.T) {
 				return err
 			}
 			grantOrdinary := func() error {
-				_, err := b.Reserve(Entry{ID: "legacy-with-vram", Node: managedNode, RAMMB: 1, VRAMMB: 5000})
+				_, err := reserveLegacyVRAM(b, Entry{ID: "legacy-with-vram", Node: managedNode, RAMMB: 1, VRAMMB: 5000})
 				return err
 			}
 			first, second := grantOrdinary, grantManaged
@@ -315,7 +319,7 @@ func TestOrdinaryGrantsKeepWorkingOnUnverifiedNodesBesideManagedHold(t *testing.
 	for _, l := range []*Ledger{a, b} {
 		l.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
 	}
-	if _, err := b.Reserve(Entry{ID: "unverified", Node: "unverified-node", RAMMB: 500, VRAMMB: 100}); err != nil {
+	if _, err := b.Reserve(Entry{ID: "unverified", Node: "unverified-node", RAMMB: 500}); err != nil {
 		t.Fatalf("managed hold elsewhere refused an ordinary grant on an unverified node: %v", err)
 	}
 	// The unbound lease now in the ledger must not refuse ordinary grants on

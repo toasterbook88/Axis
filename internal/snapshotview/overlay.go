@@ -67,6 +67,10 @@ func Clone(snap *models.ClusterSnapshot) *models.ClusterSnapshot {
 	clone.Nodes = make([]models.NodeFacts, len(snap.Nodes))
 	for i, node := range snap.Nodes {
 		nodeCopy := node
+		if node.Identity != nil {
+			identity := *node.Identity
+			nodeCopy.Identity = &identity
+		}
 		nodeCopy.ReservationNameClaims = maps.Clone(node.ReservationNameClaims)
 		if node.Resources != nil {
 			res := *node.Resources

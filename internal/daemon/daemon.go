@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -118,24 +119,26 @@ type daemonMetadata struct {
 }
 
 type Daemon struct {
-	mu             sync.RWMutex
-	refreshing     atomic.Bool
-	pendingRefresh chan string
-	wg             sync.WaitGroup // tracks background goroutines for graceful drain
-	collector      Collector
-	interval       time.Duration
-	staleThreshold time.Duration
-	snapshotPath   string
-	beaconRegistry *discovery.BeaconRegistry
-	ledger         *reservation.Ledger
-	mesh           *mesh.Mesh
-	meshSettings   meshRuntimeSettings
+	mu                sync.RWMutex
+	wg                sync.WaitGroup // tracks background goroutines for graceful drain
+	collector         Collector
+	interval          time.Duration
+	staleThreshold    time.Duration
+	snapshotPath      string
+	beaconRegistry    *discovery.BeaconRegistry
+	ledger            *reservation.Ledger
+	mesh              *mesh.Mesh
+	meshSettings      meshRuntimeSettings
+	configObservation configObservation
 	// meshRestartReason is non-nil while the current nodes.yaml needs a
 	// daemon restart before its mesh settings can apply.
 	meshRestartReason atomic.Pointer[string]
 
 	writeSnapshotCache func(string, *models.ClusterSnapshot) error
-	snapshotGeneration uint64 // protected by mu; invalidation fences older collections
+	// Serialize publication and revocation of limits with invalidation. Never
+	// hold mu over a ledger call or publishMu while dispatching hooks.
+	publishMu          sync.Mutex
+	snapshotGeneration uint64 // protected by publishMu
 
 	snapshot          *models.ClusterSnapshot
 	collectedAt       time.Time
@@ -158,9 +161,10 @@ type Daemon struct {
 	executable string
 
 	pendingMu          sync.Mutex
+	refreshLifetime    context.Context // service lifetime for coalesced work
 	pendingTriggers    map[string]bool
 	pendingRequestedAt time.Time
-	activeRequestedAt  time.Time
+	refreshDone        chan struct{} // non-nil while a collector owns the queue
 	maxRefreshLatency  time.Duration
 
 	// Snapshot change subscribers (O-10). Hooks are invoked once per refresh
@@ -236,10 +240,11 @@ func meshPeerFromNode(n config.NodeConfig, udpPort int) mesh.Peer {
 
 func NewDefault(interval time.Duration) *Daemon {
 	registry := discovery.NewBeaconRegistry()
-	d := New(interval, defaultCollector(registry))
+	d := New(interval, nil)
+	d.collector = d.defaultCollector(registry)
 	d.beaconRegistry = registry
 
-	cfg, _ := config.Load(config.DefaultConfigPath())
+	cfg, _ := d.loadConfig(config.DefaultConfigPath())
 	d.meshSettings = meshSettings(cfg)
 	if cfg == nil || cfg.IsMeshEnabled() {
 		var selfPeer mesh.Peer
@@ -303,8 +308,8 @@ func NewDefault(interval time.Duration) *Daemon {
 
 		if !meshDisabled {
 			d.mesh = mesh.New(selfPeer, meshCfg, nil)
-			for _, seed := range seedPeers {
-				d.mesh.AddSeed(seed)
+			if _, err := d.mesh.ReconcileSeeds(seedPeers); err != nil {
+				slog.Error("daemon: initial mesh routes rejected, gossip suspended", "error", err)
 			}
 		}
 	}
@@ -315,21 +320,21 @@ func New(interval time.Duration, collector Collector) *Daemon {
 	if interval <= 0 {
 		interval = defaultRefreshInterval
 	}
-	if collector == nil {
-		collector = defaultCollector(nil)
-	}
 	d := &Daemon{
 		collector:       collector,
 		interval:        interval,
 		staleThreshold:  defaultStaleThreshold,
 		snapshotPath:    DefaultSnapshotPath(),
 		ledger:          reservation.NewLedger(reservation.DefaultLimits(), nil),
-		pendingRefresh:  make(chan string, 1),
 		pendingTriggers: make(map[string]bool),
+		refreshLifetime: context.Background(),
 		snapshotHooks:   make(map[string]*snapshotHook),
 		startedAt:       time.Now(),
 
 		writeSnapshotCache: persistSnapshot,
+	}
+	if d.collector == nil {
+		d.collector = d.defaultCollector(nil)
 	}
 	if exe, err := os.Executable(); err == nil {
 		d.executable = exe
@@ -378,6 +383,9 @@ func (d *Daemon) SetStaleThreshold(threshold time.Duration) {
 }
 
 func (d *Daemon) Start(ctx context.Context) {
+	d.pendingMu.Lock()
+	d.refreshLifetime = ctx
+	d.pendingMu.Unlock()
 	d.mu.Lock()
 	d.nextRefreshAt = time.Now().UTC().Add(d.interval)
 	d.publishMetadataLocked()
@@ -423,6 +431,12 @@ func (d *Daemon) Start(ctx context.Context) {
 // is cancelled. This is the primary config-driven cache trigger.
 func (d *Daemon) WatchConfig(ctx context.Context, configPath string) {
 	if d.mesh != nil {
+		// The listener may start before the first poll runs. Revalidate
+		// the constructor's seeds before authorizing the first batch.
+		d.configObservation.mu.Lock()
+		d.mesh.SuspendGossip()
+		d.configObservation.applied = 0
+		d.configObservation.mu.Unlock()
 		d.watchMeshConfig(ctx, configPath)
 		return
 	}
@@ -452,25 +466,21 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 
 	d.wg.Go(func() {
 
-		var (
-			lastFingerprint configFingerprint
-			watcherCancel   context.CancelFunc
-			initialized     bool
-		)
+		var watcherCancel context.CancelFunc
 		defer func() {
 			if watcherCancel != nil {
 				watcherCancel()
 			}
 		}()
 
-		applyWatcher := func() {
+		applyWatcher := func(data []byte) {
 			if watcherCancel != nil {
 				watcherCancel()
 				watcherCancel = nil
 			}
 			_ = d.beaconRegistry.Reset()
 
-			cfg, err := config.Load(configPath)
+			cfg, err := config.Parse(data)
 			if err != nil || cfg == nil || cfg.Discovery == nil || !cfg.Discovery.Enabled {
 				d.mu.Lock()
 				if d.lastError == d.discoveryWarning {
@@ -501,7 +511,7 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 			watchCtx, cancel := context.WithCancel(ctx)
 			watcherCancel = cancel
 			if err := discovery.WatchBeaconChanges(watchCtx, cfg, d.beaconRegistry, func() {
-				d.scheduleRefresh(RefreshTriggerBeaconChange)
+				d.scheduleRefresh(ctx, RefreshTriggerBeaconChange)
 			}); err != nil {
 				slog.Error("daemon: failed to start discovery beacon watcher", "error", err)
 				d.mu.Lock()
@@ -549,27 +559,22 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 			d.mu.Unlock()
 		}
 
-		lastFingerprint, _ = fingerprintFile(configPath)
-		initialized = true
-		applyWatcher()
-
+		var observed uint64
 		ticker := time.NewTicker(watchConfigPollInterval)
 		defer ticker.Stop()
-
 		for {
+			data, version, err := d.readConfigVersion(configPath, false)
+			if version != observed {
+				observed = version
+				if err != nil {
+					data = nil
+				}
+				applyWatcher(data)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				fingerprint, err := fingerprintFile(configPath)
-				if err != nil {
-					continue
-				}
-				if !initialized || fingerprint != lastFingerprint {
-					lastFingerprint = fingerprint
-					initialized = true
-					applyWatcher()
-				}
 			}
 		}
 	})
@@ -645,6 +650,16 @@ func (d *Daemon) WaitStopped(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+		return
+	}
+	d.pendingMu.Lock()
+	active := d.refreshDone
+	d.pendingMu.Unlock()
+	if active != nil {
+		select {
+		case <-active:
+		case <-ctx.Done():
+		}
 	}
 }
 
@@ -652,94 +667,82 @@ func (d *Daemon) Refresh(ctx context.Context) error {
 	return d.RefreshWithTrigger(ctx, RefreshTriggerManual)
 }
 
-func (d *Daemon) scheduleRefresh(trigger string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
-		defer cancel()
-		_ = d.RefreshWithTrigger(ctx, trigger)
-	}()
+// Claim the queue before launching work. A blocked collector cannot stall
+// configuration observation or cause a goroutine per pending hint.
+func (d *Daemon) scheduleRefresh(ctx context.Context, trigger string) {
+	requested := time.Now()
+	if ctx.Err() == nil && d.claimRefresh(trigger, requested) {
+		go d.drainRefreshes(ctx, trigger, requested)
+	}
 }
 
-func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
-	if !d.refreshing.CompareAndSwap(false, true) {
-		// Already refreshing, queue the trigger (coalescing triggers and measuring requestedAt)
-		d.pendingMu.Lock()
+func (d *Daemon) claimRefresh(trigger string, requested time.Time) bool {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	if d.refreshDone != nil {
 		if d.pendingTriggers == nil {
 			d.pendingTriggers = make(map[string]bool)
 		}
-		d.pendingTriggers[trigger] = true
+		for part := range strings.SplitSeq(trigger, ",") {
+			d.pendingTriggers[part] = true
+		}
 		if d.pendingRequestedAt.IsZero() {
-			d.pendingRequestedAt = time.Now()
+			d.pendingRequestedAt = requested
 		}
-		d.pendingMu.Unlock()
+		return false
+	}
+	d.refreshDone = make(chan struct{})
+	return true
+}
 
-		select {
-		case <-d.pendingRefresh:
-		default:
-		}
-		select {
-		case d.pendingRefresh <- "coalesced":
-		default:
-		}
+func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	requested := time.Now()
+	if !d.claimRefresh(trigger, requested) {
 		return nil
 	}
-
-	// We are the winner: record start time for latency fallback
-	startTime := time.Now()
-
-	// Do the refresh
 	err := d.doRefresh(ctx, trigger)
-
-	// After refresh, process pending triggers that came in while we were refreshing
-	var pendingTriggers map[string]bool
-	var pendingRequestedAt time.Time
-
-	d.pendingMu.Lock()
-	pendingTriggers = d.pendingTriggers
-	pendingRequestedAt = d.pendingRequestedAt
-	// Clear the pending triggers and reset the requestedAt for next cycle
-	d.pendingTriggers = make(map[string]bool)
-	d.pendingRequestedAt = time.Time{}
-	if !pendingRequestedAt.IsZero() {
-		d.activeRequestedAt = pendingRequestedAt
-	} else {
-		d.activeRequestedAt = startTime
+	if next, queued, lifetime := d.takePending(requested); next != "" {
+		go d.drainRefreshes(lifetime, next, queued)
 	}
-	d.pendingMu.Unlock()
-
-	defer func() {
-		d.refreshing.Store(false)
-
-		var nextTrigger string
-		if len(pendingTriggers) > 0 {
-			var keys []string
-			for k := range pendingTriggers {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			nextTrigger = strings.Join(keys, ",")
-		}
-
-		select {
-		case <-d.pendingRefresh:
-		default:
-		}
-
-		if nextTrigger != "" {
-			d.scheduleRefresh(nextTrigger)
-		}
-	}()
-
-	// Latency measurement
-	now := time.Now()
-	d.pendingMu.Lock()
-	latency := now.Sub(d.activeRequestedAt)
-	if latency > d.maxRefreshLatency {
-		d.maxRefreshLatency = latency
-	}
-	d.pendingMu.Unlock()
-
 	return err
+}
+
+// takePending transfers ownership directly to the next batch or goes idle.
+// A caller joining after this decision either sees an owner or becomes one.
+func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Context) {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	d.maxRefreshLatency = max(d.maxRefreshLatency, time.Since(requested))
+	if len(d.pendingTriggers) == 0 {
+		close(d.refreshDone)
+		d.refreshDone = nil
+		return "", time.Time{}, nil
+	}
+	keys := make([]string, 0, len(d.pendingTriggers))
+	for key := range d.pendingTriggers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	queued := d.pendingRequestedAt
+	clear(d.pendingTriggers)
+	d.pendingRequestedAt = time.Time{}
+	// A stopped watcher does not own the lifetime of unrelated requests
+	// that arrived while its collector was running.
+	return strings.Join(keys, ","), queued, d.refreshLifetime
+}
+
+func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requested time.Time) {
+	for trigger != "" {
+		ctx, cancel := context.WithTimeout(parent, runtimeRefreshTimeout)
+		if ctx.Err() == nil {
+			_ = d.doRefresh(ctx, trigger)
+		}
+		cancel()
+		trigger, requested, parent = d.takePending(requested)
+	}
 }
 
 func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
@@ -749,28 +752,31 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	})
 
 	start := time.Now()
-	d.mu.RLock()
+	d.publishMu.Lock()
 	generation := d.snapshotGeneration
-	d.mu.RUnlock()
+	d.publishMu.Unlock()
 	snap, err := d.collector(ctx)
 	now := time.Now().UTC()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && snap == nil {
+		err = errors.New("collector returned no snapshot")
+	}
 
 	var st *state.ClusterState
 	var stateWarning error
 	var admission *models.PublicationAdmission
-	if err == nil {
-		if d.ledger != nil {
-			loadErr := d.ledger.Load()
-			d.mu.Lock()
-			d.ledgerUnavailable = loadErr != nil
-			d.mu.Unlock()
-			if loadErr != nil {
-				err = fmt.Errorf("load reservation ledger: %w", loadErr)
-				slog.Error("failed to reload reservation ledger during refresh", "error", err)
-			} else if snap != nil {
-				d.ledger.SetNodeLimits(snap.Nodes)
-				admission = publicationAdmission(snap)
-			}
+	var ledgerEntries []reservation.Entry
+	loaded := err == nil && d.ledger != nil
+	var loadErr error
+	if loaded {
+		loadErr = d.ledger.Load()
+		if loadErr != nil {
+			err = fmt.Errorf("load reservation ledger: %w", loadErr)
+		} else {
+			admission = publicationAdmission(snap)
+			ledgerEntries = d.ledger.Entries()
 		}
 	}
 	if err == nil {
@@ -790,40 +796,91 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			}
 		}
 		if stateWarning != nil && st == nil {
-			d.mu.Lock()
-			d.nextRefreshAt = now.Add(d.interval)
-			d.lastTrigger = trigger
-			if trigger == RefreshTriggerConfigChange {
-				d.lastConfigAt = now
-			}
-			d.lastError = stateWarning.Error()
-			d.refreshCount++
-			d.lastRefreshDuration = time.Since(start)
-			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return stateWarning
+			err = stateWarning
 		}
 	}
 
-	d.mu.Lock()
+	if err == nil {
+		snap = snapshotview.Clone(snap)
+		envelope, buildErr := publication.Build(publication.SourceDaemonCache, now, snap, ledgerEntries, loaded, st, stateWarning)
+		if buildErr != nil {
+			err = buildErr
+		} else {
+			envelope.Ledger.Admission = admission
+			snap.Publication = envelope
+			snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)
+		}
+	}
 
+	d.publishMu.Lock()
+	if generation != d.snapshotGeneration {
+		// Count the completed attempt without changing the next generation's
+		// trigger, deadlines, error or reservation limits.
+		d.mu.Lock()
+		d.refreshCount++
+		d.publishMetadataLocked()
+		d.mu.Unlock()
+		d.publishMu.Unlock()
+		return errors.New("snapshot invalidated during refresh")
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	// Close admission while changing the published view. A canceled candidate
+	// leaves the previous limits intact, but a failed ledger read cannot.
+	if d.ledger != nil && (err == nil || loadErr != nil) {
+		d.ledger.SetNodeLimits(nil)
+	}
+	result := refreshResult{
+		trigger: trigger, start: start, collectedAt: now,
+		err: err, stateWarning: stateWarning, ledgerErr: loadErr,
+	}
+	snapCopy, err := d.publishRefresh(snap, result)
+	if err == nil && d.ledger != nil {
+		d.ledger.SetNodeLimits(snapCopy.Nodes)
+	}
+	d.publishMu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	slog.Debug("daemon: refresh ok", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "nodes", len(snapCopy.Nodes))
+	events.EmitToBuffer(events.NoopEmitter{}, events.EventDaemonRefreshPost, map[string]any{
+		events.PayloadKeyTrigger: trigger,
+		"nodes":                  len(snapCopy.Nodes),
+	})
+	d.dispatchSnapshotHooks(snapCopy, trigger)
+	return nil
+}
+
+type refreshResult struct {
+	trigger                      string
+	start, collectedAt           time.Time
+	err, stateWarning, ledgerErr error
+}
+
+// publishRefresh runs under publishMu after checking the collection generation.
+func (d *Daemon) publishRefresh(snap *models.ClusterSnapshot, result refreshResult) (*models.ClusterSnapshot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if result.ledgerErr != nil || result.err == nil {
+		d.ledgerUnavailable = result.ledgerErr != nil
+	}
+
+	now, trigger := result.collectedAt, result.trigger
 	d.nextRefreshAt = now.Add(d.interval)
 	d.lastTrigger = trigger
-	if trigger == RefreshTriggerConfigChange {
+	if slices.Contains(strings.Split(trigger, ","), RefreshTriggerConfigChange) {
 		d.lastConfigAt = now
 	}
 	d.refreshCount++
-	d.lastRefreshDuration = time.Since(start)
+	d.lastRefreshDuration = time.Since(result.start)
 
-	if err == nil && generation != d.snapshotGeneration {
-		err = errors.New("snapshot invalidated during refresh")
-	}
-	if err != nil {
+	if err := result.err; err != nil {
 		d.lastError = err.Error()
 		d.publishMetadataLocked()
-		d.mu.Unlock()
-		slog.Warn("daemon: refresh failed", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "error", err)
-		return err
+		slog.Warn("daemon: refresh failed", "trigger", trigger, "duration_ms", d.lastRefreshDuration.Milliseconds(), "error", err)
+		return nil, err
 	}
 
 	// Detect nodes that degraded since the last refresh (complete → error/unreachable).
@@ -845,22 +902,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	}
 	d.staleNodes = staleNodes
 
-	d.snapshot = snapshotview.Clone(snap)
-	var ledgerEntries []reservation.Entry
-	ledgerAvailable := d.ledger != nil
-	if ledgerAvailable {
-		ledgerEntries = d.ledger.Entries()
-	}
-	publicationEnvelope, publicationErr := publication.Build(publication.SourceDaemonCache, now, d.snapshot, ledgerEntries, ledgerAvailable, st, stateWarning)
-	if publicationErr != nil {
-		d.lastError = publicationErr.Error()
-		d.publishMetadataLocked()
-		d.mu.Unlock()
-		return publicationErr
-	}
-	publicationEnvelope.Ledger.Admission = admission
-	d.snapshot.Publication = publicationEnvelope
-	snapshotview.ApplyReservationEntries(d.snapshot, st, ledgerEntries, ledgerAvailable)
+	d.snapshot = snap
 
 	// Advisory snapshot collected event
 	events.EmitToBuffer(events.NoopEmitter{}, events.EventSnapshotCollected, map[string]any{
@@ -868,7 +910,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		"node_count":             len(snap.Nodes),
 	})
 
-	if stateWarning != nil {
+	if stateWarning := result.stateWarning; stateWarning != nil {
 		d.snapshot.Warnings = append(d.snapshot.Warnings, models.Warning{
 			Kind:    "state",
 			Message: stateWarning.Error(),
@@ -880,8 +922,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			d.collectedAt = now
 			d.snapshotPublished.Store(snapshotview.Clone(d.snapshot))
 			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return skillErr
+			return nil, skillErr
 		}
 		d.snapshot.Warnings = append(d.snapshot.Warnings, models.Warning{
 			Kind:    "skills",
@@ -911,21 +952,10 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		if err := d.writeSnapshotCache(snapshotPath, snapCopy); err != nil {
 			d.lastError = err.Error()
 			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return err
+			return nil, err
 		}
 	}
-	d.mu.Unlock()
-
-	// Emit advisory post-refresh event for external observers (MCP agents, hooks, etc.)
-	slog.Debug("daemon: refresh ok", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "nodes", len(snapCopy.Nodes))
-	events.EmitToBuffer(events.NoopEmitter{}, events.EventDaemonRefreshPost, map[string]any{
-		events.PayloadKeyTrigger: trigger,
-		"nodes":                  len(snapCopy.Nodes),
-	})
-
-	d.dispatchSnapshotHooks(snapCopy, trigger)
-	return nil
+	return snapCopy, nil
 }
 
 // AddOnSnapshotChanged registers a subscriber that will be invoked after each
@@ -1069,8 +1099,13 @@ func (d *Daemon) Snapshot() (*models.ClusterSnapshot, bool) {
 }
 
 func (d *Daemon) Invalidate() {
-	d.mu.Lock()
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
 	d.snapshotGeneration++
+	if d.ledger != nil {
+		d.ledger.SetNodeLimits(nil)
+	}
+	d.mu.Lock()
 	path := d.snapshotPath
 	d.snapshot = nil
 	d.collectedAt = time.Time{}
@@ -1197,9 +1232,9 @@ func CanReserve(snap *models.ClusterSnapshot, node string, mb int64) bool {
 	return execution.CanReserve(snap, node, mb)
 }
 
-func defaultCollector(registry *discovery.BeaconRegistry) Collector {
+func (d *Daemon) defaultCollector(registry *discovery.BeaconRegistry) Collector {
 	return func(ctx context.Context) (*models.ClusterSnapshot, error) {
-		cfg, err := config.Load(config.DefaultConfigPath())
+		cfg, err := d.loadConfig(config.DefaultConfigPath())
 		if err != nil {
 			return nil, err
 		}

@@ -313,23 +313,39 @@ func TestDiscoverPreservesHealthyNodesWhenOneTimesOut(t *testing.T) {
 	}
 }
 
+func TestDiscoveryHandshakeBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		node config.NodeConfig
+		want int
+	}{
+		{config.NodeConfig{}, 5},
+		{config.NodeConfig{TimeoutSec: 2}, 2},
+		{config.NodeConfig{TimeoutSec: 25}, 5},
+		{config.NodeConfig{TimeoutSec: 2, DialTimeoutSec: 15}, 15},
+	} {
+		if got := DialTimeoutSec(tc.node); got != tc.want {
+			t.Errorf("dial budget = %ds, want %ds", got, tc.want)
+		}
+	}
+}
+
 func TestDiscoveryCollectTimeoutHonorsExplicitOverrides(t *testing.T) {
 	// Explicit CollectTimeoutSec should be honored without being clamped to DefaultDiscoveryCollectTimeout (12s).
 	ncCustom := config.NodeConfig{CollectTimeoutSec: 25}
-	if got := discoveryCollectTimeout(ncCustom); got != 25*time.Second {
+	if got := CollectTimeout(ncCustom); got != 25*time.Second {
 		t.Fatalf("expected explicit CollectTimeoutSec 25s, got %v", got)
 	}
 
 	// Explicit shorter CollectTimeoutSec should also be honored.
 	ncShort := config.NodeConfig{CollectTimeoutSec: 3}
-	if got := discoveryCollectTimeout(ncShort); got != 3*time.Second {
+	if got := CollectTimeout(ncShort); got != 3*time.Second {
 		t.Fatalf("expected explicit CollectTimeoutSec 3s, got %v", got)
 	}
 
 	// Unconfigured node should fall back to DefaultDiscoveryCollectTimeout (12s),
 	// bounding the legacy EffectiveCollectTimeout() default of 45s.
 	ncDefault := config.NodeConfig{}
-	if got := discoveryCollectTimeout(ncDefault); got != DefaultDiscoveryCollectTimeout {
+	if got := CollectTimeout(ncDefault); got != DefaultDiscoveryCollectTimeout {
 		t.Fatalf("expected unconfigured node to fall back to %v, got %v", DefaultDiscoveryCollectTimeout, got)
 	}
 }
@@ -1143,6 +1159,49 @@ func TestBeaconSenderDeliversEverySend(t *testing.T) {
 			t.Fatalf("receive %d: got %q, %v; want %q", i, buf[:n], err, payload)
 		}
 	}
+}
+
+func TestDiscoveryKeepsConfiguredIdentitySeparateFromBeacons(t *testing.T) {
+	cfg := &config.Config{
+		Nodes:     []config.NodeConfig{{Name: "approved", Hostname: "approved.example", SSHUser: "operator"}},
+		Discovery: &config.DiscoveryConfig{Enabled: true},
+	}
+	candidates := []Beacon{
+		{Name: "approved", StableID: "claimed-local", Role: "worker", IP: "other.example"},
+		{Name: "extra", StableID: "extra-id", Role: "worker", IP: "extra.example"},
+	}
+	defer stubDiscoveryIsLocalConfig(t, func(nc config.NodeConfig) bool {
+		return nc.StableID == "claimed-local"
+	})()
+	defer stubLocalDiscoveryCollector(t, func(name, _ string, _ map[string]string) facts.Collector {
+		t.Errorf("beacon redirected %s to local collection", name)
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) { return &models.NodeFacts{Name: name}, nil })
+	})()
+	defer stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
+		if nc.Name == "approved" && (nc.StableID != "" || nc.Hostname != "approved.example" || nc.SSHUser != "operator" || nc.Role != "") {
+			t.Errorf("beacon changed configured collector input: %+v", nc)
+		}
+		return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
+			return &models.NodeFacts{Name: nc.Name, Status: models.StatusComplete}, nil
+		})
+	})()
+	assertOrigin := func(nodes []models.NodeFacts) {
+		t.Helper()
+		if len(nodes) != 2 || nodes[0].Name != "approved" || nodes[0].Epistemic.VerifiedBy != models.VerifiedByConfig ||
+			nodes[1].Name != "extra" || nodes[1].Epistemic.VerifiedBy != models.VerifiedByMesh {
+			t.Errorf("beacon role changed configuration attribution: %+v", nodes)
+		}
+	}
+	assertOrigin(DiscoverSeeded(t.Context(), cfg, []config.NodeConfig{beaconNodeConfig(candidates[0]), beaconNodeConfig(candidates[1])}))
+	defer stubDiscoveryStartUDP(t, func(_ context.Context, _ *config.Config, nodes map[string]config.NodeConfig, mu *sync.Mutex) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, b := range candidates {
+			mergeBeaconNode(nodes, b)
+		}
+	})()
+	defer stubDiscoveryBeaconWait(t, func(context.Context, time.Duration) bool { return true })()
+	assertOrigin(Discover(t.Context(), cfg))
 }
 
 func TestDiscoveryPreservesConflictingNameClaimsForAdmission(t *testing.T) {

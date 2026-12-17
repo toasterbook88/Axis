@@ -90,7 +90,7 @@ func (l *Ledger) ReserveManagedAt(ctx context.Context, store *ManagedLedger, cla
 	entry := Entry{ID: claim.Owner.ReservationID(), Node: claim.Node, TargetStableID: claim.TargetStableID,
 		OwnerExecID: claim.Owner.OperationID, OwnerSurface: "managed-deployment", RAMMB: claim.RAMMB, VRAMMB: claim.VRAMMB,
 		Managed: ManagedHold{Owner: claim.Owner, DeviceFingerprint: claim.DeviceFingerprint}}
-	return l.reserve(ctx, store.path, entry, claim.DispatchBefore, store, func(ctx context.Context) (ManagedObservation, error) {
+	return l.reserve(ctx, store.path, entry, grantWindow{before: claim.DispatchBefore}, store, func(ctx context.Context) (ManagedObservation, error) {
 		return authority.AdmissionForClaim(ctx, store.path, claim)
 	})
 }

@@ -72,11 +72,9 @@ func runServeCommand(out io.Writer, addr string, refreshInterval time.Duration, 
 	d.WatchSkills(ctx, skills.Path())
 	d.WatchDiscovery(ctx, config.DefaultConfigPath())
 
-	// Start mesh (side-by-side with discovery) if enabled
-	cfg, _ := config.Load(config.DefaultConfigPath())
-	if cfg == nil || cfg.IsMeshEnabled() {
-		d.WatchMesh(ctx)
-	}
+	// The daemon owns the startup decision and all subsequent observations.
+	// WatchMesh is a no-op when construction left the listener disabled.
+	d.WatchMesh(ctx)
 
 	protocol := "http"
 	if auth.IsUnixAddr(addr) {

@@ -2,6 +2,7 @@ package axismcp
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +10,69 @@ import (
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/state"
 )
+
+func TestSessionCacheRejectsLateFill(t *testing.T) {
+	for _, mode := range []string{"snapshot", "placement"} {
+		t.Run(mode, func(t *testing.T) {
+			started, resume := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			restore := stubCachedSnapshotFetcher(t, func(ctx context.Context, _ string) (*models.ClusterSnapshot, string, error) {
+				id := "new"
+				if calls.Add(1) == 1 {
+					id = "old"
+					close(started)
+					select {
+					case <-resume:
+					case <-ctx.Done():
+						return nil, "", ctx.Err()
+					}
+				}
+				return &models.ClusterSnapshot{Nodes: []models.NodeFacts{{Name: id, Identity: &models.NodeIdentity{StableID: id}}}}, "cache", nil
+			})
+			defer restore()
+			defer stubMCPStateLoader(t, func() (*state.ClusterState, error) { return &state.ClusterState{}, nil })()
+			c := NewSessionCache(time.Minute, true, "stub")
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			read := func(placement bool) (*models.ClusterSnapshot, error) {
+				if placement {
+					s, _, err := c.GetPlacementInputs(ctx, "session")
+					return s, err
+				}
+				return c.GetSnapshot(ctx, "session")
+			}
+			late := make(chan *models.ClusterSnapshot, 1)
+			go func() {
+				s, _ := read(mode == "placement")
+				late <- s
+			}()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("first request did not start")
+			}
+			if mode == "placement" {
+				c.Invalidate("session")
+			} else {
+				c.InvalidateAll()
+			}
+			next, err := read(mode != "placement")
+			close(resume)
+			if got := <-late; got != nil && got.Nodes[0].Name == "old" {
+				t.Error("returned invalidated result to caller")
+			}
+			if err != nil || next.Nodes[0].Name != "new" {
+				t.Fatalf("successor unavailable: %v", err)
+			}
+			next.Nodes[0].Name = "changed"
+			next.Nodes[0].Identity.StableID = "changed"
+			got, err := read(mode != "placement")
+			if err != nil || got.Nodes[0].Name != "new" || got.Nodes[0].Identity.StableID != "new" || calls.Load() != 2 {
+				t.Fatalf("successor overwritten or reloaded: snapshot=%+v calls=%d err=%v", got, calls.Load(), err)
+			}
+		})
+	}
+}
 
 func TestSessionCacheSnapshotCachingAndTTL(t *testing.T) {
 	fetchCount := 0

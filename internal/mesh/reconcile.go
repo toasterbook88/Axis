@@ -17,6 +17,8 @@ type ReconcileCounts struct {
 func (m *Mesh) ReconcileSeeds(seeds []Peer) (ReconcileCounts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.routeEpoch++
+	m.suspended = true
 	keys := make(map[string]bool, len(seeds))
 	names := make(map[string]bool, len(seeds))
 	for _, p := range seeds {
@@ -65,5 +67,6 @@ func (m *Mesh) ReconcileSeeds(seeds []Peer) (ReconcileCounts, error) {
 		}
 	}
 	m.peers = next
+	m.suspended = false
 	return counts, nil
 }

@@ -40,20 +40,25 @@ var newLocalDiscoveryCollector = func(name, role string, labels map[string]strin
 }
 var newRemoteDiscoveryCollector = func(nc config.NodeConfig) facts.Collector {
 	spec := nc.SSHDialSpec()
-	dialTimeoutSec := spec.DialTimeoutSec
-	if nc.DialTimeoutSec > 0 {
-		dialTimeoutSec = nc.DialTimeoutSec
-	} else if dialTimeoutSec <= 0 || dialTimeoutSec > DefaultDiscoveryDialTimeoutSec {
-		dialTimeoutSec = DefaultDiscoveryDialTimeoutSec
-	}
 	// SSHDialSpec.Host is PrimaryHostname() (endpoints first, else Hostname).
-	exec := transport.NewSSHExecutorFromDial(spec.Host, spec.Port, spec.User, dialTimeoutSec, spec.Fallbacks)
+	exec := transport.NewSSHExecutorFromDial(spec.Host, spec.Port, spec.User, DialTimeoutSec(nc), spec.Fallbacks)
 	rc := facts.NewRemoteCollector(nc.Name, nc.Role, spec.Host, exec)
 	rc.Labels = nc.Labels
 	return rc
 }
 
-func discoveryCollectTimeout(nc config.NodeConfig) time.Duration {
+// DialTimeoutSec is the discovery handshake budget per SSH attempt.
+// An explicit dial timeout overrides the cap on legacy and default values.
+func DialTimeoutSec(nc config.NodeConfig) int {
+	if nc.DialTimeoutSec > 0 {
+		return nc.DialTimeoutSec
+	}
+	return min(nc.EffectiveDialTimeout(), DefaultDiscoveryDialTimeoutSec)
+}
+
+// CollectTimeout is the per-node discovery budget, subject to the
+// remaining deadline of the overall refresh.
+func CollectTimeout(nc config.NodeConfig) time.Duration {
 	if nc.CollectTimeoutSec > 0 {
 		return time.Duration(nc.CollectTimeoutSec) * time.Second
 	}
@@ -152,9 +157,12 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 		seededCount = len(cfg.Nodes)
 	}
 
-	// Prefill with static config
+	// Record the origin before adding any hints. An advertised role or
+	// identity does not make a beacon part of the configured roster.
+	configured := make(map[string]bool, seededCount)
 	for _, n := range cfg.Nodes {
 		discovered[n.Name] = n
+		configured[n.Name] = true
 	}
 	for _, n := range seeded {
 		mergeDiscoveredNode(discovered, n)
@@ -198,6 +206,10 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for i, node := range finalNodes {
+		verifiedBy := models.VerifiedByMesh
+		if configured[node.Name] {
+			verifiedBy = models.VerifiedByConfig
+		}
 		wg.Add(1)
 		select {
 		case sem <- struct{}{}:
@@ -212,7 +224,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 				CollectedAt:           time.Now().UTC(),
 				Epistemic: &models.EpistemicState{
 					Source:     models.SourceLiveProbe,
-					VerifiedBy: models.VerifiedByConfig,
+					VerifiedBy: verifiedBy,
 					Degraded:   true,
 				},
 			}
@@ -224,7 +236,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 
 			// Collect budget covers full remote fact gather (bundle or multi-probe).
 			// Dial timeout is applied inside the SSH executor handshake.
-			nodeCtx, cancel := context.WithTimeout(ctx, discoveryCollectTimeout(nc))
+			nodeCtx, cancel := context.WithTimeout(ctx, CollectTimeout(nc))
 			defer cancel()
 
 			var collector facts.Collector
@@ -262,19 +274,6 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 
 			// Assign Epistemic identity
 			if nf.Epistemic == nil {
-				verifiedBy := models.VerifiedByMesh
-				// If a node has a Role or was defined statically in config, it's configured
-				if nc.Role != "" {
-					verifiedBy = models.VerifiedByConfig
-				} else if cfg != nil {
-					for _, c := range cfg.Nodes {
-						if c.Name == nc.Name {
-							verifiedBy = models.VerifiedByConfig
-							break
-						}
-					}
-				}
-
 				nf.Epistemic = &models.EpistemicState{
 					Source:     models.SourceLiveProbe,
 					VerifiedBy: verifiedBy,
