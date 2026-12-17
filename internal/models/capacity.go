@@ -3,6 +3,7 @@ package models
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 func (n NodeFacts) ObservedStableID() string {
@@ -23,6 +24,22 @@ func (n NodeFacts) ObservesIdentity() bool {
 // CapacityEligible applies after CapacityView checks the full observation set.
 func (n NodeFacts) CapacityEligible() bool {
 	return n.Status == StatusComplete && n.Resources != nil && n.CapacityConflict == ""
+}
+
+// maxCapacityConflictLen bounds a persisted exclusion reason. Producers write
+// short fixed strings; a cached or daemon snapshot read back is not trusted
+// to, so readers cap it before it reaches warnings or output.
+const maxCapacityConflictLen = 128
+
+func boundCapacityConflict(reason string) string {
+	if len(reason) <= maxCapacityConflictLen {
+		return reason
+	}
+	cut := maxCapacityConflictLen
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
 }
 
 // CapacityView checks names and observed identities independently. Count even
@@ -49,7 +66,7 @@ func CapacityView(nodes []NodeFacts) []NodeFacts {
 		name := strings.ToLower(strings.TrimSpace(n.Name))
 		id := n.ObservedStableID()
 		claim, claimed := claims[name]
-		reason := n.CapacityConflict
+		reason := boundCapacityConflict(n.CapacityConflict)
 		switch {
 		case reason != "":
 		case name == "" || names[name] > 1:
