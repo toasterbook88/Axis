@@ -1,3 +1,23 @@
+## v0.33.1 (2026-12-17)
+
+### Fixes
+
+* `axis model evict <target> --gpu N` now requires both the target and GPU to
+  match. Without `--node`, eviction requires one identifiable local node.
+  Conflicting identity evidence stops local execution. Specify a peer with
+  `--node` to evict there (#741).
+* Agent file reads use the available context and share it across a batch.
+  Use `start_line` and `max_lines` to request a page. The tool reports where
+  to continue or when it reaches the end of the file. A page can skip up
+  to 1 MiB of input (#740).
+* `axis agent -p` now reports `needs_input` when a synchronous sub-agent
+  refuses a request outside its allowed scope (#737).
+
+### Maintenance
+
+* Updated Go dependencies and modernized Go code (#738, #739).
+* Updated the installation and security guidance for v0.33.0 (#736).
+
 ## v0.33.0 (2026-12-12)
 
 ### Features
