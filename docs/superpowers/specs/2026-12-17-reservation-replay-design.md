@@ -131,3 +131,88 @@ Verdict: approve-with-changes
 2. Specify snapshot-first replay coverage too. Fixed in aeb19691.
 
 Note: Static review of admission, rollback, HTTP, MCP and existing test fixtures.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer A
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: b0404b8ba4c251de318eecc7f35bf2dd9bc494cf
+Date: 2026-12-17
+Verdict: revise
+
+1. Missing heartbeat data revived an inactive issuer record. Fixed in 2318d090.
+2. Reversed clocks allowed a refused heartbeat to renew stale work. Fixed in 2318d090.
+3. Hard expiry disagreed across summaries and status at equality. Fixed in 2318d090.
+4. Invalid Unicode could change the accepted physical ID. Fixed in 2318d090.
+5. Document permanent history and local recovery limits. Fixed in 60944cd4 and 2318d090.
+
+Questions:
+- Should URL delimiters and percent escapes be allowed in IDs? Verified: the reviewer demonstrated a wrong-target raw DELETE. Those IDs are refused in 2318d090.
+
+Note: Reviewed the full diff, ran focused race tests and reproduced malformed record, Unicode, path, expiry and clock cases in a local clone.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer B
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: b0404b8ba4c251de318eecc7f35bf2dd9bc494cf
+Date: 2026-12-17
+Verdict: revise
+
+1. Validate timestamps and reserved ID shapes in issuer records. Fixed in 2318d090.
+2. Preserve observed lease and preparation expiry across reversed clocks. Fixed in 2318d090.
+3. Reject ambiguous paths and lossy identity decoding. Fixed in 2318d090.
+4. Return a distinct reconciliation outcome for uncertain persistence or inquiry. Fixed in 2318d090.
+
+Note: Independent clone review with scoped normal and race tests and custom failing fixtures for all four issues.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer C
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: 2318d090fb277374ddcd00c7bf337f11c949a345
+Date: 2026-12-17
+Verdict: revise
+
+1. Reject grants and images with hard expiry preceding the last heartbeat. Fixed in 9975394f.
+2. Check the preparation size again after assigning the physical ID and target. Fixed in 9975394f.
+
+Note: Reviewed the full diff, ran focused API and reservation tests, and reproduced both findings with additional local probes.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer D
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: 2318d090fb277374ddcd00c7bf337f11c949a345
+Date: 2026-12-17
+Verdict: revise
+
+1. Retain the observed time floor per generation on reopening in one process. Fixed in 9975394f.
+2. Reject reversed hard expiry in active records and admission. Fixed in 9975394f.
+3. Reject malformed IDs and invalid durations before applying MCP defaults. Fixed in 9975394f.
+
+Note: Ran local reservation, MCP and API tests plus separate reopen, malformed timestamp, and MCP argument probes.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer E
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: 9975394f99fcc55868ae6f511dce7b628a21cade
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Summaries could report capacity from a future observation during clock reversal. Fixed in b3ee2ce8.
+
+Note: Static review of the full diff. A new regression test showed positive capacity before the fix and zero capacity with the original charge afterwards.
+
+Kind: diff
+Reviewer: Fresh-context diff reviewer F
+Model: OpenAI GPT
+Base: b345be7a413a7b19bba3a5058b262141a4224896
+Head: 9975394f99fcc55868ae6f511dce7b628a21cade
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Isolate two fixtures from inherited storage paths. Fixed in b3ee2ce8.
+
+Note: Static source review. Follow-up race tests ran three times with a separate inherited test directory that remained empty.
