@@ -39,6 +39,11 @@ func boundCapacityConflict(reason string) string {
 	for cut > 0 && !utf8.RuneStart(reason[cut]) {
 		cut--
 	}
+	if cut == 0 {
+		// No rune starts in range, so no prefix is valid text. The row
+		// still conflicts; say so without echoing the bytes.
+		return "invalid conflict reason"
+	}
 	return reason[:cut]
 }
 
@@ -153,6 +158,10 @@ func (s *ClusterSnapshot) RecheckCapacity() {
 	}
 	s.Nodes = CapacityView(s.Nodes)
 	RestrictReservationTargets(s.Nodes, s.ReservationTargets)
+	// Every identity_conflict warning derives from a row's reason. Rebuild
+	// them from the rechecked rows so a persisted copy can neither carry an
+	// unbounded reason nor outlive the conflict it reported.
+	s.Warnings = slices.DeleteFunc(slices.Clone(s.Warnings), func(w Warning) bool { return w.Kind == "identity_conflict" })
 	var total, free, reservable, allocatable int64
 	restricted := false
 	for _, n := range s.Nodes {
