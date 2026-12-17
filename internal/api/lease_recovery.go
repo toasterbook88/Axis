@@ -107,7 +107,7 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 		if c.ledger.IssuerFingerprint() != i.Issuer {
 			return unknown, reservation.ErrReconcile
 		}
-		if code == 0 { // Lost status request or reply.
+		if code == 0 && len(body) == 0 { // A body without a status code is malformed, not lost.
 			continue
 		}
 		got, err := i.classify(code, body)

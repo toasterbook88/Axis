@@ -14,7 +14,11 @@ import (
 )
 
 func TestGrantPilotTransport(t *testing.T) {
-	for _, mode := range []string{"first_committed", "second_request", "second_reply", "second_conflict", "poll_limits", "status_200", "status_409", "in_progress", "no_opt_in", "disabled", "nil_gate", "mixed_body", "mixed_code", "other_error"} {
+	for _, mode := range []string{
+		"first_committed", "second_request", "second_reply", "second_conflict",
+		"poll_limits", "status_200", "status_409", "status_mixed", "in_progress",
+		"no_opt_in", "disabled", "nil_gate", "mixed_body", "mixed_code", "other_error",
+	} {
 		t.Run(mode, func(t *testing.T) { checkPilotDelivery(t, mode) })
 	}
 }
@@ -52,6 +56,10 @@ func checkPilotDelivery(t *testing.T, mode string) {
 				return 200, []byte(`{"state":"reconciliation_required"}`)
 			case "status_409":
 				return 409, []byte(`{"state":"reconciliation_required"}`)
+			case "status_mixed":
+				if polls == 1 {
+					return 0, []byte(`{"state":"reconciliation_required"}`)
+				}
 			case "in_progress":
 				return 200, []byte(`{"state":"in_progress"}`)
 			}
@@ -131,7 +139,7 @@ func checkPilotDelivery(t *testing.T, mode string) {
 		}
 	case "first_committed":
 		charges, state = 1, "active"
-	case "status_200", "status_409", "in_progress":
+	case "status_200", "status_409", "status_mixed", "in_progress":
 		state = "reconciliation_required"
 		if mode == "in_progress" {
 			wantPolls = pollLimit
