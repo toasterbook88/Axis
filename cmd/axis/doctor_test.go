@@ -84,6 +84,14 @@ func TestDoctorUsesAuthenticatedSSHCheck(t *testing.T) {
 	if seen[1].EffectiveTimeout() != 25 {
 		t.Fatalf("beta timeout = %d, want 25", seen[1].EffectiveTimeout())
 	}
+	for _, want := range []string{
+		"configured dial 10s / collect 45s, discovery dial 5s per attempt / collect 12s",
+		"configured dial 25s / collect 45s, discovery dial 5s per attempt / collect 12s",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("missing effective timeouts %q", want)
+		}
+	}
 	if !strings.Contains(stdout, "connected to 10.0.0.1:22") {
 		t.Fatalf("expected alpha success in output, got %q", stdout)
 	}

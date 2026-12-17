@@ -313,23 +313,39 @@ func TestDiscoverPreservesHealthyNodesWhenOneTimesOut(t *testing.T) {
 	}
 }
 
+func TestDiscoveryHandshakeBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		node config.NodeConfig
+		want int
+	}{
+		{config.NodeConfig{}, 5},
+		{config.NodeConfig{TimeoutSec: 2}, 2},
+		{config.NodeConfig{TimeoutSec: 25}, 5},
+		{config.NodeConfig{TimeoutSec: 2, DialTimeoutSec: 15}, 15},
+	} {
+		if got := DialTimeoutSec(tc.node); got != tc.want {
+			t.Errorf("dial budget = %ds, want %ds", got, tc.want)
+		}
+	}
+}
+
 func TestDiscoveryCollectTimeoutHonorsExplicitOverrides(t *testing.T) {
 	// Explicit CollectTimeoutSec should be honored without being clamped to DefaultDiscoveryCollectTimeout (12s).
 	ncCustom := config.NodeConfig{CollectTimeoutSec: 25}
-	if got := discoveryCollectTimeout(ncCustom); got != 25*time.Second {
+	if got := CollectTimeout(ncCustom); got != 25*time.Second {
 		t.Fatalf("expected explicit CollectTimeoutSec 25s, got %v", got)
 	}
 
 	// Explicit shorter CollectTimeoutSec should also be honored.
 	ncShort := config.NodeConfig{CollectTimeoutSec: 3}
-	if got := discoveryCollectTimeout(ncShort); got != 3*time.Second {
+	if got := CollectTimeout(ncShort); got != 3*time.Second {
 		t.Fatalf("expected explicit CollectTimeoutSec 3s, got %v", got)
 	}
 
 	// Unconfigured node should fall back to DefaultDiscoveryCollectTimeout (12s),
 	// bounding the legacy EffectiveCollectTimeout() default of 45s.
 	ncDefault := config.NodeConfig{}
-	if got := discoveryCollectTimeout(ncDefault); got != DefaultDiscoveryCollectTimeout {
+	if got := CollectTimeout(ncDefault); got != DefaultDiscoveryCollectTimeout {
 		t.Fatalf("expected unconfigured node to fall back to %v, got %v", DefaultDiscoveryCollectTimeout, got)
 	}
 }
