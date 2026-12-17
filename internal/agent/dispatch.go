@@ -69,9 +69,10 @@ func formatToolResultSummary(toolName, result string) string {
 	case "axis_terminal_read":
 		return "axis_terminal_read: read pane evidence"
 	case "read_file":
-		// Never echo a label from file content into the operator's terminal.
+		// A complete file can start with the same label as a page.
+		// Report only the byte count when the two are indistinguishable.
 		if strings.HasPrefix(result, "[read_file: ") {
-			return fmt.Sprintf("read_file: excerpt (%d bytes)", len(result))
+			return fmt.Sprintf("read_file: returned %d bytes", len(result))
 		}
 		lines := strings.Count(result, "\n")
 		if result != "" && !strings.HasSuffix(result, "\n") {

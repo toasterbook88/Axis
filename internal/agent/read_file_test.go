@@ -84,7 +84,7 @@ func TestReadFileWindow(t *testing.T) {
 					t.Fatalf("read %d bytes", len(body))
 				}
 				summary := a.completedToolSummary(call, result)
-				if !strings.Contains(summary, "excerpt") || strings.Contains(summary, "xxx") {
+				if summary != fmt.Sprintf("read_file: returned %d bytes", len(result)) {
 					t.Fatalf("unsafe or misleading summary: %q", summary)
 				}
 			}
@@ -246,6 +246,42 @@ func TestFilePageContinuation(t *testing.T) {
 			} else if !strings.HasSuffix(label, fmt.Sprintf("next start_line=%d]", start)) {
 				t.Fatalf("wrong continuation: %s", label)
 			}
+		}
+	}
+}
+
+func TestFileRangeFitsThroughEOF(t *testing.T) {
+	// The next-line hint is longer than the EOF label. Count the final
+	// label before deciding whether an otherwise complete page fits.
+	for _, limit := range []int{128, 2048, 32000} {
+		tail := strings.Repeat("x", limit-35) + "\ny\n"
+		start := 2
+		got, err := readFilePage(t.Context(), strings.NewReader("a\n"+tail), readFileArgs{StartLine: &start}, limit)
+		if err != nil || got != "[read_file: lines 2-3, EOF]\n"+tail {
+			t.Errorf("limit %d: got %.56q, %v", limit, got, err)
+		}
+	}
+}
+
+func TestReadFileLabelInSource(t *testing.T) {
+	a := newRoundAgent(t, 32768, AutonomyDefault, &budgetBackend{}, io.Discard)
+	const text = "[read_file: lines 1-5, next start_line=6]\nfull file\n"
+	if err := os.WriteFile("sample", []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []chat.ToolCall{
+		toolCall("a", "read_file", `{"path":"sample"}`),
+		toolCall("b", "tool_call", `{"name":"read_file","arguments":{"path":"sample"}}`),
+	} {
+		if call.Function.Name == "tool_call" {
+			a.tools.SetEagerTools([]string{"axis_status"})
+		}
+		got, err := a.dispatchToolCall(t.Context(), call)
+		if err != nil || got != text {
+			t.Fatalf("file content changed: %q, %v", got, err)
+		}
+		if summary := a.completedToolSummary(call, got); summary != fmt.Sprintf("read_file: returned %d bytes", len(text)) {
+			t.Errorf("misreported complete file: %s", summary)
 		}
 	}
 }

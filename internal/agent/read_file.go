@@ -107,14 +107,20 @@ func readFilePage(ctx context.Context, f io.Reader, args readFileArgs, limit int
 func fileExcerpt(raw []byte, offset, start int, maxLines *int, limit int) string {
 	// Replace each invalid byte as the conversation would on append.
 	asText := func(data []byte) string { return strings.Map(func(r rune) rune { return r }, string(data)) }
-	if start == 1 && len(raw) <= limit {
+	// The entire suffix may fit with the short EOF label even when
+	// the first line and a longer continuation hint would overflow.
+	if len(raw) <= limit {
 		lines := bytes.Count(raw, []byte{'\n'})
 		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
 			lines++
 		}
 		if maxLines == nil || lines <= *maxLines {
-			if text := asText(raw); len(text) <= limit {
-				return text
+			label := ""
+			if start > 1 {
+				label = filePageLabel(start, start+lines-1, offset, false)
+			}
+			if text := asText(raw); len(label)+len(text) <= limit {
+				return label + text
 			}
 		}
 	}
