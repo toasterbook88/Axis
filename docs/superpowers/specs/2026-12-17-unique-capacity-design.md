@@ -14,11 +14,17 @@ that answers is useful diagnostic evidence even when it cannot support a grant.
   Keep the existing preference for configured observations over learned aliases.
   Detect conflicting name claims before dropping aliases. A matching learned
   duplicate must neither add capacity nor disqualify the configured owner.
+  Without a configured owner retain conflicting learned observations and
+  exclude all claimants, regardless of input order.
 - Use one shared classification over the full retained set before any candidate
   filtering. Compare trimmed, case-folded names and observed stable IDs. Block
   every member of a duplicate name or stable ID, including partial claimants.
   Check configured pins against observations and retain contradictory name
   claims, including those seen before deduplication. A pin is never observation.
+  A complete row missing its configured identity is ineligible. Also withhold
+  capacity when an unresolved claim for that same name survives discovery,
+  even if it came from a hint. Neither case upgrades the hint to an identity.
+  A legacy row without any such claim retains its ordinary name-based behavior.
   An ambiguous name must not hide a second conflict on the same physical ID.
 - Persist a bounded exclusion reason on affected node facts so a serialized
   snapshot or a filtered subset cannot silently restore eligibility. Degrade the
@@ -40,6 +46,8 @@ that answers is useful diagnostic evidence even when it cannot support a grant.
   proven target or retain it by original name otherwise. Count each charge once
   in the aggregate even for repeated, missing or resource-less rows. Preserve
   existing parent adjustments, managed refusals and normal release behavior.
+  Use this same attribution for ledger summaries, available RAM and both
+  admission budgets when a name is reused and when its former owner returns.
 
 ## Non-goals
 
@@ -70,8 +78,24 @@ with no throughput claim.
 Exercise both input orders, normalized collisions, partial and mismatched pins,
 a conflict hidden by alias removal, multiple endpoints, independent healthy
 capacity and recovery. Check snapshot warnings, counts and targets, serialized
-and filtered views, HTTP totals, placement and explanations, ordinary and managed
+and filtered views, CLI and HTTP device totals, placement and explanations, ordinary and managed
 refusals, historical charges and isolated ledger state. Run Go tests with
 isolated homes, focused race tests and repository checks. Use synthetic fixtures.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: dd1cb6b2097e03b5f9e37d50741f4e4084647b55
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Clarify learned-only conflicts in both orders.
+2. Test original-name charge fallback at admission and after recovery.
+3. Include CLI device totals alongside HTTP.
+
+Note: The reviewer reproduced the collisions, lost charge and excess devices
+in a disposable clone. The author reran those probes. The missing-identity
+question is resolved above for pins, unresolved hints and legacy rows.
