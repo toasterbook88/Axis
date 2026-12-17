@@ -65,6 +65,22 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 	// A sync or the final issuer read can outlive the original decision.
 	// Retain its spent slot and record why the suggestion was suppressed.
 	verifyErr := c.verify(ctx, i.Issuer, i.Pair)
+	if verifyErr != nil {
+		if charge, ok := c.visibleCharge(i); ok {
+			charge.Polls = got.Polls
+			if path == filepath.Join(dir, "suggestion.json") {
+				if err := c.saveDecision(path, charge, false); err != nil {
+					charge.Reason = "shadow_write_failed"
+					return charge, err
+				}
+			}
+			if err := c.saveDecision(filepath.Join(dir, "stop.json"), charge, false); err != nil {
+				charge.Reason = "shadow_write_failed"
+				return charge, err
+			}
+			return charge, nil
+		}
+	}
 	intentErr := c.confirm(i)
 	err := ctx.Err()
 	switch {

@@ -80,6 +80,25 @@ func (c *LocalLeaseClient) observe(ctx context.Context, i leaseIntent, w leaseWi
 	return got, errors.Join(pollErr, writeErr)
 }
 
+// visibleCharge reports a committed lease for this pair. Verification
+// rejects that state; the caller still has to show the charge and must
+// not send another grant.
+func (c *LocalLeaseClient) visibleCharge(i leaseIntent) (LeaseObservation, bool) {
+	if c.ledger == nil {
+		return LeaseObservation{}, false
+	}
+	now := time.Now()
+	for _, entry := range c.ledger.Entries() {
+		if !i.matches(&entry) {
+			continue
+		}
+		found := entry
+		state := string(found.ClassifyLiveness(now, reservation.DefaultLimits()))
+		return LeaseObservation{State: state, Entry: &found, Reason: state}, true
+	}
+	return LeaseObservation{}, false
+}
+
 func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObservation, error) {
 	status := i.action("status")
 	unknown := unknownLease()
@@ -120,6 +139,10 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 		}
 		if got.State == "prepared" {
 			if err := c.verify(ctx, i.Issuer, i.Pair); err != nil {
+				if charge, ok := c.visibleCharge(i); ok {
+					charge.Polls = unknown.Polls
+					return charge, nil
+				}
 				unknown.Reason = "issuer_unqualified"
 				return unknown, err
 			}

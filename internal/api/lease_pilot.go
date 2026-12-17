@@ -80,6 +80,10 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 		return blocked("intent_unavailable", err)
 	}
 	if err := c.verify(ctx, i.Issuer, i.Pair); err != nil {
+		if charge, ok := c.visibleCharge(i); ok {
+			charge.Polls = got.Polls
+			return charge, false, nil
+		}
 		return blocked("issuer_unqualified", err)
 	}
 	data := i.action("grant")

@@ -1051,8 +1051,14 @@ func (d *Daemon) publishRefresh(ctx context.Context, snap *models.ClusterSnapsho
 	// separates this decision from accepting the new generation.
 	if result.err == nil {
 		if err := d.refreshErr(ctx); err != nil {
-			if !d.ledgerUnavailable && d.lastError == "" {
-				return d.snapshotPublished.Load(), err
+			// A canceled candidate keeps the last published limits. An
+			// unavailable ledger, or no published snapshot, cannot be
+			// restored. Leave lastError as the earlier failure recorded it.
+			if d.ledgerUnavailable {
+				return nil, err
+			}
+			if prior := d.snapshotPublished.Load(); prior != nil {
+				return prior, err
 			}
 			return nil, err
 		}
