@@ -216,8 +216,8 @@ Verdict: approve-with-changes
 1. Minor: when nodes exist but none is eligible, the task context block says "No nodes found in cluster." (cmd/axis/task.go:753-756 and 711-714, from selectContextNode at task.go:945). A probe with two unreachable nodes fails at Head and passes at Base. Use a distinct message when the snapshot has nodes, and list each node's status or capacity_conflict. Fixed in 34283609.
 
 Questions:
-- Should per-node listings follow the same charge attribution? Ledger.EntriesForNode (ledger.go:959-969, used by mcp/reservations.go:68) still filters on the raw entry name, so it can disagree with NodeSummaryFor after a target moves. The same mismatch exists at Base. open: needs a spec decision.
-- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. open: the spec does not say.
+- Should per-node listings follow the same charge attribution? Ledger.EntriesForNode (ledger.go:959-969, used by mcp/reservations.go:68) still filters on the raw entry name, so it can disagree with NodeSummaryFor after a target moves. The same mismatch exists at Base. open: deferred by the operator as a follow-up; per-entry listings are outside the surfaces this spec names, and the behavior predates it.
+- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. verified: CapacityView caps a read-back reason at 128 bytes on a rune boundary in 2c1271ef; TestCapacityViewBoundsPersistedConflictReason checks node facts and warnings stay bounded and the node stays excluded.
 
 Note: The reviewer ran make test and hack/ci-preflight.sh in a fresh clone at Head (both exit 0) and wrote its own classification, serialization and ledger probes outside the repo. Every design bullet maps to code. The partial-node Ollama bootstrap removal matches the spec. Not probed: no real daemon, cluster or network.
 
@@ -233,7 +233,7 @@ Verdict: approve-with-changes
 2. Minor: the task context block says "No nodes found in cluster." when nodes exist but none is eligible (task.go:945 and 755). This is the same defect as subagent C's finding 1. Fixed in 34283609.
 
 Questions:
-- Does a partial collection normally carry an Identity? If so, finding 1 is limited to unreachable rows and partial rows without one. open: not probed; a timed-out bundle through remote_bundle.go:246 would settle it.
+- Does a partial collection normally carry an Identity? If so, finding 1 is limited to unreachable rows and partial rows without one. verified: by reading internal/facts/remote_bundle.go at 2c1271ef, lines 241-247 set Identity from the bundle's identity key independently of the partial status set at line 429, so a partial row carries an Identity whenever its identity probe returned. Finding 1 therefore affected unreachable rows and partial rows whose identity probe failed; 34283609 covers both.
 - Are the two diff reviews recorded? verified: the GPT diff blocks above were added after e0304623, so the reviewer, reading the spec at Head, did not see them.
 
 Note: The reviewer ran make test, make lint, the repository gates and focused race tests in a fresh clone at Head, all exit 0, and wrote probes outside the repo for legacy nodes, case-variant names, pinned unreachable nodes and the context block. The author of these blocks confirmed finding 1 by reading snapshot.go:26-37 and discovery.go:286 at Head.
