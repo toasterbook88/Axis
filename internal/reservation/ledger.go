@@ -604,7 +604,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		l.mu.Lock()
 		l.totalReclaimed += reclaimedMB
 		l.mu.Unlock()
-		l.logger.Info("reservations reclaimed with managed grant", "count", len(reclaimReceipts), "ram_mb", reclaimedMB)
+		l.logger.Info("reservations reclaimed with grant", "count", len(reclaimReceipts), "ram_mb", reclaimedMB)
 	}
 	l.mu.Lock()
 	l.granted[req.ID] = l.now()

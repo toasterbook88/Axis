@@ -3,6 +3,7 @@ package axismcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,30 @@ func TestLeaseObservationOutsideWriterLock(t *testing.T) {
 	res, err := triangleRequestLeaseTool(ctx, req, true, "stub")
 	if err != nil || res.IsError {
 		t.Fatalf("fresh RAM-only request refused: %v, %v", res, err)
+	}
+}
+
+func TestLeaseVRAMJSONNumber(t *testing.T) {
+	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
+			{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}},
+		}}, "cache", nil
+	})()
+	server := NewServer(true, "stub", nil)
+	for _, vram := range []string{"0", "0.0", "-0e42", "0.5", "1e-400", "-1e-400", "null", `"0"`, "6144"} {
+		t.Run(vram, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triangle_request_lease","arguments":{"node":"fixture","id":"lease","owner_exec_id":"exec","owner_surface":"test","ram_mb":64,"vram_mb":%s}}}`, vram)
+			response := server.HandleMessage(t.Context(), json.RawMessage(request))
+			wantGrant := vram == "0" || vram == "0.0" || vram == "-0e42"
+			if wantGrant {
+				if rows, err := reservation.ReadDiskEntries(); err != nil || len(rows) != 1 {
+					t.Fatalf("zero refused: %v, %v", response, err)
+				}
+			} else if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+				t.Errorf("invalid VRAM reached ledger: %s", vram)
+			}
+		})
 	}
 }
 

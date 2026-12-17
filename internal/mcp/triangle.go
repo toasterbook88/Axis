@@ -2,8 +2,10 @@ package axismcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
@@ -94,6 +96,10 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	)
 }
 
+// Zero must have a zero significand, regardless of its exponent. Converting
+// to float64 first would accept nonzero values that underflow (e.g. 1e-400).
+var zeroVRAM = regexp.MustCompile(`^-?0(\.0+)?([eE][+-]?[0-9]+)?$`)
+
 func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest, useCache bool, cacheAddr string) (*mcpproto.CallToolResult, error) {
 	node, err := req.RequireString("node")
 	if err != nil {
@@ -113,13 +119,12 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 	}
 
 	id := req.GetString("id", "")
-	if v, ok := req.GetArguments()["vram_mb"]; ok {
-		// GetInt truncates fractions and defaults malformed values to zero.
-		switch v {
-		case 0, int64(0), float64(0):
-		default:
-			return mcpproto.NewToolResultError("ordinary leases require zero VRAM"), nil
-		}
+	var args map[string]json.RawMessage
+	if err := req.BindArguments(&args); err != nil {
+		return mcpproto.NewToolResultError("invalid lease arguments"), nil
+	}
+	if v, ok := args["vram_mb"]; ok && !zeroVRAM.Match(v) {
+		return mcpproto.NewToolResultError("ordinary leases require zero VRAM"), nil
 	}
 	durationSeconds := req.GetInt("duration_seconds", 0)
 	description := req.GetString("description", "")
