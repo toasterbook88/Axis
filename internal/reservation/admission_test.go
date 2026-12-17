@@ -62,7 +62,7 @@ func TestAdmissionChargesOriginalPhysicalTargetAfterNameReuse(t *testing.T) {
 	}
 
 	ledger.SetNodeLimits([]models.NodeFacts{node("old", "target-a")})
-	first, err := ledger.Reserve(Entry{ID: "first", Node: "old", RAMMB: 1024, VRAMMB: 64})
+	first, err := reserveLegacyVRAM(ledger, Entry{ID: "first", Node: "old", RAMMB: 1024, VRAMMB: 64})
 	if err != nil || first.TargetStableID != "target-a" {
 		t.Fatalf("first reservation = %+v, %v", first, err)
 	}

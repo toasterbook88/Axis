@@ -364,7 +364,7 @@ func TestNodeSummary(t *testing.T) {
 	l := setupTestLedger(t, DefaultLimits())
 	l.SetNodeCapacity("node-a", 16384)
 	l.Reserve(Entry{ID: "exec-1", Node: "node-a", RAMMB: 4096})
-	l.Reserve(Entry{ID: "exec-2", Node: "node-a", RAMMB: 2048, VRAMMB: 1024})
+	reserveLegacyVRAM(l, Entry{ID: "exec-2", Node: "node-a", RAMMB: 2048, VRAMMB: 1024})
 
 	s := l.NodeSummaryFor("node-a")
 	if s.ReservedRAMMB != 6144 {

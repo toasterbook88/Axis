@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/toasterbook88/axis/internal/a2a"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/toasterbook88/axis/internal/a2a"
 	"github.com/toasterbook88/axis/internal/api"
 	"github.com/toasterbook88/axis/internal/auth"
 	"github.com/toasterbook88/axis/internal/config"
@@ -230,6 +232,19 @@ func TestMCPServeCmdAllowInsecureHTTP(t *testing.T) {
 }
 
 func TestServeCmdStartsDaemonAndCallsServeAPI(t *testing.T) {
+	// A transient disabled file must not override the daemon's own
+	// listener decision between construction and WatchMesh.
+	t.Setenv("AXIS_HOME", t.TempDir())
+	path := config.DefaultConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("nodes:\n  - {name: local, hostname: localhost, ssh_user: test}\ndiscovery: {enabled: false}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := config.Load(path); err != nil || cfg.IsMeshEnabled() {
+		t.Fatalf("invalid disabled fixture: %v", err)
+	}
 	fake := &fakeServeDaemon{}
 	restoreDaemon := stubServeDaemonFactory(t, func(time.Duration) serveDaemon {
 		return fake
@@ -262,6 +277,9 @@ func TestServeCmdStartsDaemonAndCallsServeAPI(t *testing.T) {
 	}
 	if !fake.started {
 		t.Fatal("expected daemon Start to be called")
+	}
+	if !fake.watchedMesh {
+		t.Fatal("serve skipped the daemon's mesh startup decision")
 	}
 	if !fake.watchedConfig || !fake.watchedState || !fake.watchedSkills || !fake.watchedDiscovery {
 		t.Fatalf("expected config/state/skills/discovery watchers to be started, got config=%v state=%v skills=%v discovery=%v", fake.watchedConfig, fake.watchedState, fake.watchedSkills, fake.watchedDiscovery)

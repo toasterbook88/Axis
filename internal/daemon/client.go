@@ -27,10 +27,13 @@ func NormalizeAddr(addr string) string {
 }
 
 func FetchSnapshot(ctx context.Context, addr string) (*models.ClusterSnapshot, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err := auth.RefuseOffBoxBearer(addr); err != nil {
 		return nil, "", err
 	}
-	token, err := auth.LoadOrGenerateToken()
+	token, err := auth.ReadExistingToken()
 	if err != nil {
 		return nil, "", fmt.Errorf("loading api token: %w", err)
 	}
@@ -128,11 +131,14 @@ func staleCacheWarning(meta Metadata) models.Warning {
 }
 
 func FetchMeta(ctx context.Context, addr string) (Metadata, error) {
+	if err := ctx.Err(); err != nil {
+		return Metadata{}, err
+	}
 	if err := auth.RefuseOffBoxBearer(addr); err != nil {
 		return Metadata{}, err
 	}
 
-	token, err := auth.LoadOrGenerateToken()
+	token, err := auth.ReadExistingToken()
 	if err != nil {
 		return Metadata{}, fmt.Errorf("loading api token: %w", err)
 	}

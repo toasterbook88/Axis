@@ -3,6 +3,7 @@ package axismcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,119 @@ import (
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
+func TestLeaseReclaimsOnlyWithGrant(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	l := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	l.SetNodeCapacity("fixture", 8192)
+	if _, err := l.Reserve(reservation.Entry{Node: "fixture", ID: "expired", RAMMB: 7168, ExpiresAt: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(reservation.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}}}, "cache", nil
+	})()
+	for _, ram := range []int{9000, 1024} {
+		req := toolRequest(map[string]any{"node": "fixture", "id": "new", "owner_exec_id": "owner", "owner_surface": "test", "ram_mb": ram})
+		res, err := triangleRequestLeaseTool(t.Context(), req, true, "stub")
+		if err != nil || res.IsError != (ram == 9000) {
+			t.Fatalf("request %d: %v, %v", ram, res, err)
+		}
+		if ram == 9000 {
+			after, err := os.ReadFile(reservation.Path())
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("rejected request changed disk: %v", err)
+			}
+		}
+	}
+	rows, err := reservation.ReadDiskEntries()
+	if err != nil || len(rows) != 1 || rows[0].ID != "new" {
+		t.Fatalf("unexpected committed leases: %v, %v", rows, err)
+	}
+}
+
+func TestLeaseObservationOutsideWriterLock(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	restore := stubCachedSnapshotFetcher(t, func(ctx context.Context, _ string) (*models.ClusterSnapshot, string, error) {
+		other := reservation.NewLedger(reservation.DefaultLimits(), nil)
+		if err := other.LockFile(ctx); err != nil {
+			t.Fatalf("writer held during observation: %v", err)
+		}
+		other.UnlockFile()
+		return &models.ClusterSnapshot{
+			Timestamp: time.Now(),
+			Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}},
+		}, "cache", nil
+	})
+	defer restore()
+	req := toolRequest(map[string]any{"node": "fixture", "owner_exec_id": "owner", "owner_surface": "test", "ram_mb": 64, "vram_mb": 0})
+	res, err := triangleRequestLeaseTool(ctx, req, true, "stub")
+	if err != nil || res.IsError {
+		t.Fatalf("fresh RAM-only request refused: %v, %v", res, err)
+	}
+}
+
+func TestLeaseVRAMJSONNumber(t *testing.T) {
+	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
+			{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}},
+		}}, "cache", nil
+	})()
+	server := NewServer(true, "stub", nil)
+	for _, vram := range []string{"0", "0.0", "-0e42", "0.5", "1e-400", "-1e-400", "null", `"0"`, "6144"} {
+		t.Run(vram, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triangle_request_lease","arguments":{"node":"fixture","id":"lease","owner_exec_id":"exec","owner_surface":"test","ram_mb":64,"vram_mb":%s}}}`, vram)
+			response := server.HandleMessage(t.Context(), json.RawMessage(request))
+			wantGrant := vram == "0" || vram == "0.0" || vram == "-0e42"
+			if wantGrant {
+				if rows, err := reservation.ReadDiskEntries(); err != nil || len(rows) != 1 {
+					t.Fatalf("zero refused: %v, %v", response, err)
+				}
+			} else if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+				t.Errorf("invalid VRAM reached ledger: %s", vram)
+			}
+		})
+	}
+}
+
+func TestLeaseRefusesUnprovenInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		vram  any
+		stamp time.Time
+	}{
+		{"device required", 6144, time.Now()},
+		{"fraction", 0.5, time.Now()},
+		{"wrong type", "bad", time.Now()},
+		{"missing time", 0, time.Time{}},
+		{"future time", 0, time.Now().Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			restore := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+				return &models.ClusterSnapshot{
+					Timestamp: tc.stamp,
+					Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}},
+				}, "cache", nil
+			})
+			defer restore()
+			req := toolRequest(map[string]any{"node": "fixture", "owner_exec_id": "owner", "owner_surface": "test", "ram_mb": 64, "vram_mb": tc.vram})
+			res, err := triangleRequestLeaseTool(t.Context(), req, true, "stub")
+			if err != nil || !res.IsError {
+				t.Fatalf("expected refusal: %v, %v", res, err)
+			}
+			if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+				t.Fatalf("unexpected ledger after refusal: %v", err)
+			}
+		})
+	}
+}
+
 func TestTriangleTools(t *testing.T) {
 	// Isolate user's actual ~/.axis/ledger.json
 	t.Setenv("HOME", t.TempDir())
@@ -22,6 +136,7 @@ func TestTriangleTools(t *testing.T) {
 	// Stub currentSnapshot to return a snapshot with the target node
 	restoreFetch := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{
+			Timestamp: time.Now(),
 			Nodes: []models.NodeFacts{
 				{
 					Name: "test-node",
@@ -175,6 +290,7 @@ func TestTriangleTools_DefaultDuration(t *testing.T) {
 
 	restoreFetch := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{
+			Timestamp: time.Now(),
 			Nodes: []models.NodeFacts{
 				{
 					Name: "test-node",
@@ -275,6 +391,7 @@ func TestTriangleTools_Locking(t *testing.T) {
 
 	restoreFetch := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{
+			Timestamp: time.Now(),
 			Nodes: []models.NodeFacts{
 				{
 					Name: "test-node",
@@ -320,8 +437,8 @@ func TestTriangleTools_Locking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !res.IsError {
-		t.Fatal("expected tool error due to lock timeout")
+	if !res.IsError || !strings.Contains(toolResultText(t, res), "ledger lock") {
+		t.Fatalf("expected lock contention, got %v", res)
 	}
 }
 
@@ -329,16 +446,15 @@ func TestTriangleTools_Locking(t *testing.T) {
 // system_reserve_mb, as the daemon's does.
 func TestPopulateLedgerCapacityAppliesNodeSystemReserve(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
-	populateLedgerCapacity(ledger, &models.ClusterSnapshot{Nodes: []models.NodeFacts{{
+	snap := &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{{
 		Name:            "node-a",
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
-	}}})
-	if _, err := ledger.Reserve(reservation.Entry{ID: "first", Node: "node-a", RAMMB: 6000, OwnerExecID: "first", OwnerSurface: "test"}); err != nil {
+	}}}
+	if _, err := reservation.ReserveFromSnapshot(t.Context(), reservation.Entry{ID: "first", Node: "node-a", RAMMB: 6000, OwnerExecID: "first", OwnerSurface: "test"}, snap, time.Minute); err != nil {
 		t.Fatalf("first 6000 MB lease refused: %v", err)
 	}
-	if _, err := ledger.Reserve(reservation.Entry{ID: "second", Node: "node-a", RAMMB: 6000, OwnerExecID: "second", OwnerSurface: "test"}); err == nil {
+	if _, err := reservation.ReserveFromSnapshot(t.Context(), reservation.Entry{ID: "second", Node: "node-a", RAMMB: 6000, OwnerExecID: "second", OwnerSurface: "test"}, snap, time.Minute); err == nil {
 		t.Fatal("second 6000 MB lease granted: the ledger ignored the node's system_reserve_mb")
 	}
 }

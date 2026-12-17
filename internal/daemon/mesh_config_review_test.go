@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
+	"github.com/toasterbook88/axis/internal/mesh"
 	"github.com/toasterbook88/axis/internal/models"
 )
 
@@ -47,6 +48,59 @@ func TestMeshReloadRejectsDefaultBeaconPortCollision(t *testing.T) {
 	}
 	if got := d.Mesh().Peers(); !reflect.DeepEqual(got, before) {
 		t.Errorf("conflicting configuration changed peers: %+v", got)
+	}
+}
+
+func TestMeshReloadWhileCollectorBlocked(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := config.DefaultConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const nodes = "nodes:\n  - {name: local, hostname: localhost, ssh_user: test}\n  - {name: alpha, hostname: alpha.example, ssh_user: test}\n"
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path+".new", []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(nodes)
+	d := NewDefault(time.Hour)
+	d.SetSnapshotPath("")
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() { cancel(); close(release); d.WaitStopped(context.Background()) }()
+	d.collector = func(ctx context.Context) (*models.ClusterSnapshot, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return &models.ClusterSnapshot{}, nil
+	}
+	d.WatchConfig(ctx, path)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("collector did not start")
+	}
+	d.WatchDiscovery(ctx, path)
+	write(nodes + "discovery: {enabled: false, gossip_port: 12345}\n")
+	waitFor(t, "mesh revocation before collection completes", func() bool { return d.Meta().MeshRestartRequired })
+	write(nodes)
+	waitFor(t, "mesh revalidation before collection completes", func() bool { return !d.Meta().MeshRestartRequired })
+	d.pendingMu.Lock()
+	queued := d.pendingTriggers[RefreshTriggerConfigChange]
+	d.pendingMu.Unlock()
+	if !queued {
+		t.Fatal("configuration changes not queued for follow-up")
 	}
 }
 
@@ -145,6 +199,33 @@ func TestMeshReloadInvalidatesSnapshotForRejectedVersion(t *testing.T) {
 			}
 			if n := calls.Load(); n != beforeRetry {
 				t.Errorf("unchanged rejected version refreshed %d more times", n-beforeRetry)
+			}
+			// Prove an actual reconciliation took place, even though the
+			// restored fingerprint matches the previous successful apply.
+			d.Mesh().AddSeed(mesh.Peer{Name: "obsolete", Hostname: "obsolete.example", Port: 12345})
+			if err := os.WriteFile(path+".restore", []byte(nodes), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".restore", path); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-observed:
+				if err != nil {
+					t.Fatalf("restoring last good bytes: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("restoring the same configuration did not refresh")
+			}
+			deadline = time.Now().Add(3 * time.Second)
+			for !d.Meta().Ready && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if !d.Meta().Ready {
+				t.Fatal("restored config did not recover readiness")
+			}
+			if got := d.Mesh().Peers(); !reflect.DeepEqual(got, peers) {
+				t.Fatal("restored config skipped reconciliation")
 			}
 		})
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/toasterbook88/axis/internal/api"
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/daemon"
+	"github.com/toasterbook88/axis/internal/discovery"
 	"github.com/toasterbook88/axis/internal/facts"
 	"github.com/toasterbook88/axis/internal/mcpclient"
 	"github.com/toasterbook88/axis/internal/netutil"
@@ -500,6 +501,8 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 				continue
 			}
 
+			budgets := fmt.Sprintf("configured dial %ds / collect %ds, discovery dial %ds per attempt / collect %s",
+				spec.DialTimeoutSec, n.EffectiveCollectTimeout(), discovery.DialTimeoutSec(n), discovery.CollectTimeout(n))
 			sshCtx, cancel := context.WithTimeout(cmd.Context(), time.Duration(spec.DialTimeoutSec)*time.Second)
 			sshErr := doctorCheckNodeSSH(sshCtx, n)
 			cancel()
@@ -512,7 +515,7 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 				checks = append(checks, DoctorCheck{
 					Name:    fmt.Sprintf("SSH: %s", n.Name),
 					Status:  "fail",
-					Message: fmt.Sprintf("unreachable (%s): %v", addr, sshErr),
+					Message: fmt.Sprintf("unreachable (%s): %v (%s)", addr, sshErr, budgets),
 					Fix:     fix,
 				})
 				continue
@@ -520,7 +523,7 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 			checks = append(checks, DoctorCheck{
 				Name:    fmt.Sprintf("SSH: %s", n.Name),
 				Status:  "pass",
-				Message: fmt.Sprintf("connected to %s (dial %ds / collect %ds)", addr, n.EffectiveDialTimeout(), n.EffectiveCollectTimeout()),
+				Message: fmt.Sprintf("connected to %s (%s)", addr, budgets),
 			})
 
 			// Remote shell cost: slow login shells (fish+conda) break multi-probe collects.

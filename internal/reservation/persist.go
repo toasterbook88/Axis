@@ -149,6 +149,34 @@ func (l *Ledger) lockFileAtLocked(ctx context.Context, ledgerPath string) error 
 	return l.takeFileLock(ctx, f)
 }
 
+// lockWriter respects cancellation while another local writer owns fileMu.
+// Do not start a goroutine that could acquire it after its caller has left.
+func (l *Ledger) lockWriter(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ctx.Done() == nil {
+		l.fileMu.Lock()
+		return nil
+	}
+	if !l.fileMu.TryLock() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for !l.fileMu.TryLock() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-tick.C:
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		l.fileMu.Unlock()
+		return err
+	}
+	return nil
+}
+
 func (l *Ledger) takeFileLock(ctx context.Context, f *os.File) error {
 	start := time.Now()
 	timeout := 500 * time.Millisecond

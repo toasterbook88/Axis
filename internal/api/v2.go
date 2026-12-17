@@ -243,7 +243,7 @@ func (h *v2Handlers) handleReservations(w http.ResponseWriter, r *http.Request) 
 		if req.ID == "" {
 			req.ID = models.GenerateID("http")
 		}
-		entry, err := ledger.Reserve(reservation.Entry{
+		entry, err := ledger.ReserveContext(r.Context(), reservation.Entry{
 			ID:          req.ID,
 			Node:        req.Node,
 			RAMMB:       req.RAMMB,
