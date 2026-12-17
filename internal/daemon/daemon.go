@@ -119,16 +119,17 @@ type daemonMetadata struct {
 }
 
 type Daemon struct {
-	mu             sync.RWMutex
-	wg             sync.WaitGroup // tracks background goroutines for graceful drain
-	collector      Collector
-	interval       time.Duration
-	staleThreshold time.Duration
-	snapshotPath   string
-	beaconRegistry *discovery.BeaconRegistry
-	ledger         *reservation.Ledger
-	mesh           *mesh.Mesh
-	meshSettings   meshRuntimeSettings
+	mu                sync.RWMutex
+	wg                sync.WaitGroup // tracks background goroutines for graceful drain
+	collector         Collector
+	interval          time.Duration
+	staleThreshold    time.Duration
+	snapshotPath      string
+	beaconRegistry    *discovery.BeaconRegistry
+	ledger            *reservation.Ledger
+	mesh              *mesh.Mesh
+	meshSettings      meshRuntimeSettings
+	configObservation configObservation
 	// meshRestartReason is non-nil while the current nodes.yaml needs a
 	// daemon restart before its mesh settings can apply.
 	meshRestartReason atomic.Pointer[string]
@@ -238,10 +239,11 @@ func meshPeerFromNode(n config.NodeConfig, udpPort int) mesh.Peer {
 
 func NewDefault(interval time.Duration) *Daemon {
 	registry := discovery.NewBeaconRegistry()
-	d := New(interval, defaultCollector(registry))
+	d := New(interval, nil)
+	d.collector = d.defaultCollector(registry)
 	d.beaconRegistry = registry
 
-	cfg, _ := config.Load(config.DefaultConfigPath())
+	cfg, _ := d.loadConfig(config.DefaultConfigPath())
 	d.meshSettings = meshSettings(cfg)
 	if cfg == nil || cfg.IsMeshEnabled() {
 		var selfPeer mesh.Peer
@@ -317,9 +319,6 @@ func New(interval time.Duration, collector Collector) *Daemon {
 	if interval <= 0 {
 		interval = defaultRefreshInterval
 	}
-	if collector == nil {
-		collector = defaultCollector(nil)
-	}
 	d := &Daemon{
 		collector:       collector,
 		interval:        interval,
@@ -331,6 +330,9 @@ func New(interval time.Duration, collector Collector) *Daemon {
 		startedAt:       time.Now(),
 
 		writeSnapshotCache: persistSnapshot,
+	}
+	if d.collector == nil {
+		d.collector = d.defaultCollector(nil)
 	}
 	if exe, err := os.Executable(); err == nil {
 		d.executable = exe
@@ -453,25 +455,21 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 
 	d.wg.Go(func() {
 
-		var (
-			lastFingerprint configFingerprint
-			watcherCancel   context.CancelFunc
-			initialized     bool
-		)
+		var watcherCancel context.CancelFunc
 		defer func() {
 			if watcherCancel != nil {
 				watcherCancel()
 			}
 		}()
 
-		applyWatcher := func() {
+		applyWatcher := func(data []byte) {
 			if watcherCancel != nil {
 				watcherCancel()
 				watcherCancel = nil
 			}
 			_ = d.beaconRegistry.Reset()
 
-			cfg, err := config.Load(configPath)
+			cfg, err := config.Parse(data)
 			if err != nil || cfg == nil || cfg.Discovery == nil || !cfg.Discovery.Enabled {
 				d.mu.Lock()
 				if d.lastError == d.discoveryWarning {
@@ -502,7 +500,7 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 			watchCtx, cancel := context.WithCancel(ctx)
 			watcherCancel = cancel
 			if err := discovery.WatchBeaconChanges(watchCtx, cfg, d.beaconRegistry, func() {
-				d.scheduleRefresh(RefreshTriggerBeaconChange)
+				d.scheduleRefresh(ctx, RefreshTriggerBeaconChange)
 			}); err != nil {
 				slog.Error("daemon: failed to start discovery beacon watcher", "error", err)
 				d.mu.Lock()
@@ -550,27 +548,22 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 			d.mu.Unlock()
 		}
 
-		lastFingerprint, _ = fingerprintFile(configPath)
-		initialized = true
-		applyWatcher()
-
+		var observed uint64
 		ticker := time.NewTicker(watchConfigPollInterval)
 		defer ticker.Stop()
-
 		for {
+			data, version, err := d.readConfigVersion(configPath, false)
+			if version != observed {
+				observed = version
+				if err != nil {
+					data = nil
+				}
+				applyWatcher(data)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				fingerprint, err := fingerprintFile(configPath)
-				if err != nil {
-					continue
-				}
-				if !initialized || fingerprint != lastFingerprint {
-					lastFingerprint = fingerprint
-					initialized = true
-					applyWatcher()
-				}
 			}
 		}
 	})
@@ -663,20 +656,18 @@ func (d *Daemon) Refresh(ctx context.Context) error {
 	return d.RefreshWithTrigger(ctx, RefreshTriggerManual)
 }
 
-func (d *Daemon) scheduleRefresh(trigger string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
-		defer cancel()
-		_ = d.RefreshWithTrigger(ctx, trigger)
-	}()
+// Claim the queue before launching work. A blocked collector cannot stall
+// configuration observation or cause a goroutine per pending hint.
+func (d *Daemon) scheduleRefresh(ctx context.Context, trigger string) {
+	requested := time.Now()
+	if ctx.Err() == nil && d.claimRefresh(trigger, requested) {
+		go d.drainRefreshes(ctx, trigger, requested)
+	}
 }
 
-func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	requested := time.Now()
+func (d *Daemon) claimRefresh(trigger string, requested time.Time) bool {
 	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
 	if d.refreshDone != nil {
 		if d.pendingTriggers == nil {
 			d.pendingTriggers = make(map[string]bool)
@@ -687,15 +678,23 @@ func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
 		if d.pendingRequestedAt.IsZero() {
 			d.pendingRequestedAt = requested
 		}
-		d.pendingMu.Unlock()
-		return nil
+		return false
 	}
 	d.refreshDone = make(chan struct{})
-	d.pendingMu.Unlock()
+	return true
+}
 
+func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	requested := time.Now()
+	if !d.claimRefresh(trigger, requested) {
+		return nil
+	}
 	err := d.doRefresh(ctx, trigger)
 	if next, queued := d.takePending(requested); next != "" {
-		go d.drainRefreshes(next, queued)
+		go d.drainRefreshes(context.Background(), next, queued)
 	}
 	return err
 }
@@ -722,10 +721,12 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time) {
 	return strings.Join(keys, ","), queued
 }
 
-func (d *Daemon) drainRefreshes(trigger string, requested time.Time) {
+func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requested time.Time) {
 	for trigger != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
-		_ = d.doRefresh(ctx, trigger)
+		ctx, cancel := context.WithTimeout(parent, runtimeRefreshTimeout)
+		if ctx.Err() == nil {
+			_ = d.doRefresh(ctx, trigger)
+		}
 		cancel()
 		trigger, requested = d.takePending(requested)
 	}
@@ -1218,9 +1219,9 @@ func CanReserve(snap *models.ClusterSnapshot, node string, mb int64) bool {
 	return execution.CanReserve(snap, node, mb)
 }
 
-func defaultCollector(registry *discovery.BeaconRegistry) Collector {
+func (d *Daemon) defaultCollector(registry *discovery.BeaconRegistry) Collector {
 	return func(ctx context.Context) (*models.ClusterSnapshot, error) {
-		cfg, err := config.Load(config.DefaultConfigPath())
+		cfg, err := d.loadConfig(config.DefaultConfigPath())
 		if err != nil {
 			return nil, err
 		}

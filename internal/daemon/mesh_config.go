@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
@@ -92,60 +93,70 @@ func (d *Daemon) setMeshRestartRequired(err error) {
 	d.meshRestartReason.Store(nil)
 }
 
+// All daemon readers share an observation order. A newer read cannot be
+// overtaken by reconciliation of previously observed bytes. Only the mesh
+// watcher may resume sends. The other readers can only suspend them.
+type configObservation struct {
+	mu               sync.Mutex
+	fingerprint      configFingerprint
+	version, applied uint64
+}
+
+func (d *Daemon) readConfigVersion(path string, reconcile bool) ([]byte, uint64, error) {
+	o := &d.configObservation
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	data, err := os.ReadFile(path)
+	fp := configFingerprint{exists: err == nil, sum: sha256.Sum256(data)}
+	if o.version == 0 || o.fingerprint != fp {
+		if d.mesh != nil {
+			d.mesh.SuspendGossip()
+		}
+		o.version++
+		o.fingerprint = fp
+	}
+	if err != nil {
+		return nil, o.version, fmt.Errorf("reading config %s: %w", path, err)
+	}
+	if reconcile && o.version != o.applied {
+		counts, applyErr := d.applyMeshConfig(data)
+		d.setMeshRestartRequired(applyErr)
+		if applyErr != nil {
+			return data, o.version, applyErr
+		}
+		if o.applied != 0 || counts != (mesh.ReconcileCounts{}) {
+			slog.Info("daemon: mesh config applied", "path", path, "added", counts.Added, "updated", counts.Updated, "removed", counts.Removed)
+		}
+		o.applied = o.version
+	}
+	return data, o.version, nil
+}
+
+func (d *Daemon) loadConfig(path string) (*config.Config, error) {
+	data, _, err := d.readConfigVersion(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return config.Parse(data)
+}
+
 func (d *Daemon) watchMeshConfig(ctx context.Context, path string) {
 	d.wg.Go(func() {
-		var observed, applied, reported configFingerprint
-		var observedSet, appliedSet, reportedSet, unreadable bool
+		var observed uint64
 		ticker := time.NewTicker(watchConfigPollInterval)
 		defer ticker.Stop()
 		for {
-			// Hash and parse the same bytes: a second read can apply version B
-			// under A's fingerprint and then incorrectly skip a later return to A.
-			data, err := os.ReadFile(path)
-			fingerprint := configFingerprint{exists: err == nil, sum: sha256.Sum256(data)}
-			refresh := false
-			if err != nil {
-				refresh = !unreadable
-				if refresh {
-					d.mesh.SuspendGossip()
-				}
-				appliedSet = false
-				unreadable = true
-			} else {
-				refresh = unreadable || !observedSet || fingerprint != observed
-				observed, observedSet, unreadable = fingerprint, true, false
-				if !appliedSet || fingerprint != applied {
-					var counts mesh.ReconcileCounts
-					counts, err = d.applyMeshConfig(data)
-					if err != nil {
-						// Revalidate even if the next read returns the last good bytes.
-						appliedSet = false
-					}
-					if err == nil {
-						// The first apply at watcher start usually repeats the
-						// startup seeds; log it only when it changed something.
-						if appliedSet || counts != (mesh.ReconcileCounts{}) {
-							slog.Info("daemon: mesh config applied", "path", path, "added", counts.Added, "updated", counts.Updated, "removed", counts.Removed)
-						}
-						applied, appliedSet = fingerprint, true
-						refresh = true
-					}
-				}
-				d.setMeshRestartRequired(err)
-			}
-			// Rejected versions still invalidate snapshot truth once per change;
-			// retrying mesh reconciliation must not repeatedly refresh that cache.
-			if refresh {
+			_, version, err := d.readConfigVersion(path, true)
+			// Retry rejected bytes, but report and invalidate only once per
+			// version. Even a brief A -> B -> A seen by another reader counts.
+			if version != observed {
+				observed = version
 				d.Invalidate()
-				_ = d.refreshWithTrigger(ctx, RefreshTriggerConfigChange)
-			}
-			// The apply is retried every tick, but a version is reported once:
-			// the same bytes fail the same way until the file changes.
-			if err == nil {
-				reportedSet = false
-			} else if !reportedSet || fingerprint != reported {
-				reported, reportedSet = fingerprint, true
-				reportWatchFingerprintError(path, RefreshTriggerConfigChange, fmt.Errorf("mesh config not applied; keeping last valid peers: %w", err))
+				d.scheduleRefresh(ctx, RefreshTriggerConfigChange)
+				if err != nil {
+					reportWatchFingerprintError(path, RefreshTriggerConfigChange, fmt.Errorf("mesh config not applied; keeping last valid peers: %w", err))
+				}
 			}
 			select {
 			case <-ctx.Done():

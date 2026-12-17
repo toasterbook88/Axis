@@ -51,6 +51,59 @@ func TestMeshReloadRejectsDefaultBeaconPortCollision(t *testing.T) {
 	}
 }
 
+func TestMeshReloadWhileCollectorBlocked(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := config.DefaultConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const nodes = "nodes:\n  - {name: local, hostname: localhost, ssh_user: test}\n  - {name: alpha, hostname: alpha.example, ssh_user: test}\n"
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path+".new", []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(nodes)
+	d := NewDefault(time.Hour)
+	d.SetSnapshotPath("")
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() { cancel(); close(release); d.WaitStopped(context.Background()) }()
+	d.collector = func(ctx context.Context) (*models.ClusterSnapshot, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return &models.ClusterSnapshot{}, nil
+	}
+	d.WatchConfig(ctx, path)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("collector did not start")
+	}
+	d.WatchDiscovery(ctx, path)
+	write(nodes + "discovery: {enabled: false, gossip_port: 12345}\n")
+	waitFor(t, "mesh revocation before collection completes", func() bool { return d.Meta().MeshRestartRequired })
+	write(nodes)
+	waitFor(t, "mesh revalidation before collection completes", func() bool { return !d.Meta().MeshRestartRequired })
+	d.pendingMu.Lock()
+	queued := d.pendingTriggers[RefreshTriggerConfigChange]
+	d.pendingMu.Unlock()
+	if !queued {
+		t.Fatal("configuration changes not queued for follow-up")
+	}
+}
+
 func TestMeshReloadInvalidatesSnapshotForRejectedVersion(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "invalid", true: "missing"}[missing], func(t *testing.T) {

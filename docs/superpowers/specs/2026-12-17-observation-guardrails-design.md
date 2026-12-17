@@ -40,4 +40,7 @@ Head: 5bd38cac87141141ed55f35a8b5963da403b44d7
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-The reviewer checked the pinned code and disposable synthetic fixtures. F1 covered reclaiming expired ordinary leases in the grant transaction. F2 covered the live runtime's implicit ledger load. The standalone MCP paragraph incorporates both requirements. No open questions.
+1. Preserve expired ordinary lease reclamation within the grant transaction. Fixed in 1855d5f4 and implemented in 4c40a5a0.
+2. Avoid the implicit ledger load in live runtime discovery. Fixed in 1855d5f4 and implemented in 4c40a5a0.
+
+Note: The reviewer checked the pinned code and disposable synthetic fixtures. No open questions.
