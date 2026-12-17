@@ -1,0 +1,74 @@
+# Local same-call grant pilot
+
+## Problem
+
+The recovery trial can observe a prepared pair before any grant, after a denial,
+or while an original is delayed. A shadow file can survive failed final checks.
+Only the original caller can distinguish a lost delivery from these cases.
+
+## Design
+
+Keep public Start one-shot, Recover inspection-only and automatic retries disabled.
+Use a package-private pilot for explicit test calls only. Require a per-call opt-in
+and a live enable check (nil or false disables) at entry and again at dispatch.
+Keep the transport fixed for both grant attempts. Only an explicit, typed delivery
+loss from the first attempt while still live, with no response, can enter the
+pilot. Numeric zero, cancellation, malformed successes, refusals, conflict and
+server errors cannot authorize a write. Preserve read-only reconciliation,
+including active after conflict. Suppress same-call positive suggestions after
+HTTP errors or invalid replies. Prior shadow files and returned booleans are
+never dispatch inputs. Existing authorized reopen suggestions stay advisory.
+
+Under the existing intent decision lock, poll the exact pair on the pinned
+issuer within the existing bounded budget. Stop on anything except a fresh
+qualified prepared response. Both HTTP 200 and 409 reconciliation states stop.
+Exclusively consume a separate retry allowance in the private intent directory
+before dispatch. Bind it to the immutable intent including both IDs and issuer.
+Use a permanent exclusive claim with strict directory sync and a durable atomic
+record. Any existing, uncertain or incomplete spend blocks sending. Revalidate
+the spend, intent, issuer preparation, live permission, cancellation and earlier
+caller or monotonic admission deadline after persistence. Authorization ends
+at handoff to transport. A cancellation racing admission may still leave a charge.
+
+Allow at most one additional byte-identical grant in the same live invocation.
+No transparent transport retry. Use the original admission deadline through
+writer waits. Resolve the second outcome with bounded read-only status only,
+even on lost reply or conflict. Never wait for acknowledgment to consume the
+allowance. No process restart, second owner or subsequent call can resume it.
+Retain the existing trusted local filesystem assumptions and restart skew guard.
+
+## Non-goals
+
+No daemon, CLI, network, MCP, config, public API, scheduler, heartbeat, execution
+or release integration. Never re-prepare or create a replacement. No issuer
+protocol changes or guarantee that delivery succeeds. No power-loss claim.
+
+## Research
+
+[Client](../../../internal/api/lease_client.go) publishes a permanent claim
+before grant. [Shadow recording](../../../internal/api/lease_shadow.go) spends
+a suggestion before final checks. [Recovery](../../../internal/api/lease_recovery.go)
+already bounds polling. [Issuer](../../../internal/reservation/lease_operations.go)
+serializes pending pair consumption. Reuse these constraints and strict local
+persistence. This is a correctness trial with no performance optimization.
+
+## Alternatives
+
+Dispatch from a suggestion would confuse inspection with authorization.
+Retrying across restart would need durable revocation and ownership transfer.
+Spending after an acknowledgment allows another attempt after reply loss.
+
+## Verification
+
+Run the prior 51 cases and twelve review probes three times under the race
+detector. Cover dropped original, synthetic 400/401/403/409/500 and malformed
+201, recovery before original, cancellation and failure after suggestion sync,
+forced overlap and death after suggestion sync. Force the competing grant to
+return reconciliation while the writer is blocked and verify one charge, one
+event and unchanged expiry across reopen. Additionally exercise default-off,
+two owners, lost second request and reply, deadline under writer contention,
+disable and cancellation after spend, issuer and intent changes, persistence
+failures and process death before and after spend and second delivery. Assert
+exact requests, no third grant, no replacement and status-only recovery.
+
+## Review
