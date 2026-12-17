@@ -215,6 +215,7 @@ func checkIssuerReopen(t *testing.T, sent bool) {
 }
 
 func checkWriterDeadline(t *testing.T) {
+	checkClientDeadline(t)
 	synctest.Test(t, func(t *testing.T) {
 		b := replayStore(t)
 		_, l := replayIssuer(t, b)
@@ -257,6 +258,7 @@ func checkWriterDeadline(t *testing.T) {
 }
 
 func checkEvidence(t *testing.T) {
+	checkLostQualification(t)
 	_, l := replayIssuer(t, replayStore(t))
 	c := trialClient(t, l, "")
 	i, err := c.prepare(t.Context(), trialTerms())
@@ -385,6 +387,78 @@ func checkShadowOwners(t *testing.T) {
 		var rec shadowDecision
 		if err != nil || !privatePath(path, false) || persist.DecodeStrictJSON(data, &rec) != nil || rec.WouldResend != (name == "suggestion.json") || rec.State != "prepared" || rec.Polls != 1 || rec.At.IsZero() {
 			t.Fatalf("shadow record %s: %+v err=%v", name, rec, err)
+		}
+	}
+}
+
+// Delay preparation so the client limit precedes the server limit. A grant
+// blocked on the writer must honor the earlier, monotonic client deadline.
+func checkClientDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := replayStore(t)
+		_, l := replayIssuer(t, b)
+		c := trialClient(t, l, "")
+		r := trialTerms()
+		start := time.Now()
+		post := c.post
+		calls := 0
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			calls++
+			switch calls {
+			case 1:
+				time.Sleep(300 * time.Millisecond)
+			case 2:
+				lock, err := os.OpenFile(filepath.Join(b.Directory, "ledger.json.lock"), os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := persist.LockOpenedFileContext(t.Context(), lock); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Until(start.Add(admissionLimit)) - 100*time.Millisecond)
+				go func() {
+					time.Sleep(200 * time.Millisecond)
+					if err := lock.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			return post(ctx, data)
+		}
+		got, err := c.Start(t.Context(), r)
+		if !errors.Is(err, reservation.ErrReconcile) || got.WouldResend || got.Polls != 1 || calls != 3 || len(l.Entries()) != 0 {
+			t.Fatalf("after client limit: got=%+v err=%v calls=%d charges=%d", got, err, calls, len(l.Entries()))
+		}
+	})
+}
+
+func checkLostQualification(t *testing.T) {
+	for _, part := range []string{"directory", "permissions", "ledger.json.issuer", "ledger.json.lock"} {
+		b := replayStore(t)
+		_, l := replayIssuer(t, b)
+		c := trialClient(t, l, "")
+		i, err := c.prepare(t.Context(), trialTerms())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part == "directory" {
+			if err := os.Rename(b.Directory, b.Directory+".retired"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reservation.ProvisionIssuerStore(b.Directory); err != nil {
+				t.Fatal(err)
+			}
+		} else if part == "permissions" {
+			if err := os.Chmod(b.Directory, 0750); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(filepath.Join(b.Directory, part), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.Recover(t.Context(), i.Terms.ID, trustedTrial())
+		_, statErr := os.Stat(filepath.Join(c.path(i.Terms.ID), "suggestion.json"))
+		if err == nil || got.WouldResend || !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("lost %s: %+v err=%v suggestion stat=%v", part, got, err, statErr)
 		}
 	}
 }

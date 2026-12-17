@@ -161,14 +161,40 @@ func (s *issuerLease) spend(keys []string) error {
 
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
 
-// IssuerFingerprint binds an in-process trial client to the qualified store,
-// including its permanent files. It conveys no authority to open the store.
+// IssuerFingerprint identifies the enrollment originally opened. A cached
+// identity cannot establish current qualification. See VerifyIssuer.
 func (l *Ledger) IssuerFingerprint() string {
 	if !l.IsIssuer() || l.issuer.sealed.Load() {
 		return ""
 	}
 	b := l.issuer.binding
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.Generation+"\x00"+b.DirectoryID+"\x00"+b.OwnerID+"\x00"+b.WriterID)))
+}
+
+// VerifyIssuer validates both permanent markers under the lifecycle lock.
+// A pending operation can answer status without visiting the disk writer.
+// Do not acquire the writer's flock or change the ledger to check identity.
+func (l *Ledger) VerifyIssuer(ctx context.Context, fingerprint string) error {
+	if !l.IsIssuer() || fingerprint == "" {
+		return ErrReconcile
+	}
+	if err := l.lockWriter(ctx); err != nil {
+		return err
+	}
+	defer l.fileMu.Unlock()
+	if l.IssuerFingerprint() != fingerprint {
+		return ErrReconcile
+	}
+	s := l.issuer
+	f, err := s.root.OpenFile(issuerWriter, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return errors.Join(ErrReconcile, err)
+	}
+	defer f.Close()
+	if err := s.check(f); err != nil {
+		return errors.Join(ErrReconcile, err)
+	}
+	return nil
 }
 
 // IssuerCapacityIssue applies the same ownership constraints to published

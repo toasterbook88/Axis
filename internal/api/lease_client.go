@@ -124,7 +124,11 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	if !window.open() || c.ledger.IssuerFingerprint() != i.Issuer {
 		return LeaseObservation{}, reservation.ErrReconcile
 	}
-	code, body := c.post(ctx, i.action("grant"))
+	// Admission can wait for a writer after delivery. Bound that wait by
+	// our own monotonic deadline and retain the parent for reconciliation.
+	grantCtx, cancel := context.WithDeadline(ctx, window.until)
+	code, body := c.post(grantCtx, i.action("grant"))
+	cancel()
 	var entry reservation.Entry
 	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
 		return LeaseObservation{State: "active", Entry: &entry, Reason: "grant_confirmed"}, nil

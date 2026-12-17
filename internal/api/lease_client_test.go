@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
@@ -204,6 +205,13 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 			}
 			got, err := c.Recover(ctx, i.Terms.ID, RecoveryEvidence{Authorized: true, ClockTrusted: true})
 			cancel()
+			if mode == "timeout" || mode == "canceled" {
+				data, readErr := os.ReadFile(filepath.Join(c.path(i.Terms.ID), "stop.json"))
+				var rec shadowDecision
+				if readErr != nil || persist.DecodeStrictJSON(data, &rec) != nil || rec.Reason != mode || rec.WouldResend {
+					t.Errorf("missing %s stop: %+v %v", mode, rec, readErr)
+				}
+			}
 			want := map[string]int{"lost": 4, "busy": 4, "regression": 2, "timeout": 1, "canceled": 1}[mode]
 			if err == nil || got.WouldResend || len(times) != want || got.Polls != want {
 				t.Fatalf("%s: %+v %v %v", mode, got, err, times)

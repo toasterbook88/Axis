@@ -44,11 +44,14 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 			path = suggestion
 		}
 	}
-	if c.ledger.IssuerFingerprint() != i.Issuer {
-		return unknownLease(), reservation.ErrReconcile
-	}
+	// The poll budget bounds issuer calls. Even when exhausted, record a
+	// negative decision under the current lock, never a late suggestion.
 	if err := ctx.Err(); err != nil {
-		return got, err
+		path = filepath.Join(dir, "stop.json")
+		got.Reason = "canceled"
+		if errors.Is(err, context.DeadlineExceeded) {
+			got.Reason = "timeout"
+		}
 	}
 	positive := got.Reason == "same_pair"
 	decision := shadowDecision{At: time.Now().UTC(), State: got.State, Reason: got.Reason, Polls: got.Polls, WouldResend: positive}
@@ -63,10 +66,12 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 	// A slow sync may outlive the authority that justified the record.
 	// Retain the spent slot, but never surface a late suggestion.
 	if err := ctx.Err(); err != nil {
-		got.Reason = "canceled"
+		if positive {
+			got.Reason = "canceled"
+		}
 		return got, err
 	}
-	if positive && (!w.open() || c.ledger.IssuerFingerprint() != i.Issuer) {
+	if positive && (c.ledger.VerifyIssuer(ctx, i.Issuer) != nil || !w.open()) {
 		got.Reason = "window_closed"
 		return got, reservation.ErrReconcile
 	}
