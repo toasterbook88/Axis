@@ -41,8 +41,9 @@ func TestLoadBuildsRuntimeAndSurfacesRecoverableWarnings(t *testing.T) {
 	}
 	nodes := []models.NodeFacts{
 		{
-			Name:   "node-a",
-			Status: models.StatusComplete,
+			Name:        "node-a",
+			Status:      models.StatusComplete,
+			CollectedAt: time.Now(),
 			Resources: &models.Resources{
 				RAMTotalMB: 8192,
 				RAMFreeMB:  4096,
@@ -213,7 +214,7 @@ func TestLoadSurfacesDiscoveryWarnings(t *testing.T) {
 		},
 		func(context.Context, *config.Config) discovery.Result {
 			nodes := []models.NodeFacts{
-				{Name: "node-a", Status: models.StatusComplete},
+				{Name: "node-a", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
 			}
 			warnings := []models.Warning{
 				{Kind: "discovery", Message: "discovery beacon window ended early"},
@@ -331,6 +332,7 @@ func TestLoadLiveLedgerHonorsNodeSystemReserve(t *testing.T) {
 	nodes := []models.NodeFacts{{
 		Name:            "node-a",
 		Status:          models.StatusComplete,
+		CollectedAt:     time.Now(),
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
 	}}

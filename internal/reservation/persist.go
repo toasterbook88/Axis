@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -40,10 +41,15 @@ func decodeEntries(data []byte) ([]*Entry, error) {
 			return nil, err
 		}
 	}
+	seen := make(map[string]bool, len(entries))
 	for i, e := range entries {
 		if e == nil {
 			return nil, fmt.Errorf("entry %d is null", i)
 		}
+		if seen[e.ID] {
+			return nil, fmt.Errorf("entry %d has a duplicate ID", i)
+		}
+		seen[e.ID] = true
 		if e.Managed != (ManagedHold{}) {
 			return nil, fmt.Errorf("entry %d has an invalid managed hold", i)
 		}
@@ -125,18 +131,29 @@ func ReadDiskEntriesAt(path string) ([]*Entry, error) {
 // LockFile acquires an exclusive lock on the ledger lockfile with a 500ms timeout.
 // It respects context cancellation.
 func (l *Ledger) LockFile(ctx context.Context) error {
+	if l.IsIssuer() {
+		return fmt.Errorf("reservation: issuer transactions own their writer lock")
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 	return l.lockFileLocked(ctx)
 }
 
 func (l *Ledger) lockFileLocked(ctx context.Context) error {
-	return l.lockFileAtLocked(ctx, Path())
+	return l.lockFileAtLocked(ctx, l.path())
 }
 
 func (l *Ledger) lockFileAtLocked(ctx context.Context, ledgerPath string) error {
 	if l.lockFile != nil {
 		return nil
+	}
+	if l.IsIssuer() {
+		return l.lockIssuerWriter(ctx)
+	}
+	// The permanent ownership file also fences standalone writers if
+	// the isolated ledger itself is missing.
+	if _, err := os.Lstat(ledgerPath + ".issuer"); !os.IsNotExist(err) {
+		return fmt.Errorf("reservation: isolated ledger or inaccessible ownership file")
 	}
 	path := ledgerPath + ".lock"
 	if err := persist.EnsurePrivateDir(filepath.Dir(path)); err != nil {
@@ -223,6 +240,9 @@ func (l *Ledger) unlockFileLocked() {
 
 // Load reads the ledger from disk, replacing current entries.
 func (l *Ledger) Load() error {
+	if l.IsIssuer() {
+		return l.loadIssuer(context.Background())
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -273,20 +293,31 @@ func (l *Ledger) replaceEntriesLocked(entries []*Entry) {
 // since this ledger last read; writing a stale copy would drop its leases or
 // bring back ones it released. A missing file leaves memory as it is.
 func (l *Ledger) reloadLocked() error {
-	return l.reloadAtLocked(Path())
+	return l.reloadAtLocked(l.path())
 }
 
-func (l *Ledger) reloadAtLocked(path string) error {
+func (l *Ledger) readPersisted(path string) ([]*Entry, error) {
+	if l.IsIssuer() {
+		return l.readIssuer()
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
+		return nil, err
 	}
 	entries, err := decodeEntries(data)
 	if err != nil {
-		return fmt.Errorf("decode reservation ledger %s: %w", path, err)
+		return nil, fmt.Errorf("decode reservation ledger %s: %w", path, err)
+	}
+	return entries, nil
+}
+
+func (l *Ledger) reloadAtLocked(path string) error {
+	entries, err := l.readPersisted(path)
+	if err != nil {
+		if !l.IsIssuer() && os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -310,6 +341,9 @@ func (l *Ledger) reloadAtLocked(path string) error {
 // destructive-operation preflights that must observe the exact ledger state
 // while holding LockFile, without making the preflight itself mutate a store.
 func (l *Ledger) LoadReadOnly() error {
+	if l.IsIssuer() {
+		return l.loadIssuer(context.Background())
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -359,6 +393,9 @@ func (l *Ledger) replaceEntries(entries []*Entry) {
 // to snapshot the entries; the marshal and atomic write run under the file lock
 // with mu released, so readers are not blocked during persistence I/O.
 func (l *Ledger) Save() error {
+	if l.IsIssuer() {
+		return fmt.Errorf("reservation: isolated ledger requires a grant, release or heartbeat")
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -371,6 +408,9 @@ func (l *Ledger) Save() error {
 		}
 		defer l.unlockFileLocked()
 	}
+	l.mu.RLock()
+	snap := l.snapshotEntriesLocked()
+	l.mu.RUnlock()
 	if data, err := os.ReadFile(Path()); err == nil {
 		_, managed, decodeErr := ledgerRecords(data, false)
 		if decodeErr != nil {
@@ -379,15 +419,34 @@ func (l *Ledger) Save() error {
 		if managed {
 			return ErrManagedHold
 		}
+		// Save may initialize an absent file or normalize the representation
+		// of current records. Changes require a locked read-modify-write.
+		committed, err := decodeEntries(data)
+		if err != nil {
+			return err
+		}
+		if !sameCommitments(committed, snap) {
+			return fmt.Errorf("reservation: refusing stale ledger save")
+		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 
-	l.mu.RLock()
-	snap := l.snapshotEntriesLocked()
-	l.mu.RUnlock()
-
 	return l.writeSnapshot(snap)
+}
+
+func sameCommitments(a, b []*Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	// Both slices are private copies. Compare on-wire timestamps, which
+	// omit the process-local monotonic reading.
+	order := func(x, y *Entry) int { return strings.Compare(x.ID, y.ID) }
+	slices.SortFunc(a, order)
+	slices.SortFunc(b, order)
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return len(a) == 0 || (errX == nil && errY == nil && bytes.Equal(x, y))
 }
 
 // snapshotEntriesLocked returns independent copies of every entry. The caller
@@ -406,10 +465,13 @@ func (l *Ledger) snapshotEntriesLocked() []*Entry {
 // be called with the file lock held (fileMu) but WITHOUT l.mu, so the marshal
 // and write never block in-memory readers.
 func (l *Ledger) writeSnapshot(entries []*Entry) error {
-	return l.writeSnapshotAt(Path(), entries)
+	return l.writeSnapshotAt(l.path(), entries)
 }
 
 func (l *Ledger) writeSnapshotAt(path string, entries []*Entry) error {
+	if l.IsIssuer() {
+		return l.writeIssuer(entries)
+	}
 	if err := persist.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}

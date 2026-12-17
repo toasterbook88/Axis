@@ -136,7 +136,15 @@ func (s *ManagedLedger) sync(root *os.Root) error {
 // Keep the atomic write relative to the same open directory used for the
 // lock and read. A renamed parent can never redirect publication elsewhere.
 var writeManagedLedger = func(store *ManagedLedger, root *os.Root, data []byte) error {
-	name := filepath.Base(store.path)
+	if err := replaceBoundLedger(root, filepath.Base(store.path), data, store.Check); err != nil {
+		return err
+	}
+	return store.sync(root)
+}
+
+// replaceBoundLedger syncs the file and replaces it in the bound directory.
+// The caller must sync the directory and recheck its binding before success.
+func replaceBoundLedger(root *os.Root, name string, data []byte, verify func() error) error {
 	tempName := name + ".tmp-" + rand.Text()
 	f, err := root.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, persist.PrivateFileMode)
 	if err != nil {
@@ -154,11 +162,8 @@ var writeManagedLedger = func(store *ManagedLedger, root *os.Root, data []byte) 
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := store.Check(); err != nil {
+	if err := verify(); err != nil {
 		return err
 	}
-	if err := root.Rename(tempName, name); err != nil {
-		return err
-	}
-	return store.sync(root)
+	return root.Rename(tempName, name)
 }

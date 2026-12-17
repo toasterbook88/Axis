@@ -167,7 +167,8 @@ func buildFacts(name string) models.NodeFacts {
 			{Name: "go", Path: "/usr/bin/go", Class: models.ToolClassBuild},
 			{Name: "git", Path: "/usr/bin/git", Class: models.ToolClassBuild},
 		},
-		CollectedAt: time.Now().UTC(),
+		CollectedAt:     time.Now().UTC(),
+		RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 	}
 }
 

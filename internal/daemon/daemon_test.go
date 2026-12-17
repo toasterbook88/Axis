@@ -38,8 +38,9 @@ func TestRefreshStoresSnapshotAndMeta(t *testing.T) {
 			Status:    models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -224,9 +225,10 @@ func TestRefreshLedgerLoadFailurePreservesPreviousSnapshot(t *testing.T) {
 		return &models.ClusterSnapshot{
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{{
-				Name:      "alpha",
-				Status:    models.StatusComplete,
-				Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: freeRAM},
+				Name:        "alpha",
+				Status:      models.StatusComplete,
+				CollectedAt: time.Now().UTC(),
+				Resources:   &models.Resources{RAMTotalMB: 8192, RAMFreeMB: freeRAM},
 			}},
 			Summary: models.ClusterSummary{TotalFreeRAMMB: freeRAM},
 		}, nil
@@ -914,8 +916,9 @@ func TestRefreshInjectsReservationViewIntoSnapshot(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -981,16 +984,18 @@ func TestRefreshRegistersNodeCapacitiesInLedger(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 16384,
 						RAMFreeMB:  8192,
 					},
 				},
 				{
-					Name:   "beta",
-					Status: models.StatusComplete,
+					Name:        "beta",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -1095,8 +1100,9 @@ func TestCanReserveUsesReservableRAMCap(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name:   "alpha",
-				Status: models.StatusComplete,
+				Name:        "alpha",
+				Status:      models.StatusComplete,
+				CollectedAt: time.Now().UTC(),
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  3072,

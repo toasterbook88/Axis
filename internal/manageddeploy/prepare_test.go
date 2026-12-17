@@ -392,7 +392,8 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 	plannedAt := now.Add(-time.Minute)
 	observed := plannedAt.Add(-time.Second)
 	node := models.NodeFacts{Name: "example-node", OS: "darwin", Status: models.StatusComplete, CollectedAt: observed,
-		Identity: &models.NodeIdentity{StableID: target.NodeID}, ReservationTargetID: target.NodeID,
+		RuntimeEvidence: models.RuntimeEvidence{ObservedAt: observed, Coverage: models.RuntimeObserved},
+		Identity:        &models.NodeIdentity{StableID: target.NodeID}, ReservationTargetID: target.NodeID,
 		Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192, MemoryTopology: models.MemoryTopologyUnified,
 			GPUs:    []models.GPUInfo{{Vendor: "apple", Capabilities: []string{"metal"}}},
 			Volumes: []models.Volume{{Mount: artifact.Volume, Kind: "local"}}},

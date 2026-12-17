@@ -2073,6 +2073,7 @@ func summarizeNodes(nodes []models.NodeFacts) models.ClusterSummary {
 
 func testNode(name, hostname string, totalRAM, freeRAM int64, pressure string, tools ...string) models.NodeFacts {
 	node := models.NodeFacts{
+		CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 		Name:             name,
 		Hostname:         hostname,
 		Status:           models.StatusComplete,

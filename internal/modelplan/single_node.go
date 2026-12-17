@@ -88,8 +88,14 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 	reqMemory := spec.Memory.TotalMemoryMB()
 
-	for _, node := range models.CapacityView(snapshot.Nodes) {
+	for _, node := range models.DecisionView(snapshot.Nodes, plan.PlannedAt) {
 		var exclusions []string
+		if node.CapacityUnavailable != "" {
+			exclusions = append(exclusions, node.CapacityUnavailable)
+		}
+		if !node.CollectedAt.IsZero() && !node.RuntimeEvidence.Current(plan.PlannedAt) {
+			exclusions = append(exclusions, "current runtime observations required for port selection")
+		}
 		if node.CapacityConflict != "" {
 			exclusions = append(exclusions, "identity conflict: "+node.CapacityConflict)
 		}

@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/state"
@@ -456,7 +457,7 @@ func rankCandidatesWithKeys(candidates []models.NodeFacts, reqs models.TaskRequi
 
 func RankCandidates(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) []models.NodeFacts {
 	eligible := make([]models.NodeFacts, 0, len(candidates))
-	for _, n := range models.CapacityView(candidates) {
+	for _, n := range models.DecisionView(candidates, time.Now()) {
 		if n.CapacityEligible() {
 			eligible = append(eligible, n)
 		}

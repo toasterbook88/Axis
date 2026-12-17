@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
@@ -13,7 +14,7 @@ import (
 )
 
 func observed(name, id string) models.NodeFacts {
-	return models.NodeFacts{Name: name, Status: models.StatusComplete,
+	return models.NodeFacts{Name: name, CollectedAt: time.Now(), Status: models.StatusComplete,
 		Epistemic: &models.EpistemicState{VerifiedBy: models.VerifiedByConfig},
 		Identity:  &models.NodeIdentity{StableID: id},
 		Resources: &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 8192}}

@@ -721,6 +721,9 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if !nf.CapacityEligible() {
 		return fmt.Errorf("cannot start model on %q: complete resource observation required", nf.Name)
 	}
+	if !nf.RuntimeEvidence.Current(time.Now()) || nf.CoreIssue(time.Now()) != "" {
+		return fmt.Errorf("cannot start model on %q: current core and runtime evidence required", nf.Name)
+	}
 	if profile.Engine == models.EngineOllama {
 		return placeOllamaModel(ctx, cmd, nf, cfgNode, profile, source, snap, startedAt, format)
 	}

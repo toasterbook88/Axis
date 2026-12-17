@@ -27,8 +27,9 @@ func benchNode(name string, freeRAM int64, pressure string, tools ...string) mod
 				{Vendor: "nvidia", Model: "RTX 4090", VRAMMB: 24576, Capabilities: []string{"cuda"}},
 			},
 		},
-		Tools:       toolInfos,
-		CollectedAt: time.Now().UTC(),
+		Tools:           toolInfos,
+		RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now(), Coverage: models.RuntimeObserved},
+		CollectedAt:     time.Now().UTC(),
 	}
 }
 

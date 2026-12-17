@@ -323,8 +323,10 @@ type NodeFacts struct {
 	Error  string     `json:"error,omitempty" yaml:"error,omitempty"`
 	// PartialReasons lists probe-level failures when Status is partial.
 	// Additive: older consumers can ignore this field.
-	PartialReasons []PartialReason `json:"partial_reasons,omitempty" yaml:"partial_reasons,omitempty"`
-	CollectedAt    time.Time       `json:"collected_at" yaml:"collected_at"`
+	PartialReasons      []PartialReason `json:"partial_reasons,omitempty" yaml:"partial_reasons,omitempty"`
+	CollectedAt         time.Time       `json:"collected_at" yaml:"collected_at"`
+	RuntimeEvidence     RuntimeEvidence `json:"runtime_evidence,omitzero" yaml:"runtime_evidence,omitempty"`
+	CapacityUnavailable string          `json:"capacity_unavailable,omitempty" yaml:"capacity_unavailable,omitempty"`
 }
 
 // PartialReason records a single fact-probe failure for operator diagnostics.

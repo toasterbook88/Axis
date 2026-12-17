@@ -105,6 +105,7 @@ func ComposeManagedTarget(ctx context.Context, cfg ManagedTargetConfig, deps man
 	if err != nil {
 		return none, err
 	}
+	observedAt := time.Now().UTC()
 	total, err := capacity.TotalRAMMB(ctx)
 	if err != nil {
 		return none, err
@@ -115,6 +116,7 @@ func ComposeManagedTarget(ctx context.Context, cfg ManagedTargetConfig, deps man
 	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
 	ledger.SetNodeLimits([]models.NodeFacts{{
 		Name: cfg.NodeName, Status: models.StatusComplete, Identity: identity,
+		CollectedAt:         observedAt,
 		ReservationTargetID: models.NormalizeStableID(identity.StableID),
 		Resources:           &models.Resources{RAMTotalMB: total}, SystemReserveMB: cfg.SystemReserveMB,
 	}})

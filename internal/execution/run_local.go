@@ -11,11 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/procutil"
-	"github.com/toasterbook88/axis/internal/reservation"
-	"github.com/toasterbook88/axis/internal/skills"
-	"github.com/toasterbook88/axis/internal/state"
 )
 
 func probeLocalAvailableRAMMB(ctx context.Context) (int64, error) {
@@ -107,20 +103,8 @@ func parseLinuxAvailableRAMMB(out string) (int64, error) {
 	return 0, fmt.Errorf("MemAvailable not found")
 }
 
-func runLocal(
-	ctx context.Context,
-	st *state.ClusterState,
-	skillStore *skills.Store,
-	owner state.ExecutionOwner,
-	req GuardedExecutionRequest,
-	reqs models.TaskRequirements,
-	resp GuardedExecutionResult,
-	reservationMB int64,
-	command string,
-	extraEnv []string,
-	contextJSON []byte,
-	ledger *reservation.Ledger,
-) (GuardedExecutionResult, error) {
+func runLocal(ctx context.Context, p *PreparedExecution) (GuardedExecutionResult, error) {
+	req, resp, ledger := p.Request, p.Result, p.Ledger
 	runtimeChanged := false
 	defer func() {
 		if runtimeChanged {
@@ -135,7 +119,7 @@ func runLocal(
 	}
 	defer os.Remove(contextFile.Name())
 
-	if _, err := contextFile.Write(contextJSON); err != nil {
+	if _, err := contextFile.Write(p.ContextJSON); err != nil {
 		_ = contextFile.Close()
 		resp.Error = err.Error()
 		return resp, err
@@ -150,13 +134,13 @@ func runLocal(
 		"BEST_NODE=" + resp.Node,
 		"AXIS_EXECUTION_MODE=" + req.Mode,
 		"AXIS_CONFIRM=" + req.Confirm,
-		fmt.Sprintf("AXIS_RESERVATION_MB=%d", reservationMB),
+		fmt.Sprintf("AXIS_RESERVATION_MB=%d", p.ReservationMB),
 	}
 	if resp.ExecID != "" {
 		envVars = append(envVars, "AXIS_EXECUTION_PARENT_ID="+resp.ExecID)
 	}
 	env := append(os.Environ(), envVars...)
-	env = append(env, extraEnv...)
+	env = append(env, p.ExtraEnv...)
 
 	execID := resp.ExecID
 	if execID == "" {
@@ -189,18 +173,7 @@ func runLocal(
 	}
 
 	if ledger != nil {
-		entry := reservation.Entry{
-			ID:           execID,
-			Node:         resp.Node,
-			OwnerExecID:  execID,
-			OwnerSurface: owner.Surface,
-			OwnerPID:     os.Getpid(),
-			OwnerOrigin:  owner.Origin,
-			RAMMB:        reservationMB,
-			Description:  req.Description,
-			ExpiresAt:    time.Now().UTC().Add(5 * time.Minute),
-		}
-		if _, acquireErr := ledger.Reserve(entry); acquireErr != nil {
+		if acquireErr := p.reserve(ctx, execID); acquireErr != nil {
 			resp.Error = acquireErr.Error()
 			return resp, acquireErr
 		}
@@ -216,10 +189,19 @@ func runLocal(
 	startedAt := time.Now().UTC()
 	runCtx, shellPID := withLocalPIDSink(ctx)
 	vramStop := startTaskVRAMSampler(ctx, 500*time.Millisecond, shellPID.PID)
+	var refusal error
 	out, peakRAMMB, runErr := runWithReservationHeartbeat(ledger, execID, func() (string, int64, error) {
-		return runLocalWithOutput(runCtx, command, env, stdoutWriter, stderrWriter)
+		if refusal = p.checkEvidence(ctx); refusal != nil {
+			return "", 0, refusal
+		}
+		return runLocalWithOutput(runCtx, p.Command, env, stdoutWriter, stderrWriter)
 	})
 	peakVRAMMB := vramStop()
+	if refusal != nil {
+		// No command ran. Do not record a workload failure.
+		resp.Error = refusal.Error()
+		return resp, refusal
+	}
 	elapsed := time.Since(startedAt)
 	resp.Output = out
 	resp.ExitCode = exitCode(runErr)
@@ -227,17 +209,17 @@ func runLocal(
 	resp.ObservedVRAMMB = peakVRAMMB
 	if runErr != nil {
 		resp.Error = runErr.Error()
-		recordFailure(skillStore, req.Description, resp.ExitCode)
+		recordFailure(p.SkillStore, req.Description, resp.ExitCode)
 		runtimeChanged = true
-		recordExecutionOutcome(st, reqs, resp, runErr, elapsed, peakRAMMB)
+		recordExecutionOutcome(p.State, p.Requirements, resp, runErr, elapsed, peakRAMMB)
 		resp.ObservedRSSMB = peakRAMMB
 		resp.WallTimeMS = durationMilliseconds(elapsed)
 		return resp, runErr
 	}
 
-	recordSuccess(skillStore, req.Description, command, resp.Node)
+	recordSuccess(p.SkillStore, req.Description, p.Command, resp.Node)
 	runtimeChanged = true
-	recordExecutionOutcome(st, reqs, resp, nil, elapsed, peakRAMMB)
+	recordExecutionOutcome(p.State, p.Requirements, resp, nil, elapsed, peakRAMMB)
 	resp.OK = true
 	resp.ObservedRSSMB = peakRAMMB
 	resp.WallTimeMS = durationMilliseconds(elapsed)

@@ -315,7 +315,7 @@ func TestOrdinaryGrantsKeepWorkingOnUnverifiedNodesBesideManagedHold(t *testing.
 	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
 		t.Fatal(err)
 	}
-	unverified := models.NodeFacts{Name: "unverified-node", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
+	unverified := models.NodeFacts{Name: "unverified-node", CollectedAt: capacityTime, Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
 	for _, l := range []*Ledger{a, b} {
 		l.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
 	}
@@ -341,7 +341,7 @@ func TestOrdinaryGrantOnNodeThatLostIdentityStillSharesItsManagedHold(t *testing
 	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", "", 3000, 0), fixedObservation(t)); err != nil {
 		t.Fatal(err)
 	}
-	lost := models.NodeFacts{Name: managedNode, Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
+	lost := models.NodeFacts{Name: managedNode, CollectedAt: capacityTime, Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
 	b.SetNodeLimits([]models.NodeFacts{lost})
 	if _, err := b.Reserve(Entry{ID: "fits", Node: managedNode, RAMMB: 100}); err != nil {
 		t.Fatalf("ordinary grant refused on a node without identity: %v", err)
@@ -423,7 +423,7 @@ func managedLedgers(t *testing.T) (*Ledger, *Ledger) {
 }
 
 func managedFacts(name, id string) models.NodeFacts {
-	return models.NodeFacts{Name: name, Status: models.StatusComplete, Identity: &models.NodeIdentity{StableID: id},
+	return models.NodeFacts{Name: name, CollectedAt: capacityTime, Status: models.StatusComplete, Identity: &models.NodeIdentity{StableID: id},
 		ReservationTargetID: id, Resources: &models.Resources{RAMTotalMB: 8192}}
 }
 

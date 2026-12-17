@@ -135,6 +135,16 @@ func ApplyReservationView(snap *models.ClusterSnapshot, st *state.ClusterState, 
 // same entry slice can be fingerprinted for a publication envelope, ensuring
 // the evidence and rendered capacity derive from exactly the same ledger read.
 func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterState, entries []reservation.Entry, ledgerAvailable bool) {
+	applyEntries(snap, st, entries, ledgerAvailable, os.Getenv("AXIS_EXECUTION_PARENT_ID"))
+}
+
+// ApplyIssuerEntries publishes every committed charge. A service's environment
+// cannot establish a parent relationship for an independent client.
+func ApplyIssuerEntries(snap *models.ClusterSnapshot, st *state.ClusterState, entries []reservation.Entry, ledgerAvailable bool) {
+	applyEntries(snap, st, entries, ledgerAvailable, "")
+}
+
+func applyEntries(snap *models.ClusterSnapshot, st *state.ClusterState, entries []reservation.Entry, ledgerAvailable bool, parentID string) {
 	if snap == nil {
 		return
 	}
@@ -145,7 +155,6 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 	reservedByNode := make(map[string]int64)
 	owners := reservation.NewChargeOwners(snap.Nodes)
 	if ledgerAvailable {
-		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
 		adjusted := make(map[string]bool)
 		for _, entry := range entries {
 			name := owners.Node(entry)

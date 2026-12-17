@@ -285,7 +285,8 @@ func fixtureCapacity(t *testing.T, fixture *approvalFixture, accelerator models.
 	t.Helper()
 	ledger := reservation.NewLedger(reservation.DefaultLimits(), nil)
 	ledger.SetNodeLimits([]models.NodeFacts{{Name: "example-node", Status: models.StatusComplete,
-		Identity: &models.NodeIdentity{StableID: fixture.target.NodeID}, ReservationTargetID: fixture.target.NodeID,
+		CollectedAt: time.Now(),
+		Identity:    &models.NodeIdentity{StableID: fixture.target.NodeID}, ReservationTargetID: fixture.target.NodeID,
 		Resources: &models.Resources{RAMTotalMB: 8192}}})
 	if err := ledger.Save(); err != nil {
 		t.Fatal(err)

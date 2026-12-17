@@ -109,6 +109,7 @@ func LoadCachedWithAddr(ctx context.Context, daemonAddr string) (*Context, error
 	}
 
 	applyReservationEntries(snap, st, ledgerEntries, ledgerAvailable)
+	snap.ProjectEvidence(time.Now())
 	if err != nil {
 		models.AppendWarningIfMissing(snap, models.Warning{
 			Kind:    "state",
@@ -176,7 +177,7 @@ func badgeCacheRead(snap *models.ClusterSnapshot, source string) {
 	if snap == nil {
 		return
 	}
-	snap.RecheckCapacity()
+	snap.ProjectEvidence(time.Now())
 	var age time.Duration
 	if !snap.Timestamp.IsZero() {
 		age = max(time.Since(snap.Timestamp).Round(time.Second), 0)

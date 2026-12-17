@@ -762,22 +762,12 @@ func TestRunRemoteUsesVariableBasedTrap(t *testing.T) {
 	reqs := models.TaskRequirements{Workload: models.WorkloadProfileMatch{Class: models.ClassRepoAnalysis}}
 	resp := GuardedExecutionResult{Node: "testnode"}
 
-	_, err := runRemote(
-		context.Background(),
-		rt.State,
-		rt.Skills,
-		state.ExecutionOwner{Surface: "test"},
-		req,
-		reqs,
-		resp,
-		cfgNodes[0],
-		"",
-		0,
-		"echo hello",
-		nil,
-		[]byte(`{"test":true}`),
-		nil,
-	)
+	_, err := runRemote(t.Context(), &PreparedExecution{
+		State: rt.State, SkillStore: rt.Skills, Owner: state.ExecutionOwner{Surface: "test"},
+		Request: req, Requirements: reqs, Result: resp, TargetConfig: cfgNodes[0],
+		TargetNode: models.NodeFacts{Name: resp.Node, Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		Command:    "echo hello", ContextJSON: []byte(`{"test":true}`),
+	})
 	if err != nil {
 		t.Fatalf("runRemote failed: %v", err)
 	}
@@ -954,9 +944,10 @@ func TestPrepareGuardedExecutionRemoteNodeNotInConfig(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:     "remote-node",
-					Hostname: "remote.example",
-					Status:   models.StatusComplete,
+					Name:        "remote-node",
+					CollectedAt: time.Now().UTC(),
+					Hostname:    "remote.example",
+					Status:      models.StatusComplete,
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -1520,7 +1511,11 @@ func testGuardedRuntime(t *testing.T, nodes []models.NodeFacts) *runtimectx.Cont
 		}
 	})
 	cfgNodes := make([]config.NodeConfig, 0, len(nodes))
-	for _, node := range nodes {
+	for i := range nodes {
+		node := &nodes[i]
+		node.CollectedAt = time.Now().UTC()
+		node.RecordDirectRuntime(nil)
+		node.ReservationTargetID = node.ObservedStableID()
 		cfgNodes = append(cfgNodes, config.NodeConfig{
 			Name:     node.Name,
 			Hostname: node.Hostname,
@@ -1539,11 +1534,7 @@ func testGuardedRuntime(t *testing.T, nodes []models.NodeFacts) *runtimectx.Cont
 		Skills: &skills.Store{},
 		Ledger: func() *reservation.Ledger {
 			l := reservation.NewLedger(reservation.DefaultLimits(), nil)
-			for _, n := range nodes {
-				if n.Resources != nil {
-					l.SetNodeCapacity(n.Name, n.Resources.RAMTotalMB)
-				}
-			}
+			l.SetNodeLimits(nodes)
 			return l
 		}(),
 	}
@@ -1650,22 +1641,12 @@ func TestRunRemoteWithPortForwarding(t *testing.T) {
 	reqs := models.TaskRequirements{Workload: models.WorkloadProfileMatch{Class: models.ClassRepoAnalysis}}
 	resp := GuardedExecutionResult{Node: "testnode"}
 
-	_, err := runRemote(
-		context.Background(),
-		rt.State,
-		rt.Skills,
-		state.ExecutionOwner{Surface: "test"},
-		req,
-		reqs,
-		resp,
-		cfgNodes[0],
-		"",
-		0,
-		"echo hello",
-		nil,
-		[]byte(`{"test":true}`),
-		nil,
-	)
+	_, err := runRemote(t.Context(), &PreparedExecution{
+		State: rt.State, SkillStore: rt.Skills, Owner: state.ExecutionOwner{Surface: "test"},
+		Request: req, Requirements: reqs, Result: resp, TargetConfig: cfgNodes[0],
+		TargetNode: models.NodeFacts{Name: resp.Node, Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		Command:    "echo hello", ContextJSON: []byte(`{"test":true}`),
+	})
 	if err != nil {
 		t.Fatalf("runRemote failed: %v", err)
 	}
@@ -1710,22 +1691,12 @@ func TestRunRemotePortForwardingNotSupported(t *testing.T) {
 	reqs := models.TaskRequirements{Workload: models.WorkloadProfileMatch{Class: models.ClassRepoAnalysis}}
 	resp := GuardedExecutionResult{Node: "testnode"}
 
-	_, err := runRemote(
-		context.Background(),
-		rt.State,
-		rt.Skills,
-		state.ExecutionOwner{Surface: "test"},
-		req,
-		reqs,
-		resp,
-		cfgNodes[0],
-		"",
-		0,
-		"echo hello",
-		nil,
-		[]byte(`{"test":true}`),
-		nil,
-	)
+	_, err := runRemote(t.Context(), &PreparedExecution{
+		State: rt.State, SkillStore: rt.Skills, Owner: state.ExecutionOwner{Surface: "test"},
+		Request: req, Requirements: reqs, Result: resp, TargetConfig: cfgNodes[0],
+		TargetNode: models.NodeFacts{Name: resp.Node, Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		Command:    "echo hello", ContextJSON: []byte(`{"test":true}`),
+	})
 	if err == nil {
 		t.Fatal("expected error due to executor not supporting port forwarding")
 	}

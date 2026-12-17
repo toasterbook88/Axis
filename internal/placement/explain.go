@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/state"
@@ -22,7 +23,7 @@ func (e candidateEvaluation) Eligible() bool {
 func evaluateCandidates(reqs models.TaskRequirements, nodes []models.NodeFacts, st *state.ClusterState) []candidateEvaluation {
 	cachedModelName := inferenceModelName(reqs)
 	evals := make([]candidateEvaluation, 0, len(nodes))
-	for _, n := range models.CapacityView(nodes) {
+	for _, n := range models.DecisionView(nodes, time.Now()) {
 		evals = append(evals, evaluateCandidate(reqs, n, st, cachedModelName))
 	}
 	return evals
@@ -30,6 +31,9 @@ func evaluateCandidates(reqs models.TaskRequirements, nodes []models.NodeFacts, 
 
 func evaluateCandidate(reqs models.TaskRequirements, n models.NodeFacts, st *state.ClusterState, cachedModelName string) candidateEvaluation {
 	eval := candidateEvaluation{Node: n}
+	if n.CapacityUnavailable != "" {
+		eval.ExclusionReasons = append(eval.ExclusionReasons, n.CapacityUnavailable)
+	}
 	eval.ExclusionReasons = append(eval.ExclusionReasons, reservationExclusionReasons(reqs, n)...)
 
 	if requiresAppleFoundationModels(reqs) {

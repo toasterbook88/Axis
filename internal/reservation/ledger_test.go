@@ -383,6 +383,7 @@ func TestSummaryKeepsTargetHoldWhenIdentityIsCleared(t *testing.T) {
 	node := models.NodeFacts{
 		Name:                "node-a",
 		Status:              models.StatusComplete,
+		CollectedAt:         time.Now(),
 		ReservationTargetID: "target-a",
 		Identity:            &models.NodeIdentity{StableID: "target-a"},
 		Resources:           &models.Resources{RAMTotalMB: 16384},
@@ -412,6 +413,7 @@ func TestSummaryKeepsTargetHoldWhenTwoNodesClaimTheTarget(t *testing.T) {
 		return models.NodeFacts{
 			Name:                name,
 			Status:              models.StatusComplete,
+			CollectedAt:         time.Now(),
 			ReservationTargetID: "target-a",
 			Identity:            &models.NodeIdentity{StableID: "target-a"},
 			Resources:           &models.Resources{RAMTotalMB: 16384},

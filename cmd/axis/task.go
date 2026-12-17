@@ -899,7 +899,7 @@ func clusterSummaryLine(snap *models.ClusterSnapshot) string {
 	}
 	totalReservable := snap.Summary.TotalReservableMB
 	if totalReservable <= 0 {
-		for _, node := range models.CapacityView(snap.Nodes) {
+		for _, node := range models.DecisionView(snap.Nodes, time.Now()) {
 			totalReservable += node.ReservableRAM()
 		}
 	}
@@ -936,7 +936,7 @@ func selectContextNode(nodes []models.NodeFacts, reqs models.TaskRequirements) (
 		return ranked[0], true
 	}
 
-	for _, n := range models.CapacityView(nodes) {
+	for _, n := range models.DecisionView(nodes, time.Now()) {
 		if n.CapacityEligible() {
 			return n, true
 		}

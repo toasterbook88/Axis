@@ -41,7 +41,8 @@ func enginePlanFixture(t *testing.T) (Intent, Evidence, *models.ClusterSnapshot,
 		const artifactSize = 1024 * 1024 * 1024
 		node := models.NodeFacts{
 			Name: "node-" + key, Status: models.StatusComplete, CollectedAt: observed,
-			Identity: &models.NodeIdentity{StableID: "physical-" + key}, ReservationTargetID: "physical-" + key,
+			RuntimeEvidence: models.RuntimeEvidence{ObservedAt: observed, Coverage: models.RuntimeObserved},
+			Identity:        &models.NodeIdentity{StableID: "physical-" + key}, ReservationTargetID: "physical-" + key,
 			Resources: &models.Resources{RAMTotalMB: 32768, RAMFreeMB: 16000,
 				Volumes: []models.Volume{{Mount: "/models", Kind: "local"}}},
 			DiskWeights: []models.DiskWeight{{Path: "/models/fixture.gguf", Volume: "/models", Bytes: artifactSize, Format: "gguf"}},

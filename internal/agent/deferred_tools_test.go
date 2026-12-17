@@ -582,9 +582,10 @@ func TestToolCall_SafetyApprovalIsolationAndRefusals(t *testing.T) {
 			Snapshot: &models.ClusterSnapshot{
 				Status: models.SnapshotHealthy,
 				Nodes: []models.NodeFacts{{
-					Name:     "node-a",
-					Hostname: "localhost",
-					Status:   models.StatusComplete,
+					Name:        "node-a",
+					Hostname:    "localhost",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,

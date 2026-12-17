@@ -97,6 +97,7 @@ func LoadLive(ctx context.Context) (*Context, error) {
 	}
 	snap.Publication = publicationEnvelope
 	applyReservationEntries(snap, st, ledgerEntries, ledgerAvailable)
+	snap.ProjectEvidence(time.Now())
 	if err != nil {
 		snap.Warnings = append(snap.Warnings, models.Warning{
 			Kind:    "state",

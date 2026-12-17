@@ -220,7 +220,8 @@ func rootEngineIntentFixture(t *testing.T, root string) (string, models.ClusterS
 		},
 		Nodes: []models.NodeFacts{{
 			Name: "fixture-node", Status: models.StatusComplete, OS: "darwin", CollectedAt: now,
-			Identity: &models.NodeIdentity{StableID: "fixture-target"}, ReservationTargetID: "fixture-target",
+			RuntimeEvidence: models.RuntimeEvidence{ObservedAt: now, Coverage: models.RuntimeObserved},
+			Identity:        &models.NodeIdentity{StableID: "fixture-target"}, ReservationTargetID: "fixture-target",
 			Resources: &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 8192, MemoryTopology: models.MemoryTopologyUnified,
 				Volumes: []models.Volume{{Mount: "/models", Kind: "local"}},
 				GPUs:    []models.GPUInfo{{Vendor: "apple", Capabilities: []string{"metal"}}}},

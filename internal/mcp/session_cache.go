@@ -25,12 +25,14 @@ type SessionCache struct {
 	ttl       time.Duration
 	useCache  bool
 	cacheAddr string
+	now       func() time.Time
 }
 
 func NewSessionCache(ttl time.Duration, useCache bool, cacheAddr string) *SessionCache {
 	return &SessionCache{
 		entries:   make(map[string]*mcpCacheEntry),
 		ttl:       ttl,
+		now:       time.Now,
 		useCache:  useCache,
 		cacheAddr: cacheAddr,
 	}
@@ -57,8 +59,8 @@ func (c *SessionCache) get(ctx context.Context, sessionID string, placement bool
 	c.mu.Unlock()
 
 	// Entries are immutable once installed. State is shared read-only.
-	if entry.snapshot != nil && (!placement || entry.hasState) && time.Since(entry.cachedAt) < c.ttl {
-		return daemon.CloneSnapshot(entry.snapshot), entry.state, nil
+	if entry.snapshot != nil && (!placement || entry.hasState) && c.now().Sub(entry.cachedAt) < c.ttl {
+		return c.sessionView(entry.snapshot), entry.state, nil
 	}
 
 	var snap *models.ClusterSnapshot
@@ -83,7 +85,7 @@ func (c *SessionCache) get(ctx context.Context, sessionID string, placement bool
 
 	next := &mcpCacheEntry{
 		snapshot: daemon.CloneSnapshot(snap),
-		state:    st, hasState: placement, cachedAt: time.Now(),
+		state:    st, hasState: placement, cachedAt: c.now(),
 	}
 	c.mu.Lock()
 	if c.entries[sessionID] != entry {
@@ -92,7 +94,13 @@ func (c *SessionCache) get(ctx context.Context, sessionID string, placement bool
 	}
 	c.entries[sessionID] = next
 	c.mu.Unlock()
-	return daemon.CloneSnapshot(next.snapshot), next.state, nil
+	return c.sessionView(next.snapshot), next.state, nil
+}
+
+func (c *SessionCache) sessionView(snap *models.ClusterSnapshot) *models.ClusterSnapshot {
+	view := daemon.CloneSnapshot(snap)
+	view.ProjectEvidence(c.now())
+	return view
 }
 
 func (c *SessionCache) InvalidateAll() {

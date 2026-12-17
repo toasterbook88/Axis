@@ -3,6 +3,7 @@ package daemon
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
@@ -18,7 +19,7 @@ func TestAdmissionRequiresTheCommittedLeaseNameInCurrentView(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := func(name, stableID string, configured bool) models.NodeFacts {
-		n := models.NodeFacts{Name: name, Identity: models.NewNodeIdentity(stableID, "fixture"), Status: models.StatusComplete}
+		n := models.NodeFacts{Name: name, CollectedAt: time.Now(), Identity: models.NewNodeIdentity(stableID, "fixture"), Status: models.StatusComplete}
 		if configured {
 			n.Role = "worker"
 		}

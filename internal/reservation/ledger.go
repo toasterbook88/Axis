@@ -162,6 +162,11 @@ type Ledger struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
+	// Limit changes must be ordered with the final admission decision and
+	// replacement, but never block revocation behind a wait for the file lock.
+	limitsMu     sync.RWMutex
+	nodeObserved map[string]time.Time
+
 	// nodeRAM maps node name → total RAM in MB (populated from snapshots).
 	nodeRAM map[string]int64
 	// nodeTargets binds names to the physical targets observed at grant time.
@@ -182,7 +187,8 @@ type Ledger struct {
 	// both are needed. Holding it during I/O leaves mu free so concurrent
 	// readers are not blocked while the ledger is written to disk.
 	fileMu   sync.Mutex
-	lockFile *os.File // file lock for cross-process synchronization
+	lockFile *os.File     // file lock for cross-process synchronization
+	issuer   *issuerLease // non-nil only for an isolated ordinary issuer
 
 	// Metrics
 	totalReserved   int64
@@ -210,6 +216,11 @@ func NewLedger(limits Limits, logger *slog.Logger) *Ledger {
 // SetNodeCapacity updates the total RAM capacity for a node.
 // Called when snapshots are refreshed.
 func (l *Ledger) SetNodeCapacity(node string, totalRAMMB int64) {
+	if l.IsIssuer() {
+		return
+	}
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nodeRAM[node] = totalRAMMB
@@ -218,6 +229,11 @@ func (l *Ledger) SetNodeCapacity(node string, totalRAMMB int64) {
 // SetNodeReserve updates the system reserve override for a node.
 // A value <= 0 clears the override and falls back to limits.SystemReserveMB.
 func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
+	if l.IsIssuer() {
+		return
+	}
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if reserveMB <= 0 {
@@ -230,11 +246,15 @@ func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
 // SetNodeLimits replaces the whole snapshot's capacity, keeping existing
 // commitments even when their node disappears. A nil snapshot revokes grants.
 func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	clear(l.nodeRAM)
 	clear(l.nodeReserve)
 	l.nodeTargets = make(map[string]string)
+	l.nodeObserved = make(map[string]time.Time)
+	now := l.now()
 	rows := models.CapacityView(nodes)
 	l.owners = NewChargeOwners(rows)
 	for _, n := range rows {
@@ -244,6 +264,13 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 			continue
 		}
 		l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
+		// Preserve an explicit invalid source. It must not become eligible
+		// later when the wall clock catches up with a future timestamp.
+		if n.CoreIssue(now) == "" {
+			l.nodeObserved[n.Name] = n.CollectedAt
+		} else {
+			l.nodeObserved[n.Name] = time.Time{}
+		}
 		if n.SystemReserveMB > 0 {
 			l.nodeReserve[n.Name] = n.SystemReserveMB
 		}
@@ -282,12 +309,13 @@ func (l *Ledger) ReserveContext(ctx context.Context, req Entry) (*Entry, error) 
 	if err := checkOrdinaryRequest(req); err != nil {
 		return nil, err
 	}
-	return l.reserve(ctx, Path(), req, grantWindow{}, nil, nil)
+	return l.reserve(ctx, l.path(), req, grantWindow{}, nil, nil)
 }
 
 type grantWindow struct {
-	observedAt time.Time // set only for a standalone snapshot grant
-	before     time.Time
+	observedAt  time.Time // set only for a standalone snapshot grant
+	before      time.Time
+	sourceLimit time.Duration
 }
 
 // ReserveFromSnapshot uses a private ledger. Reclamation and admission share
@@ -299,7 +327,7 @@ func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSna
 	if snap == nil || snap.Timestamp.IsZero() || maxAge <= 0 {
 		return nil, errors.New("reservation: snapshot time and positive freshness window required")
 	}
-	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge)}
+	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge), sourceLimit: min(maxAge, models.CoreMaxAge)}
 	now := time.Now()
 	if now.Before(window.observedAt) || !now.Before(window.before) {
 		return nil, errors.New("reservation: cluster snapshot is stale or from the future")
@@ -402,6 +430,13 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 	var snap []*Entry
 	var reservedMetricBefore int64
 	var replay bool
+	l.limitsMu.RLock()
+	holdingLimits := true
+	defer func() {
+		if holdingLimits {
+			l.limitsMu.RUnlock()
+		}
+	}()
 	result, err := func() (*Entry, error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -426,6 +461,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			return nil, fmt.Errorf("reservation: target identity changed or is unavailable")
 		}
 		req.TargetStableID = target
+		if l.IsIssuer() && !boundEntry(req) {
+			return nil, fmt.Errorf("reservation: isolated issuer requires a verified target")
+		}
 
 		totalRAM, ok := l.nodeRAM[req.Node]
 		if !ok || totalRAM <= 0 {
@@ -450,7 +488,10 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		var clusterReserved int64
 		var parentEntry *Entry
 		var hasManaged bool
-		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
+		var parentID string
+		if !l.IsIssuer() {
+			parentID = os.Getenv("AXIS_EXECUTION_PARENT_ID")
+		}
 		for _, e := range l.entries {
 			// Capacity uses the current entries, including another process's
 			// leases reloaded under the file lock, not cumulative metrics.
@@ -534,6 +575,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 				return nil, errors.New("reservation: snapshot no longer fresh at admission")
 			}
 		}
+		if managedAdmission == nil && !l.currentSource(req.Node, l.now(), window.sourceLimit) {
+			return nil, errors.New("reservation: source measurement missing, incomplete, stale or from the future")
+		}
 		req.CreatedAt = now
 		if managedAdmission == nil {
 			req.LastHeartbeat = now
@@ -570,14 +614,24 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			writeErr = writeManagedLedger(store, root, data)
 		}
 	}
+	l.limitsMu.RUnlock()
+	holdingLimits = false
 	if writeErr != nil {
+		committed, readErr := l.readAfterWriteFailure(path, store, root)
 		l.mu.Lock()
-		delete(l.entries, req.ID)
-		l.totalReserved = reservedMetricBefore
+		if readErr == nil {
+			l.entries = make(map[string]*Entry, len(committed))
+			for _, record := range committed {
+				l.entries[record.ID] = record
+			}
+			if l.entries[req.ID] == nil {
+				l.totalReserved = reservedMetricBefore
+			}
+		}
 		l.reserveFailures++
 		l.mu.Unlock()
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
-		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
+		return nil, fmt.Errorf("reservation: persist ledger: %w", errors.Join(writeErr, readErr))
 	}
 	// Leases staged for reclamation are now persisted with the grant.
 	repairs.EmitAll(l.logger, reclaimReceipts)
@@ -700,6 +754,15 @@ func (l *Ledger) Release(id string) error {
 		return nil
 	}
 
+	if err := l.writeSnapshot(snap); err != nil {
+		// Do not drop a charge from memory or announce a release when
+		// persistence is uncertain. The next locked read reconciles it.
+		l.mu.Lock()
+		l.entries[id] = &released
+		l.totalReleased -= released.RAMMB
+		l.mu.Unlock()
+		return err
+	}
 	l.logger.Info("reservation released", "id", id, "node", released.Node, "ram_mb", released.RAMMB)
 
 	// Advisory event
@@ -709,7 +772,7 @@ func (l *Ledger) Release(id string) error {
 		"ram_mb": released.RAMMB,
 	})
 
-	return l.writeSnapshot(snap)
+	return nil
 }
 
 // Heartbeat updates the liveness timestamp for a reservation.
@@ -754,6 +817,10 @@ func (l *Ledger) Heartbeat(id string) error {
 // Reclaim removes all stale and expired reservations. Returns count reclaimed.
 // This is the primary orphan sweeper for the ledger.
 func (l *Ledger) Reclaim() int {
+	if l.IsIssuer() {
+		// Absence of a recent heartbeat cannot establish termination.
+		return 0
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -854,7 +921,7 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	total, ok := l.nodeRAM[node]
-	if !ok {
+	if !ok || !l.currentSource(node, l.now(), 0) {
 		return 0
 	}
 	allocatable := total - l.systemReserveFor(node)
@@ -879,6 +946,9 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 	summary := NodeSummary{
 		Node:       node,
 		TotalRAMMB: l.nodeRAM[node],
+	}
+	if !l.currentSource(node, now, 0) {
+		summary.TotalRAMMB = 0
 	}
 	for _, e := range l.entries {
 		if l.owners.Node(*e) != node {
@@ -906,6 +976,9 @@ func (l *Ledger) Summary() ClusterSummary {
 
 	nodeMap := make(map[string]*NodeSummary)
 	for node, ram := range l.nodeRAM {
+		if !l.currentSource(node, now, 0) {
+			ram = 0
+		}
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
 	var cs ClusterSummary

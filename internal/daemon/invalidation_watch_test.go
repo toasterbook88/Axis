@@ -27,7 +27,7 @@ func TestRejectedConfigDuringActiveRefresh(t *testing.T) {
 			var calls atomic.Int32
 			d := NewDefault(time.Hour)
 			d.SetSnapshotPath("")
-			d.collector = func(ctx context.Context) (*models.ClusterSnapshot, error) {
+			d.collector = func(context.Context) (*models.ClusterSnapshot, error) {
 				n := calls.Add(1)
 				cfg, err := config.Load(path)
 				if err != nil {
@@ -35,10 +35,12 @@ func TestRejectedConfigDuringActiveRefresh(t *testing.T) {
 				}
 				if n == 1 {
 					close(started)
+					// Hold the old collector even after invalidation cancels
+					// its context. The next version must remain queued.
 					select {
 					case <-release:
-					case <-ctx.Done():
-						return nil, ctx.Err()
+					case <-time.After(5 * time.Second):
+						return nil, context.DeadlineExceeded
 					}
 				}
 				return &models.ClusterSnapshot{Timestamp: time.Now(), Status: models.SnapshotHealthy, Summary: models.ClusterSummary{TotalNodes: len(cfg.Nodes)}}, nil
@@ -92,7 +94,7 @@ func TestRejectedConfigDuringActiveRefresh(t *testing.T) {
 				deadline := time.Now().Add(3 * time.Second)
 				for {
 					d.pendingMu.Lock()
-					queued := d.pendingTriggers[RefreshTriggerConfigChange]
+					queued := d.pendingTriggers[RefreshTriggerConfigChange] != nil
 					d.pendingMu.Unlock()
 					if queued {
 						break

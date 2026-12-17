@@ -151,9 +151,9 @@ func PlanEngine(intent Intent, evidence Evidence, snapshot *models.ClusterSnapsh
 	}
 
 	nodes := make(map[string][]models.NodeFacts)
-	for _, node := range models.CapacityView(snapshot.Nodes) {
+	for _, node := range models.DecisionView(snapshot.Nodes, now) {
 		if node.Identity != nil {
-			if node.CollectedAt.After(pub.Facts.ObservedAt) {
+			if node.CollectedAt.After(pub.Facts.ObservedAt) || node.RuntimeEvidence.ObservedAt.After(pub.Facts.ObservedAt) {
 				node.CollectedAt = time.Time{}
 			}
 			id := models.NormalizeStableID(node.Identity.StableID)
@@ -453,7 +453,7 @@ func qualifyProfile(out *EngineCandidate, r ProfileReceipt, intent Intent, nodes
 	}
 
 	node := nodes[0]
-	if node.Status != models.StatusComplete || node.Resources == nil || node.CollectedAt.IsZero() ||
+	if !node.CapacityEligible() || !node.RuntimeEvidence.Current(now) || node.CollectedAt.IsZero() ||
 		node.CollectedAt.After(now) || now.Sub(node.CollectedAt) > time.Duration(policy.PublicationMaxAgeSeconds)*time.Second {
 		return engineUnknown, "complete and current node facts are required"
 	}

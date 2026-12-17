@@ -67,9 +67,10 @@ func TestRunTaskConfirmDoesNotHoldDispatchMu(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:     "local",
-					Hostname: "localhost",
-					Status:   models.StatusComplete,
+					Name:        "local",
+					Hostname:    "localhost",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,

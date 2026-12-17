@@ -39,6 +39,7 @@ func residentNode(freeMB, systemReserveMB, reservedMB int64) models.NodeFacts {
 		},
 		SystemReserveMB: systemReserveMB,
 		RAMReservedMB:   reservedMB,
+		RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now(), Coverage: models.RuntimeObserved},
 		CollectedAt:     time.Now().UTC(),
 	}
 	n.PopulateMemoryMetrics()

@@ -592,6 +592,7 @@ func TestLoadCachedLedgerHonorsNodeSystemReserve(t *testing.T) {
 		Nodes: []models.NodeFacts{{
 			Name:            "node-a",
 			Status:          models.StatusComplete,
+			CollectedAt:     time.Now(),
 			Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 			SystemReserveMB: 5968,
 		}},

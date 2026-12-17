@@ -56,7 +56,7 @@ func TestAdmissionChargesOriginalPhysicalTargetAfterNameReuse(t *testing.T) {
 	ledger.now = func() time.Time { return now }
 	node := func(name, id string) models.NodeFacts {
 		return models.NodeFacts{
-			Name: name, Identity: &models.NodeIdentity{StableID: id}, Status: models.StatusComplete, ReservationTargetID: id,
+			Name: name, CollectedAt: now, Identity: &models.NodeIdentity{StableID: id}, Status: models.StatusComplete, ReservationTargetID: id,
 			Resources: &models.Resources{RAMTotalMB: 8192},
 		}
 	}

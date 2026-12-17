@@ -185,7 +185,7 @@ func nodeCatalogEntries(node models.NodeFacts) []models.ModelCatalogEntry {
 		e := *byKey[key]
 		e.Node = node.Name
 		e.NodeStatus = node.Status
-		e.ObservedAt = node.CollectedAt
+		e.ObservedAt = runtimeObservation(node)
 		out = append(out, e)
 	}
 	return out

@@ -85,7 +85,7 @@ func (h *v2Handlers) handleCluster(w http.ResponseWriter, r *http.Request) {
 		CacheAge:  fmt.Sprintf("%ds", meta.CacheAgeSec),
 	}
 
-	for _, node := range models.CapacityView(snap.Nodes) {
+	for _, node := range models.DecisionView(snap.Nodes, time.Now()) {
 		if node.Status == "complete" {
 			resp.HealthyNodes++
 		} else {

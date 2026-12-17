@@ -304,9 +304,10 @@ func testExecutionRuntime(cfg *config.Config, st *state.ClusterState, store *ski
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:     "node-a",
-					Hostname: "remote.example",
-					Status:   models.StatusComplete,
+					Name:        "node-a",
+					CollectedAt: time.Now().UTC(),
+					Hostname:    "remote.example",
+					Status:      models.StatusComplete,
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,

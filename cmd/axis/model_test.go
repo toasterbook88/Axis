@@ -151,12 +151,14 @@ func stubModelConfig(t *testing.T, cfg *config.Config) {
 func testSnap() *models.ClusterSnapshot {
 	return &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{{
-			Name:   "storage",
-			Status: models.StatusComplete,
+			Name:        "storage",
+			Status:      models.StatusComplete,
+			CollectedAt: time.Now(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now(), Coverage: models.RuntimeObserved},
 			Tools: []models.ToolInfo{
 				{Name: "llama-server", Path: "/usr/local/bin/llama-server"},
 			},
 			Resources: &models.Resources{
+				RAMTotalMB: 16384, RAMFreeMB: 8192,
 				Volumes: []models.Volume{
 					{Mount: "/mnt/models", Kind: "local"},
 				},

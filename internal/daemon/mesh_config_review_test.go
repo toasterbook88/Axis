@@ -74,11 +74,13 @@ func TestMeshReloadWhileCollectorBlocked(t *testing.T) {
 	release := make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer func() { cancel(); close(release); d.WaitStopped(context.Background()) }()
-	d.collector = func(ctx context.Context) (*models.ClusterSnapshot, error) {
+	d.collector = func(context.Context) (*models.ClusterSnapshot, error) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
+		// Wait for explicit release or test shutdown, even if configuration
+		// invalidation has already cancelled this particular collection.
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -97,7 +99,7 @@ func TestMeshReloadWhileCollectorBlocked(t *testing.T) {
 	write(nodes)
 	waitFor(t, "mesh revalidation before collection completes", func() bool { return !d.Meta().MeshRestartRequired })
 	d.pendingMu.Lock()
-	queued := d.pendingTriggers[RefreshTriggerConfigChange]
+	queued := d.pendingTriggers[RefreshTriggerConfigChange] != nil
 	d.pendingMu.Unlock()
 	if !queued {
 		t.Fatal("configuration changes not queued for follow-up")

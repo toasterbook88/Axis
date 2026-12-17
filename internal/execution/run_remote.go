@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/skills"
-	"github.com/toasterbook88/axis/internal/state"
 	"github.com/toasterbook88/axis/internal/transport"
 
 	"encoding/base64"
@@ -107,22 +105,8 @@ func RunGuarded(ctx context.Context, rt *runtimectx.Context, req GuardedExecutio
 	return RunPreparedExecution(ctx, prepared)
 }
 
-func runRemote(
-	ctx context.Context,
-	st *state.ClusterState,
-	skillStore *skills.Store,
-	owner state.ExecutionOwner,
-	req GuardedExecutionRequest,
-	reqs models.TaskRequirements,
-	resp GuardedExecutionResult,
-	targetConfig config.NodeConfig,
-	resolvedDialTarget string,
-	reservationMB int64,
-	command string,
-	extraEnv []string,
-	contextJSON []byte,
-	ledger *reservation.Ledger,
-) (GuardedExecutionResult, error) {
+func runRemote(ctx context.Context, p *PreparedExecution) (GuardedExecutionResult, error) {
+	req, resp, ledger := p.Request, p.Result, p.Ledger
 	runtimeChanged := false
 	defer func() {
 		if runtimeChanged {
@@ -130,12 +114,12 @@ func runRemote(
 		}
 	}()
 
-	rawExecutor := NewRemoteExecutor(targetConfig)
+	rawExecutor := NewRemoteExecutor(p.TargetConfig)
 	// Route over the discovered fast path (e.g. GbE/Thunderbolt) when available,
 	// keeping targetConfig for SSH identity/host-key verification.
-	if resolvedDialTarget != "" {
+	if p.TargetNode.ResolvedDialTarget != "" {
 		if sshExec, ok := rawExecutor.(*transport.SSHExecutor); ok {
-			sshExec.ResolvedDialTarget = resolvedDialTarget
+			sshExec.ResolvedDialTarget = p.TargetNode.ResolvedDialTarget
 		}
 	}
 	executor := transport.WithBashForced(rawExecutor)
@@ -146,17 +130,17 @@ func runRemote(
 	// would push the command string past the remote kernel's MAX_ARG_STRLEN —
 	// the limit applies to the entire command string ssh hands the remote shell
 	// as one argv element, so chunking inside one command does not dodge it.
-	if stdinExec, ok := executor.(transport.StdinRemoteExecutor); len(contextJSON) > transport.MaxContextInlineBytes && ok {
+	if stdinExec, ok := executor.(transport.StdinRemoteExecutor); len(p.ContextJSON) > transport.MaxContextInlineBytes && ok {
 		writeJSONCmd := fmt.Sprintf("mkdir -p $(dirname %s) && base64 -d > %s",
 			shellescape.Quote(remoteContextPath), shellescape.Quote(remoteContextPath))
-		encoded := []byte(base64.StdEncoding.EncodeToString(contextJSON))
+		encoded := []byte(base64.StdEncoding.EncodeToString(p.ContextJSON))
 		if _, err := stdinExec.RunWithStdin(ctx, writeJSONCmd, encoded); err != nil {
 			resp.Error = err.Error()
 			resp.ExitCode = 1
 			return resp, err
 		}
 	} else {
-		writeJSONCmd := transport.BuildRemoteWriteCommand(remoteContextPath, contextJSON)
+		writeJSONCmd := transport.BuildRemoteWriteCommand(remoteContextPath, p.ContextJSON)
 		if _, err := executor.Run(ctx, writeJSONCmd); err != nil {
 			resp.Error = err.Error()
 			resp.ExitCode = 1
@@ -217,18 +201,7 @@ func runRemote(
 	}
 
 	if ledger != nil {
-		entry := reservation.Entry{
-			ID:           execID,
-			Node:         resp.Node,
-			OwnerExecID:  execID,
-			OwnerSurface: owner.Surface,
-			OwnerPID:     os.Getpid(),
-			OwnerOrigin:  owner.Origin,
-			RAMMB:        reservationMB,
-			Description:  req.Description,
-			ExpiresAt:    time.Now().UTC().Add(5 * time.Minute),
-		}
-		if _, acquireErr := ledger.Reserve(entry); acquireErr != nil {
+		if acquireErr := p.reserve(ctx, execID); acquireErr != nil {
 			resp.Error = acquireErr.Error()
 			return resp, acquireErr
 		}
@@ -244,40 +217,48 @@ func runRemote(
 	envVars := []string{
 		"AXIS_EXECUTION_MODE=" + req.Mode,
 		"AXIS_CONFIRM=" + req.Confirm,
-		fmt.Sprintf("AXIS_RESERVATION_MB=%d", reservationMB),
+		fmt.Sprintf("AXIS_RESERVATION_MB=%d", p.ReservationMB),
 	}
 	if resp.ExecID != "" {
 		envVars = append(envVars, "AXIS_EXECUTION_PARENT_ID="+resp.ExecID)
 	}
-	env := append(envVars, extraEnv...)
+	env := append(envVars, p.ExtraEnv...)
 
 	runCmd := fmt.Sprintf(
 		"%s _axis_ctx=%s; trap 'rm -f \"$_axis_ctx\"' EXIT; bash -lc %s",
 		RemoteExecPrefix(resp.Node, remoteContextPath, env),
 		shellescape.Quote(remoteContextPath),
-		shellescape.Quote(command),
+		shellescape.Quote(p.Command),
 	)
 
 	startedAt := time.Now().UTC()
+	var refusal error
 	out, _, runErr := runWithReservationHeartbeat(ledger, execID, func() (string, int64, error) {
+		if refusal = p.checkEvidence(ctx); refusal != nil {
+			return "", 0, refusal
+		}
 		out, err := runRemoteWithOutput(ctx, executor, runCmd, stdoutWriter, stderrWriter)
 		return out, 0, err
 	})
+	if refusal != nil {
+		resp.Error = refusal.Error()
+		return resp, refusal
+	}
 	elapsed := time.Since(startedAt)
 	resp.Output = out
 	resp.ExitCode = exitCode(runErr)
 	if runErr != nil {
 		resp.Error = runErr.Error()
-		recordFailure(skillStore, req.Description, resp.ExitCode)
+		recordFailure(p.SkillStore, req.Description, resp.ExitCode)
 		runtimeChanged = true
-		recordExecutionOutcome(st, reqs, resp, runErr, elapsed, 0)
+		recordExecutionOutcome(p.State, p.Requirements, resp, runErr, elapsed, 0)
 		resp.WallTimeMS = durationMilliseconds(elapsed)
 		return resp, runErr
 	}
 
-	recordSuccess(skillStore, req.Description, command, resp.Node)
+	recordSuccess(p.SkillStore, req.Description, p.Command, resp.Node)
 	runtimeChanged = true
-	recordExecutionOutcome(st, reqs, resp, nil, elapsed, 0)
+	recordExecutionOutcome(p.State, p.Requirements, resp, nil, elapsed, 0)
 	resp.OK = true
 	resp.WallTimeMS = durationMilliseconds(elapsed)
 	return resp, nil
