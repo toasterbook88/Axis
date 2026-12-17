@@ -153,6 +153,12 @@ func (s *issuerLease) check(writer *os.File) error {
 	if s.sealed.Load() {
 		return errors.New("reservation issuer closed")
 	}
+	return s.checkBinding(writer)
+}
+
+// Closing intake does not revoke the locks of a draining writer. Only
+// restoration of a prior charge may use this check without an intake check.
+func (s *issuerLease) checkBinding(writer *os.File) error {
 	b, err := issuerIDs(s.binding.Directory, s.root, s.binding.Generation)
 	if err != nil || b != s.binding || !s.matches(s.owner, b.OwnerID) {
 		s.sealed.Store(true)
@@ -361,8 +367,7 @@ func (l *Ledger) writeIssuer(entries []*Entry) error {
 // capacity-increasing replacement visible, including to a successor.
 func (l *Ledger) releaseIssuer(next []*Entry, released *Entry) error {
 	s := l.issuer
-	prior := append(next, released)
-	data, err := encodeIssuer(prior)
+	data, err := encodeIssuer(append(next, released))
 	if err != nil {
 		return err
 	}
@@ -380,15 +385,33 @@ func (l *Ledger) releaseIssuer(next []*Entry, released *Entry) error {
 		return err
 	}
 	if err := syncIssuerDirectory(s.root); err != nil {
-		// The rollback file may be gone. Restore the charge in the main
-		// file before allowing further writes, or close admission.
-		if restoreErr := l.writeIssuer(prior); restoreErr != nil {
-			l.SealIssuer()
-			return errors.Join(err, restoreErr)
-		}
-		return err
+		return errors.Join(err, l.restoreRelease(data))
 	}
 	return nil
+}
+
+// The rollback file may be gone. Restore the charged ledger even during
+// shutdown. CloseIssuer cannot drop ownership until this writer drains.
+func (l *Ledger) restoreRelease(data []byte) error {
+	s := l.issuer
+	check := func() error { return s.checkBinding(l.lockFile) }
+	err := replaceBoundLedger(s.root, issuerData, data, check)
+	if err == nil {
+		err = syncIssuerDirectory(s.root)
+	}
+	if err == nil {
+		return check()
+	}
+
+	// A second storage failure leaves the recovered contents uncertain.
+	// Invalidate this enrollment on its pinned descriptor so a successor
+	// also requires offline reconciliation. Never follow a replacement path.
+	l.SealIssuer()
+	if !s.matches(s.owner, s.binding.OwnerID) {
+		return errors.Join(err, errors.New("issuer owner identity lost during recovery"))
+	}
+	_, markErr := s.owner.WriteAt([]byte("\nrecovery-required"), int64(len(s.binding.Generation)))
+	return errors.Join(err, errors.New("issuer requires offline recovery"), markErr, s.owner.Sync())
 }
 
 var syncIssuerDirectory = func(root *os.Root) error {

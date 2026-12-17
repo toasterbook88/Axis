@@ -87,6 +87,56 @@ func TestIssuerRequiresObservationSinceTakeover(t *testing.T) {
 	})
 }
 
+func TestIssuerReleaseFailureDuringDrain(t *testing.T) {
+	for _, failRecovery := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recoverySyncFailure=%t", failRecovery), func(t *testing.T) {
+			b := issuerFixture(t)
+			l := ownIssuer(t, b)
+			observeIssuer(l)
+			if _, err := l.Reserve(Entry{ID: "prior", Node: "alpha", RAMMB: 6000}); err != nil {
+				t.Fatal(err)
+			}
+			syncDir := syncIssuerDirectory
+			defer func() { syncIssuerDirectory = syncDir }()
+			calls := 0
+			failure := errors.New("final release sync failed")
+			syncIssuerDirectory = func(root *os.Root) error {
+				calls++
+				if calls == 3 {
+					l.SealIssuer()
+					return failure
+				}
+				if calls > 3 && failRecovery {
+					return errors.New("recovery sync failed")
+				}
+				return syncDir(root)
+			}
+			if err := l.Release("prior"); !errors.Is(err, failure) {
+				t.Fatalf("unconfirmed release returned %v", err)
+			}
+			syncIssuerDirectory = syncDir
+			if err := l.CloseIssuer(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if failRecovery {
+				if next, err := OpenIssuer(t.Context(), b); err == nil {
+					_ = next.CloseIssuer(t.Context())
+					t.Fatal("unconfirmed recovery allowed automatic takeover")
+				}
+				return
+			}
+			next := ownIssuer(t, b)
+			observeIssuer(next)
+			if next.Summary().TotalReservedMB != 6000 {
+				t.Fatal("shutdown discarded the unconfirmed charge")
+			}
+			if _, err := next.Reserve(Entry{ID: "other", Node: "alpha", RAMMB: 6000}); err == nil {
+				t.Fatal("successor double granted the same capacity")
+			}
+		})
+	}
+}
+
 func TestIssuerUnconfirmedReleaseStaysCharged(t *testing.T) {
 	for phase, name := range []string{"prepare", "replace", "cleanup"} {
 		for _, reopen := range []bool{false, true} {
