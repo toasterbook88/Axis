@@ -25,10 +25,13 @@ still exceed the estimate. Existing overflow handling and compaction stay in pla
 - Read text with LF boundaries, retaining CRLF and the final unterminated line. Bound
   skipping to 1 MiB before the requested start, and bound the selected input to 32,000
   bytes plus lookahead. Report an unreachable start or a skip beyond the limit clearly.
+  Check cancellation before opening and between bounded reads while skipping and selecting.
   Reopen the current file per call. No snapshot across pages.
 - Leave a complete file that fits unchanged, including an empty file. For a partial file
   return a short leading range label, the next start_line when more follows or EOF when
-  the range ends there, and only the selected text. Prefer whole lines. If even the first
+  the range ends there, and only the selected text. When the next raw byte offset exceeds
+  1 MiB, state that more data lies beyond the skip limit and omit the continuation. A next
+  offset of exactly 1 MiB remains usable. Prefer whole lines. If even the first
   line is too large, identify a partial line and include a UTF-8 safe prefix without
   claiming the remainder was read or offering a line that skips unread text. Count bytes
   after replacing invalid UTF-8. Include labels in both the 32,000-byte result ceiling
@@ -64,6 +67,8 @@ Cover path-only and explicit five-line reads of the 205-line fixture and a follo
 a scripted backend. Inspect requests, tool IDs, retained question, excerpt, continuation
 and estimates. Check ranges, EOF, empty files, long and invalid text, UTF-8 boundaries,
 skip and result limits, bad arguments, traversal, deferred dispatch, parallel shares,
-learned limits and no room. Run the agent race suite and repository checks.
+learned limits and no room. Test cancellation before opening and while skipping, raw
+offsets at and just above 1 MiB, and direct and deferred summaries for no leaked file text
+or extra source line. Run the agent race suite and repository checks.
 
 ## Review
