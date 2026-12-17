@@ -139,74 +139,48 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 		return
 	}
 
-	reservedByNode := make(map[string]int64)
-	reservedByTarget := make(map[string]int64)
-	adjustedNode, adjustedTarget := make(map[string]bool), make(map[string]bool)
-	// Count the nodes that prove each target. A target proved by more than
-	// one node, such as a cloned host, is ambiguous, so its holds stay on the
-	// node that took them rather than charging every claimant.
-	provers := make(map[string]int)
-	for i := range snap.Nodes {
-		node := &snap.Nodes[i]
-		if node.Identity == nil || node.ReservationTargetID == "" {
-			continue
-		}
-		if node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
-			provers[node.ReservationTargetID]++
+	// Attribute each charge once, independently of how many route rows
+	// remain. Lost and ambiguous targets retain their original name.
+	snap.Nodes = models.CapacityView(snap.Nodes)
+	owners := make(map[string]string)
+	for _, n := range snap.Nodes {
+		if n.CapacityEligible() && n.ReservationTargetID != "" {
+			owners[n.ReservationTargetID] = n.Name
 		}
 	}
-	parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
-	for _, entry := range entries {
-		pool, adjusted, key := reservedByNode, adjustedNode, entry.Node
-		// A target-bound hold follows the one node that proves that target.
-		// When no node or more than one node does, keep the charge on the
-		// entry's node. Dropping it publishes that RAM as free.
-		if entry.TargetStableID != "" && provers[entry.TargetStableID] == 1 {
-			pool, adjusted, key = reservedByTarget, adjustedTarget, entry.TargetStableID
+	reservedByNode := make(map[string]int64)
+	if ledgerAvailable {
+		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
+		adjusted := make(map[string]bool)
+		for _, entry := range entries {
+			name := owners[entry.TargetStableID]
+			if name == "" {
+				name = entry.Node
+			}
+			if parentID != "" && !adjusted[name] && entry.Managed == (reservation.ManagedHold{}) &&
+				(entry.ID == parentID || entry.OwnerExecID == parentID) {
+				adjusted[name] = true
+				continue
+			}
+			reservedByNode[name] += entry.RAMMB
 		}
-		if ledgerAvailable && parentID != "" && !adjusted[key] && entry.Managed == (reservation.ManagedHold{}) &&
-			(entry.ID == parentID || entry.OwnerExecID == parentID) {
-			adjusted[key] = true
-			continue
+	} else if st != nil {
+		for _, n := range snap.Nodes {
+			reservedByNode[n.Name] = st.Nodes[n.Name].ReservedMB
 		}
-		pool[key] += entry.RAMMB
 	}
 
 	var totalReservable, totalReserved, totalAllocatable int64
+	for _, amount := range reservedByNode {
+		totalReserved += max(0, amount)
+	}
 	for i := range snap.Nodes {
 		node := &snap.Nodes[i]
-		if node.Resources == nil {
-			continue
-		}
-
-		var reserved, physical int64
-		if ledgerAvailable {
-			reserved = reservedByNode[node.Name]
-			if node.Identity != nil && node.ReservationTargetID == models.NormalizeStableID(node.Identity.StableID) {
-				physical = reservedByTarget[node.ReservationTargetID]
-			}
-		}
-		if !ledgerAvailable && st != nil && st.Nodes != nil {
-			if ns, ok := st.Nodes[node.Name]; ok {
-				reserved = ns.ReservedMB
-			}
-		}
-		reserved = max(0, reserved)
-		totalReserved += reserved
-		reserved += max(0, physical)
-		reservable := models.ReservableRAMMBWithConfig(node.Resources.RAMTotalMB, node.Resources.RAMFreeMB, node.SystemReserveMB)
-		node.RAMReservedMB = reserved
-
-		allocatable := max(reservable-reserved, 0)
-		node.RAMAllocatableMB = allocatable
-
+		node.RAMReservedMB = max(0, reservedByNode[node.Name])
+		reservable := node.ReservableRAM()
+		node.RAMAllocatableMB = max(reservable-node.RAMReservedMB, 0)
 		totalReservable += reservable
-		totalAllocatable += allocatable
-	}
-	if ledgerAvailable {
-		for _, amount := range reservedByTarget {
-			totalReserved += amount
-		}
+		totalAllocatable += node.RAMAllocatableMB
 	}
 
 	snap.Summary.TotalReservableMB = totalReservable

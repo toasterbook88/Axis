@@ -288,8 +288,6 @@ func buildFailureDecision(reqs models.TaskRequirements, nodes []models.NodeFacts
 	}
 
 	if requiresTool(reqs.RequiredTools, "ollama") {
-		d.Reasoning = append(d.Reasoning,
-			"note: AXIS can bootstrap Ollama on partial nodes when tool is ollama")
 		if reqs.PrefersTurboQuant {
 			d.Reasoning = append(d.Reasoning,
 				"note: long-context tasks prefer TurboQuant-capable backends (mlx, llama.cpp) when available")

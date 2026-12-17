@@ -12,12 +12,25 @@ import (
 
 func baseNode(name string, freeRAM int64) models.NodeFacts {
 	return models.NodeFacts{
-		Name: name,
+		Name:   name,
+		Status: models.StatusComplete,
 		Resources: &models.Resources{
 			RAMFreeMB:  freeRAM,
 			RAMTotalMB: freeRAM * 2,
 			CPUCores:   4,
 		},
+	}
+}
+
+func TestUniqueCapacityCountEachHoldOnce(t *testing.T) {
+	a, b := baseNode("same", 8192), baseNode("same", 8192)
+	a.Status, b.Status = models.StatusComplete, models.StatusComplete
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b, {Name: "offline", Status: models.StatusUnreachable}}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{
+		{Node: "same", RAMMB: 1024}, {Node: "offline", RAMMB: 512}, {Node: "removed", RAMMB: 256},
+	}, true)
+	if snap.Summary.TotalReservedMB != 1792 || snap.Summary.TotalReservableMB != 0 || snap.Summary.TotalAllocatableMB != 0 {
+		t.Fatalf("ambiguous or missing rows changed totals: %+v", snap.Summary)
 	}
 }
 
@@ -28,7 +41,7 @@ func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
 	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
 		ID: "hold", Node: node.Name, TargetStableID: "unbound-target", RAMMB: 4096,
 	}}, true)
-	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 4096 || snap.Summary.TotalReservedMB != 4096 {
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 0 || snap.Summary.TotalReservedMB != 4096 {
 		t.Fatalf("unproven target hold was dropped: reserved=%d allocatable=%d total=%d",
 			snap.Nodes[0].RAMReservedMB, snap.Nodes[0].RAMAllocatableMB, snap.Summary.TotalReservedMB)
 	}
@@ -277,7 +290,8 @@ func TestApplyReservationViewKeepsSystemReserveOutOfAllocatablePool(t *testing.T
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  7900,
@@ -431,7 +445,8 @@ func TestApplyReservationViewParentInheritance(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "node-a",
+				Name:   "node-a",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  8192,
@@ -569,6 +584,7 @@ func TestCloneIsolatesPrivateCloudCompute(t *testing.T) {
 func TestApplyReservationEntriesRankingFigureIgnoresEvictionFloor(t *testing.T) {
 	node := models.NodeFacts{
 		Name:            "node-a",
+		Status:          models.StatusComplete,
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
 	}

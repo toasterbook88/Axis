@@ -312,6 +312,21 @@ func TestModelInspectRejectsUnknownInstance(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityRejectsModelStartBeforeRunner(t *testing.T) {
+	s := testSnap()
+	s.Nodes[0].Identity = models.NewNodeIdentity("shared", "fixture")
+	other := s.Nodes[0]
+	other.Name = "other"
+	s.Nodes = append(s.Nodes, other)
+	stubModelSnapshot(t, s)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	r := &fakeModelRunner{}
+	err := runModelStart(t.Context(), modelStartCmd(), "storage", "/mnt/models/a.gguf", 8081, r)
+	if err == nil || !strings.Contains(err.Error(), "identity conflict") || len(r.started) > 0 || len(r.probed) > 0 {
+		t.Fatalf("start: %v, runner=%+v", err, r)
+	}
+}
+
 func TestRunModelStartUsesPlanAndRunner(t *testing.T) {
 	stubModelSnapshot(t, testSnap())
 	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})

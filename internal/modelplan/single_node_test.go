@@ -8,6 +8,17 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestUniqueCapacityModelPlan(t *testing.T) {
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096}}
+	b := a
+	b.Name = "beta"
+	spec := models.ModelSpecFromPath("demo.gguf", 1024*1024)
+	plan, err := PlanSingleNode(&models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b}}, spec, 8081)
+	if err != nil || len(plan.Candidates) != 0 || len(plan.Excluded) != 2 || !strings.Contains(strings.Join(plan.Excluded[0].Reasons, " "), "identity conflict") {
+		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+}
+
 func TestPlanSingleNodeEvaluatesCandidatesAndSortsByScore(t *testing.T) {
 	spec := models.ModelSpec{
 		Schema: "axis.model-spec/v1",

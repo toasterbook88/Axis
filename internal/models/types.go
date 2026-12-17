@@ -171,7 +171,7 @@ func (r *Resources) ReservableRAM() int64 {
 }
 
 func (n NodeFacts) ReservableRAM() int64 {
-	if n.Resources == nil {
+	if !n.CapacityEligible() {
 		return 0
 	}
 	return ReservableRAMMBWithConfig(n.Resources.RAMTotalMB, n.Resources.RAMFreeMB, n.SystemReserveMB)
@@ -288,6 +288,8 @@ type NodeFacts struct {
 	// while maintaining the logical SSHTarget for SSH identity/auth checks.
 	ResolvedDialTarget    string            `json:"resolved_dial_target,omitempty" yaml:"resolved_dial_target,omitempty"`
 	ReservationNameClaims map[string]string `json:"-" yaml:"-"`
+	// CapacityConflict survives cache serialization and projection to one route.
+	CapacityConflict string `json:"capacity_conflict,omitempty" yaml:"capacity_conflict,omitempty"`
 	// ReservationTargetID binds a name to a physical identity before discovery deduplication.
 	ReservationTargetID string           `json:"reservation_target_id,omitempty" yaml:"reservation_target_id,omitempty"`
 	Identity            *NodeIdentity    `json:"identity,omitempty" yaml:"identity,omitempty"`

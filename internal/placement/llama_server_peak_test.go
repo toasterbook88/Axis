@@ -11,6 +11,7 @@ import (
 func llamaPeakNode(name string, allocatable int64) models.NodeFacts {
 	return models.NodeFacts{
 		Name:             name,
+		Status:           models.StatusComplete,
 		RAMAllocatableMB: allocatable,
 		Resources:        &models.Resources{RAMTotalMB: allocatable + 2048, RAMFreeMB: allocatable},
 	}

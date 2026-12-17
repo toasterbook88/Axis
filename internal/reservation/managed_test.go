@@ -315,7 +315,7 @@ func TestOrdinaryGrantsKeepWorkingOnUnverifiedNodesBesideManagedHold(t *testing.
 	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
 		t.Fatal(err)
 	}
-	unverified := models.NodeFacts{Name: "unverified-node", Status: models.StatusPartial, Resources: &models.Resources{RAMTotalMB: 8192}}
+	unverified := models.NodeFacts{Name: "unverified-node", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
 	for _, l := range []*Ledger{a, b} {
 		l.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
 	}
@@ -341,7 +341,7 @@ func TestOrdinaryGrantOnNodeThatLostIdentityStillSharesItsManagedHold(t *testing
 	if _, err := a.ReserveManaged(t.Context(), testManagedClaim("one", "", 3000, 0), fixedObservation(t)); err != nil {
 		t.Fatal(err)
 	}
-	lost := models.NodeFacts{Name: managedNode, Status: models.StatusPartial, Resources: &models.Resources{RAMTotalMB: 8192}}
+	lost := models.NodeFacts{Name: managedNode, Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}
 	b.SetNodeLimits([]models.NodeFacts{lost})
 	if _, err := b.Reserve(Entry{ID: "fits", Node: managedNode, RAMMB: 100}); err != nil {
 		t.Fatalf("ordinary grant refused on a node without identity: %v", err)
@@ -362,19 +362,19 @@ func TestTargetClaimedByTwoNodesIsUnverifiedForEveryGrant(t *testing.T) {
 	if _, err := a.ReserveManaged(t.Context(), clone, fixedObservation(t)); !errors.Is(err, ErrManagedHold) {
 		t.Fatalf("managed admission accepted a target that two nodes claim: %v", err)
 	}
-	// The clone's ordinary grant, its node summary and the cluster summary
-	// all charge the existing lease to the node that took it.
-	if _, err := a.Reserve(Entry{ID: "clone-grant", Node: "clone", RAMMB: 6000}); err != nil {
-		t.Fatalf("clone was charged for another node's lease: %v", err)
+	// Neither claimant can obtain a new lease. Keep the existing charge
+	// on its original name until the physical owner becomes unique again.
+	if _, err := a.Reserve(Entry{ID: "clone-grant", Node: "clone", RAMMB: 6000}); err == nil {
+		t.Fatal("clone obtained an ordinary grant by name")
 	}
-	if got := a.NodeSummaryFor("clone").ReservedRAMMB; got != 6000 {
+	if got := a.NodeSummaryFor("clone").ReservedRAMMB; got != 0 {
 		t.Fatalf("clone node summary: %d", got)
 	}
 	reserved := map[string]int64{}
 	for _, ns := range a.Summary().Nodes {
 		reserved[ns.Node] = ns.ReservedRAMMB
 	}
-	if reserved[managedNode] != 6000 || reserved["clone"] != 6000 {
+	if reserved[managedNode] != 6000 || reserved["clone"] != 0 {
 		t.Fatalf("cluster summary disagrees with grants: %v", reserved)
 	}
 }

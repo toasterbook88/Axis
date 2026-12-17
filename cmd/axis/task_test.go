@@ -468,7 +468,8 @@ func TestBuildContextBlockIncludesGit(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  4096,

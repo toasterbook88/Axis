@@ -155,6 +155,35 @@ func TestToolsEndpointIncludesExecutionSurface(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityHTTP(t *testing.T) {
+	isolateLedgerHome(t)
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), ReservationTargetID: "shared", Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096, GPUs: []models.GPUInfo{{}}}}
+	b := a
+	b.Name = "beta"
+	s := &models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b}}
+	l := reservation.NewLedger(reservation.DefaultLimits(), nil)
+	l.SetNodeLimits(s.Nodes)
+	mux := http.NewServeMux()
+	registerRoutes(mux, &fakeCache{snap: s, ledger: l}, "test-token")
+	req := httptest.NewRequest(http.MethodGet, "/v2/cluster", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	var summary V2ClusterResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil || summary.NodeCount != 2 || summary.TotalRAMMB != 0 || summary.FreeRAMMB != 0 || summary.GPUCount != 0 {
+		t.Fatalf("summary: %+v, %v", summary, err)
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		req = httptest.NewRequest(http.MethodPost, "/v2/reservations", strings.NewReader(`{"node":"`+name+`","ram_mb":64}`))
+		req.Header.Set("Authorization", "Bearer test-token")
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || len(l.Entries()) != 0 {
+			t.Fatalf("grant on %s: %d", name, rec.Code)
+		}
+	}
+}
+
 func TestV2ClusterEndpointSummarizesSnapshot(t *testing.T) {
 	mux := http.NewServeMux()
 	registerRoutes(mux, &fakeCache{
@@ -217,7 +246,7 @@ func TestV2ClusterEndpointSummarizesSnapshot(t *testing.T) {
 	if payload.NodeCount != 2 || payload.HealthyNodes != 1 || payload.DegradedNodes != 1 {
 		t.Fatalf("unexpected node counts: %+v", payload)
 	}
-	if payload.TotalRAMMB != 98304 || payload.FreeRAMMB != 24576 {
+	if payload.TotalRAMMB != 32768 || payload.FreeRAMMB != 16384 {
 		t.Fatalf("unexpected RAM totals: %+v", payload)
 	}
 	if payload.GPUCount != 1 {

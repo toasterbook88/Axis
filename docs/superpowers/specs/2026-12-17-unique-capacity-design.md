@@ -42,6 +42,8 @@ that answers is useful diagnostic evidence even when it cannot support a grant.
   Explain rejection before ranking, including spread and pinned placement.
   Check the full input before subsetting. Task context fallbacks must respect
   exclusions too. Preserve conflicts across overlays and snapshot serialization.
+  The same identity check applies to model placement, serving picks and named
+  starts before dispatch. Keep stop and inspection available.
 - Keep commitments through quarantine. Attribute a bound charge to its unique
   proven target or retain it by original name otherwise. Count each charge once
   in the aggregate even for repeated, missing or resource-less rows. Preserve
@@ -92,9 +94,9 @@ Head: dd1cb6b2097e03b5f9e37d50741f4e4084647b55
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Clarify learned-only conflicts in both orders.
-2. Test original-name charge fallback at admission and after recovery.
-3. Include CLI device totals alongside HTTP.
+1. Clarify learned-only conflicts in both orders. Fixed in aa3bbdd6.
+2. Test original-name charge fallback at admission and after recovery. Fixed in aa3bbdd6.
+3. Include CLI device totals alongside HTTP. Fixed in aa3bbdd6.
 
 Note: The reviewer reproduced the collisions, lost charge and excess devices
 in a disposable clone. The author reran those probes. The missing-identity

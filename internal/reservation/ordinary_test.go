@@ -10,6 +10,74 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestUniqueCapacityRefusesAmbiguousTargetsWithoutChangingLedger(t *testing.T) {
+	a := managedFacts("alpha", "shared")
+	b := managedFacts("beta", "shared")
+	b.Identity.StableID = " SHARED "
+	partial := b
+	partial.Status = models.StatusPartial
+	partial.ReservationTargetID = ""
+	unbound := a
+	unbound.ReservationTargetID = ""
+	mismatch := a
+	mismatch.ReservationTargetID = "wrong"
+	for name, rows := range map[string][]models.NodeFacts{
+		"duplicate": {a, b}, "reverse": {b, a}, "partial": {a, partial},
+		"same name":       {a, managedFacts(" ALPHA ", "other")},
+		"missing binding": {unbound}, "wrong binding": {mismatch},
+		"overlap": {a, managedFacts("alpha", "other"), b},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := setupTestLedger(t, DefaultLimits())
+			l.SetNodeLimits([]models.NodeFacts{a})
+			if _, err := l.Reserve(Entry{ID: "old", Node: "alpha", RAMMB: 1024}); err != nil {
+				t.Fatal(err)
+			}
+			before := readLedgerBytes(t)
+			l.SetNodeLimits(rows)
+			for _, n := range rows {
+				if _, err := l.Reserve(Entry{ID: "new-" + n.Name, Node: n.Name, RAMMB: 64}); err == nil || l.AllocatableRAM(n.Name) != 0 {
+					t.Errorf("ordinary capacity leaked to %q", n.Name)
+				}
+			}
+			if !bytes.Equal(before, readLedgerBytes(t)) || l.Summary().TotalReservedMB != 1024 {
+				t.Fatal("refusal changed commitments")
+			}
+			l.SetNodeLimits([]models.NodeFacts{b})
+			if l.NodeSummaryFor("beta").ReservedRAMMB != 1024 {
+				t.Fatal("existing hold did not follow recovered target")
+			}
+			if _, err := l.Reserve(Entry{ID: "new", Node: "beta", RAMMB: 64}); err != nil {
+				t.Fatalf("recovery: %v", err)
+			}
+		})
+	}
+}
+
+func TestUniqueCapacityNameReuseAndRecovery(t *testing.T) {
+	l, _ := managedLedgers(t)
+	if _, err := l.Reserve(Entry{ID: "old", Node: managedNode, RAMMB: 6000}); err != nil {
+		t.Fatal(err)
+	}
+	replacement := managedFacts(managedNode, "replacement")
+	for _, rows := range [][]models.NodeFacts{{replacement}, {replacement, managedFacts("left", managedID), managedFacts("right", managedID)}} {
+		l.SetNodeLimits(rows)
+		if got := l.NodeSummaryFor(managedNode); got.ReservedRAMMB != 6000 || l.AllocatableRAM(managedNode) != 1168 {
+			t.Fatalf("old charge lost: %+v", got)
+		}
+		if _, err := l.Reserve(Entry{ID: "new", Node: managedNode, RAMMB: 6000}); err == nil {
+			t.Fatal("replacement evaded unresolved charge")
+		}
+	}
+	l.SetNodeLimits([]models.NodeFacts{replacement, managedFacts("returned", managedID)})
+	if l.NodeSummaryFor(managedNode).ReservedRAMMB != 0 || l.NodeSummaryFor("returned").ReservedRAMMB != 6000 || l.Summary().TotalReservedMB != 6000 {
+		t.Fatal("charge did not move exactly once")
+	}
+	if _, err := l.Reserve(Entry{ID: "new", Node: managedNode, RAMMB: 6000}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGrantCancellationAndSnapshotExpiryWhileLocked(t *testing.T) {
 	l := setupTestLedger(t, DefaultLimits())
 	l.SetNodeCapacity("node", 8192)

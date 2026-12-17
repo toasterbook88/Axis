@@ -88,8 +88,11 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 	reqMemory := spec.Memory.TotalMemoryMB()
 
-	for _, node := range snapshot.Nodes {
+	for _, node := range models.CapacityView(snapshot.Nodes) {
 		var exclusions []string
+		if node.CapacityConflict != "" {
+			exclusions = append(exclusions, "identity conflict: "+node.CapacityConflict)
+		}
 
 		// 1. Node status check
 		if node.Status != models.StatusComplete {

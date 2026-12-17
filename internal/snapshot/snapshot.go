@@ -12,25 +12,27 @@ import (
 	"github.com/toasterbook88/axis/internal/netutil"
 )
 
-// Build assembles a ClusterSnapshot from node facts.
-// Computes cluster-level aggregates, generates warnings, assigns snapshot status.
-// Rule: any node with status != complete → snapshot is degraded.
-func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
+// capacityRows preserves contradictory names even when a learned alias will
+// be hidden. In particular an empty observed ID and a contested name are
+// distinct, though both have an empty reservation target.
+func capacityRows(nodes []models.NodeFacts) []models.NodeFacts {
 	var deduped []models.NodeFacts
 	seenStableID := make(map[string]bool)
 	seenName := make(map[string]bool)
 	targets := make(map[string]string)
+	disputed := make(map[string]bool)
 	for _, n := range nodes {
-		target := ""
-		if n.Identity != nil && n.Status == models.StatusComplete {
-			target = models.NormalizeStableID(n.Identity.StableID)
+		name := strings.ToLower(strings.TrimSpace(n.Name))
+		if prior, ok := targets[name]; ok && prior != n.ObservedStableID() {
+			disputed[name] = true
 		}
-		models.MergeReservationNameClaim(targets, n.Name, target)
+		models.MergeReservationNameClaim(targets, n.Name, n.ObservedStableID())
 	}
 	for _, n := range nodes {
 		for name, claimed := range n.ReservationNameClaims {
-			if _, observed := targets[name]; observed {
-				models.MergeReservationNameClaim(targets, name, claimed)
+			name = strings.ToLower(strings.TrimSpace(name))
+			if observed, ok := targets[name]; ok && (observed == "" || observed != models.NormalizeStableID(claimed)) {
+				disputed[name] = true
 			}
 		}
 	}
@@ -49,31 +51,44 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 			continue
 		}
 		deduped = append(deduped, n)
-		if n.Identity != nil {
-			seenStableID[models.NormalizeStableID(n.Identity.StableID)] = true
+		if id := n.ObservedStableID(); id != "" {
+			seenStableID[id] = true
 		}
-		seenName[n.Name] = true
+		seenName[strings.ToLower(strings.TrimSpace(n.Name))] = true
 	}
 
-	// Pass 2: Mesh/Beacon nodes.
+	// Only a configured owner suppresses a learned alias. Keep competing
+	// learned observations together so arrival order cannot choose a winner.
 	for _, n := range nodes {
 		if configured(n) {
 			continue
 		}
-		if n.Identity != nil {
-			id := models.NormalizeStableID(n.Identity.StableID)
-			if id != "" && seenStableID[id] {
-				continue // deduplicated
-			}
-			seenStableID[id] = true
+		if seenStableID[n.ObservedStableID()] || seenName[strings.ToLower(strings.TrimSpace(n.Name))] {
+			continue
 		}
-		if seenName[n.Name] {
-			continue // deduplicated by name to be safe
-		}
-		seenName[n.Name] = true
 		deduped = append(deduped, n)
 	}
 
+	for i := range deduped {
+		n := &deduped[i]
+		name := strings.ToLower(strings.TrimSpace(n.Name))
+		n.ReservationTargetID = targets[name]
+		if disputed[name] {
+			n.CapacityConflict = "conflicting name before deduplication"
+		}
+		if n.Resources != nil {
+			res := *n.Resources
+			n.Resources = &res
+			n.PopulateMemoryMetrics()
+		}
+	}
+	return models.CapacityView(deduped)
+}
+
+// Build keeps reachability distinct from the capacity of unique owners.
+func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
+	deduped := capacityRows(nodes)
+	targets := make(map[string]string, len(deduped))
 	snap := &models.ClusterSnapshot{
 		Timestamp:          time.Now().UTC(),
 		Status:             models.SnapshotHealthy,
@@ -87,13 +102,16 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 	for i := range deduped {
 		deduped[i].NetworkClass = classifyNetwork(&deduped[i])
 		n := &deduped[i]
-		n.ReservationTargetID = targets[strings.ToLower(n.Name)]
-		n.PopulateMemoryMetrics()
+		targets[strings.ToLower(strings.TrimSpace(n.Name))] = n.ReservationTargetID
+		if n.CapacityConflict != "" {
+			snap.Status = models.SnapshotDegraded
+			snap.Warnings = append(snap.Warnings, models.Warning{Node: n.Name, Kind: "identity_conflict", Message: "capacity excluded: " + n.CapacityConflict})
+		}
 
 		// Count reachable and aggregate resources
 		if n.Status == models.StatusComplete || n.Status == models.StatusPartial {
 			reachable++
-			if n.Resources != nil {
+			if n.CapacityEligible() {
 				totalRAM += n.Resources.RAMTotalMB
 				freeRAM += n.Resources.RAMFreeMB
 			}

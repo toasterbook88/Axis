@@ -455,7 +455,13 @@ func rankCandidatesWithKeys(candidates []models.NodeFacts, reqs models.TaskRequi
 }
 
 func RankCandidates(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) []models.NodeFacts {
-	ranked, _ := rankCandidatesWithKeys(candidates, reqs, st)
+	eligible := make([]models.NodeFacts, 0, len(candidates))
+	for _, n := range models.CapacityView(candidates) {
+		if n.CapacityEligible() {
+			eligible = append(eligible, n)
+		}
+	}
+	ranked, _ := rankCandidatesWithKeys(eligible, reqs, st)
 	return ranked
 }
 
@@ -534,10 +540,6 @@ func appleFoundationModelsReady(n models.NodeFacts) bool {
 	return n.AppleFM.State == "" || n.AppleFM.State == models.AppleFMReady
 }
 
-func allowsIncompleteNode(n models.NodeFacts, requiredTools []string) bool {
-	return len(requiredTools) == 1 && requiresTool(requiredTools, "ollama") && isOllamaBootstrapPossible(n)
-}
-
 func pressureOf(n models.NodeFacts) string {
 	if n.Resources == nil {
 		return "high"
@@ -553,7 +555,7 @@ func reservedRAM(n models.NodeFacts) int64 {
 }
 
 func allocatableRAM(n models.NodeFacts) int64 {
-	if n.Resources == nil {
+	if !n.CapacityEligible() {
 		return 0
 	}
 	if n.RAMAllocatableMB > 0 {
