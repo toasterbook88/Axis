@@ -135,7 +135,10 @@ type Daemon struct {
 	meshRestartReason atomic.Pointer[string]
 
 	writeSnapshotCache func(string, *models.ClusterSnapshot) error
-	snapshotGeneration uint64 // protected by mu; invalidation fences older collections
+	// Serialize publication and revocation of limits with invalidation. Never
+	// hold mu over a ledger call or publishMu while dispatching hooks.
+	publishMu          sync.Mutex
+	snapshotGeneration uint64 // protected by publishMu
 
 	snapshot          *models.ClusterSnapshot
 	collectedAt       time.Time
@@ -661,6 +664,9 @@ func (d *Daemon) scheduleRefresh(trigger string) {
 }
 
 func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !d.refreshing.CompareAndSwap(false, true) {
 		// Already refreshing, queue the trigger (coalescing triggers and measuring requestedAt)
 		d.pendingMu.Lock()
@@ -749,28 +755,31 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	})
 
 	start := time.Now()
-	d.mu.RLock()
+	d.publishMu.Lock()
 	generation := d.snapshotGeneration
-	d.mu.RUnlock()
+	d.publishMu.Unlock()
 	snap, err := d.collector(ctx)
 	now := time.Now().UTC()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && snap == nil {
+		err = errors.New("collector returned no snapshot")
+	}
 
 	var st *state.ClusterState
 	var stateWarning error
 	var admission *models.PublicationAdmission
-	if err == nil {
-		if d.ledger != nil {
-			loadErr := d.ledger.Load()
-			d.mu.Lock()
-			d.ledgerUnavailable = loadErr != nil
-			d.mu.Unlock()
-			if loadErr != nil {
-				err = fmt.Errorf("load reservation ledger: %w", loadErr)
-				slog.Error("failed to reload reservation ledger during refresh", "error", err)
-			} else if snap != nil {
-				d.ledger.SetNodeLimits(snap.Nodes)
-				admission = publicationAdmission(snap)
-			}
+	var ledgerEntries []reservation.Entry
+	loaded := err == nil && d.ledger != nil
+	var loadErr error
+	if loaded {
+		loadErr = d.ledger.Load()
+		if loadErr != nil {
+			err = fmt.Errorf("load reservation ledger: %w", loadErr)
+		} else {
+			admission = publicationAdmission(snap)
+			ledgerEntries = d.ledger.Entries()
 		}
 	}
 	if err == nil {
@@ -790,40 +799,91 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			}
 		}
 		if stateWarning != nil && st == nil {
-			d.mu.Lock()
-			d.nextRefreshAt = now.Add(d.interval)
-			d.lastTrigger = trigger
-			if trigger == RefreshTriggerConfigChange {
-				d.lastConfigAt = now
-			}
-			d.lastError = stateWarning.Error()
-			d.refreshCount++
-			d.lastRefreshDuration = time.Since(start)
-			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return stateWarning
+			err = stateWarning
 		}
 	}
 
-	d.mu.Lock()
+	if err == nil {
+		snap = snapshotview.Clone(snap)
+		envelope, buildErr := publication.Build(publication.SourceDaemonCache, now, snap, ledgerEntries, loaded, st, stateWarning)
+		if buildErr != nil {
+			err = buildErr
+		} else {
+			envelope.Ledger.Admission = admission
+			snap.Publication = envelope
+			snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)
+		}
+	}
 
+	d.publishMu.Lock()
+	if generation != d.snapshotGeneration {
+		// Count the completed attempt without changing the next generation's
+		// trigger, deadlines, error or reservation limits.
+		d.mu.Lock()
+		d.refreshCount++
+		d.publishMetadataLocked()
+		d.mu.Unlock()
+		d.publishMu.Unlock()
+		return errors.New("snapshot invalidated during refresh")
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	// Close admission while changing the published view. A canceled candidate
+	// leaves the previous limits intact, but a failed ledger read cannot.
+	if d.ledger != nil && (err == nil || loadErr != nil) {
+		d.ledger.SetNodeLimits(nil)
+	}
+	result := refreshResult{
+		trigger: trigger, start: start, collectedAt: now,
+		err: err, stateWarning: stateWarning, ledgerErr: loadErr,
+	}
+	snapCopy, err := d.publishRefresh(snap, result)
+	if err == nil && d.ledger != nil {
+		d.ledger.SetNodeLimits(snapCopy.Nodes)
+	}
+	d.publishMu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	slog.Debug("daemon: refresh ok", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "nodes", len(snapCopy.Nodes))
+	events.EmitToBuffer(events.NoopEmitter{}, events.EventDaemonRefreshPost, map[string]any{
+		events.PayloadKeyTrigger: trigger,
+		"nodes":                  len(snapCopy.Nodes),
+	})
+	d.dispatchSnapshotHooks(snapCopy, trigger)
+	return nil
+}
+
+type refreshResult struct {
+	trigger                      string
+	start, collectedAt           time.Time
+	err, stateWarning, ledgerErr error
+}
+
+// publishRefresh runs under publishMu after checking the collection generation.
+func (d *Daemon) publishRefresh(snap *models.ClusterSnapshot, result refreshResult) (*models.ClusterSnapshot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if result.ledgerErr != nil || result.err == nil {
+		d.ledgerUnavailable = result.ledgerErr != nil
+	}
+
+	now, trigger := result.collectedAt, result.trigger
 	d.nextRefreshAt = now.Add(d.interval)
 	d.lastTrigger = trigger
 	if trigger == RefreshTriggerConfigChange {
 		d.lastConfigAt = now
 	}
 	d.refreshCount++
-	d.lastRefreshDuration = time.Since(start)
+	d.lastRefreshDuration = time.Since(result.start)
 
-	if err == nil && generation != d.snapshotGeneration {
-		err = errors.New("snapshot invalidated during refresh")
-	}
-	if err != nil {
+	if err := result.err; err != nil {
 		d.lastError = err.Error()
 		d.publishMetadataLocked()
-		d.mu.Unlock()
-		slog.Warn("daemon: refresh failed", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "error", err)
-		return err
+		slog.Warn("daemon: refresh failed", "trigger", trigger, "duration_ms", d.lastRefreshDuration.Milliseconds(), "error", err)
+		return nil, err
 	}
 
 	// Detect nodes that degraded since the last refresh (complete → error/unreachable).
@@ -845,22 +905,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	}
 	d.staleNodes = staleNodes
 
-	d.snapshot = snapshotview.Clone(snap)
-	var ledgerEntries []reservation.Entry
-	ledgerAvailable := d.ledger != nil
-	if ledgerAvailable {
-		ledgerEntries = d.ledger.Entries()
-	}
-	publicationEnvelope, publicationErr := publication.Build(publication.SourceDaemonCache, now, d.snapshot, ledgerEntries, ledgerAvailable, st, stateWarning)
-	if publicationErr != nil {
-		d.lastError = publicationErr.Error()
-		d.publishMetadataLocked()
-		d.mu.Unlock()
-		return publicationErr
-	}
-	publicationEnvelope.Ledger.Admission = admission
-	d.snapshot.Publication = publicationEnvelope
-	snapshotview.ApplyReservationEntries(d.snapshot, st, ledgerEntries, ledgerAvailable)
+	d.snapshot = snap
 
 	// Advisory snapshot collected event
 	events.EmitToBuffer(events.NoopEmitter{}, events.EventSnapshotCollected, map[string]any{
@@ -868,7 +913,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		"node_count":             len(snap.Nodes),
 	})
 
-	if stateWarning != nil {
+	if stateWarning := result.stateWarning; stateWarning != nil {
 		d.snapshot.Warnings = append(d.snapshot.Warnings, models.Warning{
 			Kind:    "state",
 			Message: stateWarning.Error(),
@@ -880,8 +925,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			d.collectedAt = now
 			d.snapshotPublished.Store(snapshotview.Clone(d.snapshot))
 			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return skillErr
+			return nil, skillErr
 		}
 		d.snapshot.Warnings = append(d.snapshot.Warnings, models.Warning{
 			Kind:    "skills",
@@ -911,21 +955,10 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		if err := d.writeSnapshotCache(snapshotPath, snapCopy); err != nil {
 			d.lastError = err.Error()
 			d.publishMetadataLocked()
-			d.mu.Unlock()
-			return err
+			return nil, err
 		}
 	}
-	d.mu.Unlock()
-
-	// Emit advisory post-refresh event for external observers (MCP agents, hooks, etc.)
-	slog.Debug("daemon: refresh ok", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "nodes", len(snapCopy.Nodes))
-	events.EmitToBuffer(events.NoopEmitter{}, events.EventDaemonRefreshPost, map[string]any{
-		events.PayloadKeyTrigger: trigger,
-		"nodes":                  len(snapCopy.Nodes),
-	})
-
-	d.dispatchSnapshotHooks(snapCopy, trigger)
-	return nil
+	return snapCopy, nil
 }
 
 // AddOnSnapshotChanged registers a subscriber that will be invoked after each
@@ -1069,8 +1102,13 @@ func (d *Daemon) Snapshot() (*models.ClusterSnapshot, bool) {
 }
 
 func (d *Daemon) Invalidate() {
-	d.mu.Lock()
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
 	d.snapshotGeneration++
+	if d.ledger != nil {
+		d.ledger.SetNodeLimits(nil)
+	}
+	d.mu.Lock()
 	path := d.snapshotPath
 	d.snapshot = nil
 	d.collectedAt = time.Time{}

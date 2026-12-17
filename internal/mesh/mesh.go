@@ -288,16 +288,19 @@ func (m *Mesh) peerKey(p Peer) string {
 	return p.Name
 }
 
-// findPeer resolves an incoming peer identity to a stored entry. The direct
-// key match is the fast path; a name match reconciles the same physical node
-// described under a different address by the sending side.
+// findPeer distinguishes an unknown peer from an identity conflict. A
+// conflicting claim must neither mutate the stored peer nor create a new one.
 func (m *Mesh) findPeer(p Peer) (*Peer, bool) {
-	if ep, ok := m.peers[m.peerKey(p)]; ok {
-		return ep, true
+	if existing := m.peers[m.peerKey(p)]; existing != nil {
+		if existing.StableID != p.StableID || existing.Name != p.Name {
+			return nil, true
+		}
+		return existing, false
 	}
-	for _, ep := range m.peers {
-		if p.Name != "" && ep.Name == p.Name {
-			return ep, true
+	for _, existing := range m.peers {
+		if p.Name != "" && existing.Name == p.Name {
+			// The key did not match. Name alone cannot override a stable ID.
+			return nil, true
 		}
 	}
 	return nil, false
@@ -380,7 +383,7 @@ func (m *Mesh) handleMessage(msg gossipMessage) {
 	now := time.Now()
 	switch msg.Type {
 	case "ping":
-		if p, ok := m.findPeer(msg.Sender); ok {
+		if p, _ := m.findPeer(msg.Sender); p != nil {
 			p.LastSeen = now
 			p.MissedPings = 0
 			if p.State == PeerSuspect {
@@ -398,7 +401,7 @@ func (m *Mesh) handleMessage(msg gossipMessage) {
 		}
 
 	case "leave":
-		if p, ok := m.findPeer(msg.Sender); ok {
+		if p, _ := m.findPeer(msg.Sender); p != nil {
 			p.State = PeerDead
 			m.logger.Info("peer announced departure", "peer", p.Name)
 			if m.OnPeerLeave != nil {
@@ -423,8 +426,11 @@ func (m *Mesh) mergePeer(p Peer, now time.Time) {
 		return // ignore self under any source address
 	}
 
-	existing, ok := m.findPeer(p)
-	if !ok {
+	existing, conflict := m.findPeer(p)
+	if conflict {
+		return
+	}
+	if existing == nil {
 		if len(m.peers) >= m.cfg.MaxPeers {
 			return // cap reached for new peers
 		}

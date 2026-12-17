@@ -382,6 +382,24 @@ func TestMergePeer_IgnoresSelfEchoUnderAlternateAddress(t *testing.T) {
 	}
 }
 
+func TestConflictingStableIDCannotChangeSeed(t *testing.T) {
+	for _, kind := range []string{"ping", "join", "leave", "peer-list"} {
+		t.Run(kind, func(t *testing.T) {
+			m := New(Peer{Name: "self"}, DefaultConfig(), nil)
+			m.AddSeed(Peer{Name: "seed", StableID: "original", Hostname: "seed.example"})
+			seed := m.peers["original"]
+			seed.LastSeen = time.Unix(1, 0)
+			seed.MissedPings = 2
+			before := *seed
+			conflict := Peer{Name: "seed", StableID: "other", Hostname: "other.example"}
+			m.handleMessage(gossipMessage{Type: kind, Sender: conflict, Peers: []Peer{conflict}})
+			if got := m.Peers(); len(got) != 1 || got[0] != before {
+				t.Fatalf("conflicting identity changed configured peer: %+v", got)
+			}
+		})
+	}
+}
+
 func TestMergePeer_CollapsesAddressVariantsOfSameNode(t *testing.T) {
 	self := Peer{Name: "self", Hostname: "192.0.2.10", StableID: ""}
 	m := New(self, DefaultConfig(), nil)

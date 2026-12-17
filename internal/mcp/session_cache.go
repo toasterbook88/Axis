@@ -2,6 +2,7 @@ package axismcp
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -36,68 +37,62 @@ func NewSessionCache(ttl time.Duration, useCache bool, cacheAddr string) *Sessio
 }
 
 func (c *SessionCache) GetSnapshot(ctx context.Context, sessionID string) (*models.ClusterSnapshot, error) {
-	c.mu.Lock()
-	entry, ok := c.entries[sessionID]
-	c.mu.Unlock()
-
-	if ok && time.Since(entry.cachedAt) < c.ttl && entry.snapshot != nil {
-		return daemon.CloneSnapshot(entry.snapshot), nil
-	}
-
-	snap, err := currentSnapshot(ctx, c.useCache, c.cacheAddr)
-	if err != nil {
-		return nil, err
-	}
-
-	// Clone snapshot to ensure each session gets a private copy
-	snapCopy := daemon.CloneSnapshot(snap)
-
-	c.mu.Lock()
-	if c.entries[sessionID] == nil {
-		c.entries[sessionID] = &mcpCacheEntry{}
-	}
-	c.entries[sessionID].snapshot = snapCopy
-	c.entries[sessionID].state = nil
-	c.entries[sessionID].hasState = false
-	c.entries[sessionID].cachedAt = time.Now()
-	c.mu.Unlock()
-
-	return snapCopy, nil
+	snap, _, err := c.get(ctx, sessionID, false)
+	return snap, err
 }
 
 func (c *SessionCache) GetPlacementInputs(ctx context.Context, sessionID string) (*models.ClusterSnapshot, *state.ClusterState, error) {
+	return c.get(ctx, sessionID, true)
+}
+
+func (c *SessionCache) get(ctx context.Context, sessionID string, placement bool) (*models.ClusterSnapshot, *state.ClusterState, error) {
 	c.mu.Lock()
-	entry, ok := c.entries[sessionID]
+	entry := c.entries[sessionID]
+	if entry == nil {
+		// The pointer identifies this session even on its first miss. Removing
+		// it fences outstanding loads, including reuse of the same session ID.
+		entry = &mcpCacheEntry{}
+		c.entries[sessionID] = entry
+	}
 	c.mu.Unlock()
 
-	if ok && time.Since(entry.cachedAt) < c.ttl && entry.snapshot != nil && entry.hasState {
+	// Entries are immutable once installed. State is shared read-only.
+	if entry.snapshot != nil && (!placement || entry.hasState) && time.Since(entry.cachedAt) < c.ttl {
 		return daemon.CloneSnapshot(entry.snapshot), entry.state, nil
 	}
 
-	snap, st, err := currentPlacementInputs(ctx, c.useCache, c.cacheAddr)
+	var snap *models.ClusterSnapshot
+	var st *state.ClusterState
+	var err error
+	if placement {
+		snap, st, err = currentPlacementInputs(ctx, c.useCache, c.cacheAddr)
+	} else {
+		snap, err = currentSnapshot(ctx, c.useCache, c.cacheAddr)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
+		c.mu.Lock()
+		if entry.snapshot == nil && c.entries[sessionID] == entry {
+			delete(c.entries, sessionID)
+		}
+		c.mu.Unlock()
 		return nil, nil, err
 	}
 
-	// Clone snapshot and state to ensure each session gets private copies
-	snapCopy := daemon.CloneSnapshot(snap)
-	var stateCopy *state.ClusterState
-	if st != nil {
-		// ClusterState is treated as a shared reference since it is read-only metadata.
-		stateCopy = st
+	next := &mcpCacheEntry{
+		snapshot: daemon.CloneSnapshot(snap),
+		state:    st, hasState: placement, cachedAt: time.Now(),
 	}
-
 	c.mu.Lock()
-	if c.entries[sessionID] == nil {
-		c.entries[sessionID] = &mcpCacheEntry{}
+	if c.entries[sessionID] != entry {
+		c.mu.Unlock()
+		return nil, nil, errors.New("snapshot superseded during cache load")
 	}
-	c.entries[sessionID].snapshot = snapCopy
-	c.entries[sessionID].state = stateCopy
-	c.entries[sessionID].hasState = true
-	c.entries[sessionID].cachedAt = time.Now()
+	c.entries[sessionID] = next
 	c.mu.Unlock()
-
-	return snapCopy, stateCopy, nil
+	return daemon.CloneSnapshot(next.snapshot), next.state, nil
 }
 
 func (c *SessionCache) InvalidateAll() {

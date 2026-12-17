@@ -226,21 +226,20 @@ func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
 	l.nodeReserve[node] = reserveMB
 }
 
-// SetNodeLimits applies each node's total RAM and nodes.yaml system reserve
-// from a snapshot. Every ledger that grants leases must use it, so the
-// daemon and in-process callers enforce the same ceiling.
+// SetNodeLimits replaces the whole snapshot's capacity, keeping existing
+// commitments even when their node disappears. A nil snapshot revokes grants.
 func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	clear(l.nodeRAM)
+	clear(l.nodeReserve)
 	l.nodeTargets = make(map[string]string)
 	for _, n := range nodes {
-		if n.Resources != nil {
+		if n.Resources != nil && n.Status != models.StatusUnreachable && n.Status != models.StatusError {
 			l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
 		}
 		if n.SystemReserveMB > 0 {
 			l.nodeReserve[n.Name] = n.SystemReserveMB
-		} else {
-			delete(l.nodeReserve, n.Name)
 		}
 
 		target := ""
