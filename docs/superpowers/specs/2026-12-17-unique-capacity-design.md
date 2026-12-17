@@ -100,3 +100,107 @@ Verdict: approve-with-changes
 3. Include CLI device totals alongside HTTP. Fixed in aa3bbdd6.
 
 Note: The reviewer reproduced the collisions, lost charge and excess devices in a disposable clone. The author reran those probes. The missing-identity question is resolved above for pins, unresolved hints and legacy rows.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: 253806a76a369a4d6ebaefabfc0e0be43e7492f2
+Date: 2026-12-17
+Verdict: revise
+
+1. A discarded learned name could hide a second stable ID collision. Fixed in 3bf66057.
+2. Case changes to a reused name could lose a historical charge. Fixed in 3bf66057.
+3. A valid suppressed alias disappeared from lease admission. Fixed in 09b8dfcf.
+4. Rechecking a raw snapshot left contradictory totals, bindings and health. Fixed in 3bf66057.
+5. The state fallback lost reservations for absent rows. Fixed in 09b8dfcf.
+6. The spec review note failed the format check. Fixed in 3bf66057.
+7. The state fallback failed the documented behavior check. Fixed in 3bf66057.
+
+Questions:
+- Can a partial observation start a named model? Verified: TestUniqueCapacityPartialModelStart checks refusal before dispatch in 09b8dfcf.
+
+Note: The reviewer inspected the diff, ran focused tests and race checks and wrote six additional probes.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: 253806a76a369a4d6ebaefabfc0e0be43e7492f2
+Date: 2026-12-17
+Verdict: revise
+
+1. Name suppression could mask an overlapping learned identity. Fixed in 3bf66057.
+2. A normalized name match could escape a prior commitment. Fixed in 3bf66057.
+3. A matching learned alias could no longer prove its lease name. Fixed in 09b8dfcf.
+4. The intent planner could accept conflicting names with different casing. Fixed in 09b8dfcf.
+5. An owner with proven identity but missing resources lost its existing charge. Fixed in 09b8dfcf.
+6. Overlaying legacy snapshots left stale totals and target bindings. Fixed in 3bf66057.
+7. The spec review note failed validation. Fixed in 3bf66057.
+8. The documented state fallback condition no longer matched. Fixed in 3bf66057.
+
+Note: The reviewer checked discovery with stubbed observations, admission, intent and overlay behavior, ran focused race tests and supplied seven independent probes. No open questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: 09b8dfcfaeafed5afc55139b9ea3dab927dbb594
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. A suppressed alias still authorized admission after another owner appeared for its target. Fixed in a3ebbae0.
+
+Note: The original six probes, local documentation and spec checks, and focused race tests passed. Two additional in-memory probes exposed the remaining alias issue.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: 09b8dfcfaeafed5afc55139b9ea3dab927dbb594
+Date: 2026-12-17
+Verdict: approve
+
+Note: All seven probes passed unchanged in a separate checkout. The reviewer also checked valid and ambiguous aliases, daemon admission, the spec and documentation. No findings or questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: a3ebbae09fd3c97d1642b95687d9bc469cf124ea
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer read the three changed files and reran both alias probes and the lease admission test. The disputed alias was revoked and an unrelated binding survived. No findings or questions.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: a3ebbae09fd3c97d1642b95687d9bc469cf124ea
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. A new name claim could contradict a hidden alias while its owner stayed eligible. Fixed in e0304623.
+
+Note: All seven original probes passed. An additional comparison of fresh and rechecked views reproduced the remaining issue when a claim changed in memory.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: e0304623f8173845c4d06195dbf57f3680f37e43
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer inspected the last two changed files and ran the unchanged independent probe and the new regression. Matching, empty, contradictory and unknown claims behaved as expected. No findings or questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 034e3c1ffdf9fadd4ae782d0ed792a8b99cbb768
+Head: e0304623f8173845c4d06195dbf57f3680f37e43
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer read the incremental name claim fix and ran the hidden alias regression and the committed lease name test in a fresh checkout. Fresh and rechecked views agreed. No findings or questions.
