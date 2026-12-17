@@ -135,6 +135,9 @@ func ApplyReservationView(snap *models.ClusterSnapshot, st *state.ClusterState, 
 // same entry slice can be fingerprinted for a publication envelope, ensuring
 // the evidence and rendered capacity derive from exactly the same ledger read.
 func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterState, entries []reservation.Entry, ledgerAvailable bool) {
+	if snap != nil && snap.Publication != nil && snap.Publication.Ledger.Isolated {
+		return // Only the issuer can replace this frozen overlay.
+	}
 	applyEntries(snap, st, entries, ledgerAvailable, os.Getenv("AXIS_EXECUTION_PARENT_ID"))
 }
 

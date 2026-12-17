@@ -22,7 +22,7 @@ func TestIsolatedHTTPGrantsShareOneBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	collected := time.Now()
+	var collected time.Time
 	d, err := daemon.NewIsolatedIssuer(t.Context(), time.Minute, func(context.Context) (*models.ClusterSnapshot, error) {
 		n := models.NodeFacts{Name: "one", Role: "worker", Identity: models.NewNodeIdentity("stable", "fixture"), Status: models.StatusComplete, CollectedAt: collected, Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}
 		return snapshot.Build([]models.NodeFacts{n}), nil
@@ -31,6 +31,7 @@ func TestIsolatedHTTPGrantsShareOneBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.WaitStopped(t.Context())
+	collected = time.Now()
 	mux := http.NewServeMux()
 	registerRoutes(mux, d, "test-token")
 	post := func(id, ram string) int {

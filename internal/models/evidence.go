@@ -84,6 +84,8 @@ func (n NodeFacts) ProjectedAt(now time.Time) NodeFacts {
 	if !runtimeOK {
 		if n.RuntimeEvidence.Coverage == RuntimeObserved {
 			n.RuntimeEvidence.Coverage = RuntimeExpired
+		} else if n.Status == StatusComplete && n.RuntimeEvidence.Coverage != RuntimeExpired {
+			n.RuntimeEvidence.Coverage = RuntimeUnavailable
 		}
 		n.Tools = nil
 		n.Ollama = nil

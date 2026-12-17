@@ -124,8 +124,11 @@ func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		snap, ok := d.Snapshot()
-		if !ok || snap.Publication == nil || snap.Publication.Ledger.Admission != nil || snap.Summary.TotalReservedMB != 6000 || snap.Nodes[0].RAMReservedMB != 6000 {
+		if !ok || snap.Publication == nil || !snap.Publication.Ledger.Isolated || snap.Publication.Ledger.Admission != nil || snap.Summary.TotalReservedMB != 6000 || snap.Nodes[0].RAMReservedMB != 6000 {
 			t.Fatalf("wrong isolated publication on restart %d: %+v", round, snap)
+		}
+		if _, err := reservation.ReserveFromSnapshot(t.Context(), req, snap, time.Minute); err == nil {
+			t.Fatal("isolated observation authorized a default grant")
 		}
 		if _, err := d.EngineIntentMeta(); err == nil {
 			t.Fatal("isolated trial exposed engine admission")

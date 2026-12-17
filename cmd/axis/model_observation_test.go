@@ -478,7 +478,7 @@ func loadedLlamaObservation(t *testing.T, node, model string) models.ExecutionOb
 }
 
 func llamaPlanSnapshot() *models.ClusterSnapshot {
-	return &models.ClusterSnapshot{
+	snap := &models.ClusterSnapshot{
 		Timestamp: time.Now().UTC(),
 		Nodes: []models.NodeFacts{
 			{
@@ -506,6 +506,8 @@ func llamaPlanSnapshot() *models.ClusterSnapshot {
 			},
 		},
 	}
+	observeModelNodes(snap)
+	return snap
 }
 
 func executeModelPlan(t *testing.T) modelplan.ModelPlacementPlan {

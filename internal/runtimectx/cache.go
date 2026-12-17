@@ -56,6 +56,11 @@ func LoadCachedWithAddr(ctx context.Context, daemonAddr string) (*Context, error
 		snap = bootstrapSkeletonSnapshot(cfg)
 		source = "bootstrap"
 	}
+	// This context attaches an ordinary writable ledger. Never import a
+	// trial publication into it, or fall back to a different authority.
+	if snap.Publication != nil && snap.Publication.Ledger.Isolated {
+		return nil, fmt.Errorf("isolated issuer snapshot cannot initialize the default runtime")
+	}
 
 	st, err := loadState()
 	if err != nil && st == nil {

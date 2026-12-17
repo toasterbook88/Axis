@@ -4,10 +4,31 @@ import (
 	"context"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
+
+func TestEvidenceWriterWaitEndsAtSourceExpiry(t *testing.T) {
+	l := setupTestLedger(t, DefaultLimits())
+	synctest.Test(t, func(t *testing.T) {
+		if err := l.LockFile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer l.UnlockFile()
+		start := time.Now()
+		const remain = 50 * time.Millisecond
+		const maxAge = 30 * time.Second
+		row := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, CollectedAt: start.Add(remain - maxAge),
+			Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}
+		s := &models.ClusterSnapshot{Timestamp: start, Nodes: []models.NodeFacts{row}}
+		_, err := ReserveFromSnapshot(t.Context(), Entry{ID: "test", Node: "alpha", RAMMB: 1024}, s, maxAge)
+		if err == nil || time.Since(start) != remain {
+			t.Fatalf("writer waited %v with %v left on source: %v", time.Since(start), remain, err)
+		}
+	})
+}
 
 func TestEvidenceFreshEnvelopeCannotRenewCore(t *testing.T) {
 	now := time.Now()

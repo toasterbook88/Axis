@@ -121,3 +121,46 @@ func TestInvalidationCancelsCollectorAndDropsObsoleteQueue(t *testing.T) {
 		t.Fatalf("queue after churn: calls=%d meta=%+v", calls.Load(), d.Meta())
 	}
 }
+
+func TestSameTriggerRetainsIndependentOwners(t *testing.T) {
+	for _, withdrawLatest := range []bool{true, false} {
+		t.Run(map[bool]string{true: "latest", false: "first"}[withdrawLatest], func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			started, resume := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			d := New(time.Hour, func(run context.Context) (*models.ClusterSnapshot, error) {
+				if calls.Add(1) == 1 {
+					close(started)
+					select {
+					case <-resume:
+					case <-run.Done():
+						return nil, run.Err()
+					}
+				}
+				return &models.ClusterSnapshot{Timestamp: time.Now()}, nil
+			})
+			d.SetSnapshotPath("")
+			d.scheduleRefresh(ctx, RefreshTriggerManual)
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			other, withdraw := context.WithCancel(ctx)
+			first, second := ctx, other
+			if !withdrawLatest {
+				first, second = second, first
+			}
+			d.scheduleRefresh(first, RefreshTriggerConfigChange)
+			d.scheduleRefresh(second, RefreshTriggerConfigChange)
+			withdraw()
+			close(resume)
+			d.WaitStopped(ctx)
+			if ctx.Err() != nil || calls.Load() != 2 || d.Meta().LastRefreshTrigger != RefreshTriggerConfigChange {
+				t.Fatalf("surviving request lost: calls=%d trigger=%s", calls.Load(), d.Meta().LastRefreshTrigger)
+			}
+		})
+	}
+}

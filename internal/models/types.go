@@ -436,6 +436,7 @@ type PublicationFactsEvidence struct {
 // PublicationLedgerEvidence identifies the reservation authority used by the
 // publication. Digest is a SHA-256 hash of the canonical active-entry set.
 type PublicationLedgerEvidence struct {
+	Isolated   bool                  `json:"isolated,omitempty" yaml:"isolated,omitempty"`
 	Available  bool                  `json:"available" yaml:"available"`
 	Digest     string                `json:"digest,omitempty" yaml:"digest,omitempty"`
 	EntryCount int                   `json:"entry_count" yaml:"entry_count"`

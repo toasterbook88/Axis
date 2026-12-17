@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -59,6 +60,85 @@ func refuseContender(t *testing.T, b IssuerBinding) {
 
 func observeIssuer(l *Ledger) {
 	l.SetNodeLimits([]models.NodeFacts{{Name: "alpha", Identity: models.NewNodeIdentity("one", "fixture"), ReservationTargetID: "one", Status: models.StatusComplete, CollectedAt: l.now(), Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}})
+}
+
+func TestIssuerRequiresObservationSinceTakeover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := issuerFixture(t)
+		first := ownIssuer(t, b)
+		row := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, CollectedAt: time.Now(),
+			Identity: models.NewNodeIdentity("one", "fixture"), ReservationTargetID: "one",
+			Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}
+		first.SetNodeLimits([]models.NodeFacts{row})
+		if err := first.CloseIssuer(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		next := ownIssuer(t, b)
+		next.SetNodeLimits([]models.NodeFacts{row})
+		req := Entry{ID: "next", Node: "alpha", RAMMB: 1000}
+		if _, err := next.Reserve(req); err == nil {
+			t.Fatal("replayed predecessor observation reopened admission")
+		}
+		observeIssuer(next)
+		if _, err := next.Reserve(req); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestIssuerUnconfirmedReleaseStaysCharged(t *testing.T) {
+	for phase, name := range []string{"prepare", "replace", "cleanup"} {
+		for _, reopen := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/restart=%t", name, reopen), func(t *testing.T) {
+				b := issuerFixture(t)
+				l := ownIssuer(t, b)
+				observeIssuer(l)
+				req := Entry{ID: "prior", Node: "alpha", RAMMB: 6000}
+				if _, err := l.Reserve(req); err != nil {
+					t.Fatal(err)
+				}
+				syncDir := syncIssuerDirectory
+				defer func() { syncIssuerDirectory = syncDir }()
+				calls := 0
+				failure := errors.New("directory sync failure")
+				syncIssuerDirectory = func(root *os.Root) error {
+					if l.Summary().TotalReservedMB != 6000 {
+						t.Fatal("charge disappeared before commit")
+					}
+					calls++
+					if calls == phase+1 {
+						return failure
+					}
+					return syncDir(root)
+				}
+				if err := l.Release("prior"); !errors.Is(err, failure) {
+					t.Fatalf("release returned %v", err)
+				}
+				syncIssuerDirectory = syncDir
+				if reopen {
+					if err := l.CloseIssuer(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					l = ownIssuer(t, b)
+					observeIssuer(l)
+				}
+				if err := l.Load(); err != nil || l.Summary().TotalReservedMB != 6000 {
+					t.Fatalf("lost unconfirmed charge: %+v, %v", l.Summary(), err)
+				}
+				req.ID = "next"
+				if _, err := l.Reserve(req); err == nil {
+					t.Fatal("granted the same capacity twice")
+				}
+				if err := l.Release("prior"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := l.Reserve(req); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
 }
 
 // The child exits after durable replacement, before returning the grant.

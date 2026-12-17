@@ -15,6 +15,14 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func observeModelNodes(snap *models.ClusterSnapshot) {
+	now := time.Now().UTC()
+	for i := range snap.Nodes {
+		snap.Nodes[i].CollectedAt = now
+		snap.Nodes[i].RecordDirectRuntime(nil)
+	}
+}
+
 func TestRunModelPlanFromDiskWeight(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Timestamp: time.Now().UTC(),
@@ -56,6 +64,7 @@ func TestRunModelPlanFromDiskWeight(t *testing.T) {
 			},
 		},
 	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 
 	cmd := modelPlanCmd()
@@ -129,6 +138,7 @@ func TestRunModelPlanFromSpecFile(t *testing.T) {
 			},
 		},
 	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 
 	cmd := modelPlanCmd()
@@ -176,6 +186,7 @@ func TestRunModelPlanPortConflictExclusion(t *testing.T) {
 			},
 		},
 	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 
 	cmd := modelPlanCmd()
@@ -227,6 +238,7 @@ func TestRunModelPlanTextOutput(t *testing.T) {
 			},
 		},
 	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 
 	cmd := modelPlanCmd()

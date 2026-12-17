@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
@@ -57,7 +56,7 @@ func FromSnapshot(snap *models.ClusterSnapshot, source string) models.ModelInven
 				SupervisorType:    resident.SupervisorType,
 				SupervisorUnit:    resident.SupervisorUnit,
 				GPUIndices:        append([]int(nil), resident.GPUIndices...),
-				ObservedAt:        runtimeObservation(node),
+				ObservedAt:        node.RuntimeEvidence.ObservedAt,
 			}
 			byID[instance.ID] = instance
 		}
@@ -87,10 +86,6 @@ func FromSnapshot(snap *models.ClusterSnapshot, source string) models.ModelInven
 
 // nodeIdentityOf prefers the observed stable machine ID over the config name,
 // so instance IDs survive a node rename.
-func runtimeObservation(node models.NodeFacts) time.Time {
-	return node.RuntimeEvidence.ObservedAt
-}
-
 func nodeIdentityOf(node models.NodeFacts) string {
 	if node.Identity != nil {
 		if id := models.NormalizeStableID(node.Identity.StableID); id != "" {

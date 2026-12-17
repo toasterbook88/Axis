@@ -165,7 +165,7 @@ type Daemon struct {
 	cancelRefresh      context.CancelFunc // includes claimed work awaiting dispatch
 	refreshStopped     bool
 	started            bool
-	pendingTriggers    map[string]context.Context
+	pendingTriggers    map[string]map[<-chan struct{}]context.Context
 	refreshOwners      []context.Context
 	pendingRequestedAt time.Time
 	refreshDone        chan struct{} // non-nil while a collector owns the queue
@@ -335,7 +335,7 @@ func newWithLedger(interval time.Duration, collector Collector, ledger *reservat
 		staleThreshold:  defaultStaleThreshold,
 		snapshotPath:    DefaultSnapshotPath(),
 		ledger:          ledger,
-		pendingTriggers: make(map[string]context.Context),
+		pendingTriggers: make(map[string]map[<-chan struct{}]context.Context),
 		refreshLifetime: context.Background(),
 		snapshotHooks:   make(map[string]*snapshotHook),
 		startedAt:       time.Now(),
@@ -744,6 +744,44 @@ func (d *Daemon) refreshErrLocked() error {
 	return d.refreshLifetime.Err()
 }
 
+type daemonQueuedRefreshKey struct{}
+
+// WithDaemonQueue transfers ownership only when a refresh is accepted into
+// the daemon queue. An immediate attempt still belongs to its caller. A
+// queued attempt runs under the daemon lifetime and runtimeRefreshTimeout.
+func WithDaemonQueue(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonQueuedRefreshKey{}, true)
+}
+
+// Remember distinct cancellation sources per trigger, coalescing repeated
+// notices from each source. Bound retention and leave room for service hints.
+func (d *Daemon) enqueueLocked(ctx context.Context, trigger string) error {
+	const maxOwners = 64
+	if ctx.Value(daemonQueuedRefreshKey{}) == true {
+		ctx = d.refreshLifetime
+	}
+	key := ctx.Done()
+	for part := range strings.SplitSeq(trigger, ",") {
+		owners := d.pendingTriggers[part]
+		for id, owner := range owners {
+			if owner.Err() != nil {
+				delete(owners, id)
+			}
+		}
+		if len(owners) >= maxOwners && owners[key] == nil && key != d.refreshLifetime.Done() {
+			return errors.New("daemon refresh queue full")
+		}
+	}
+	// Preflight all labels first so a refused request schedules no work.
+	for part := range strings.SplitSeq(trigger, ",") {
+		if d.pendingTriggers[part] == nil {
+			d.pendingTriggers[part] = make(map[<-chan struct{}]context.Context)
+		}
+		d.pendingTriggers[part][key] = ctx
+	}
+	return nil
+}
+
 func (d *Daemon) claimRefresh(ctx context.Context, trigger string, requested time.Time) (context.Context, error) {
 	d.pendingMu.Lock()
 	defer d.pendingMu.Unlock()
@@ -754,10 +792,8 @@ func (d *Daemon) claimRefresh(ctx context.Context, trigger string, requested tim
 		return nil, err
 	}
 	if d.refreshDone != nil {
-		// Each label retains its latest requesting owner, bounded by the
-		// trigger vocabulary even under a burst of duplicate notifications.
-		for part := range strings.SplitSeq(trigger, ",") {
-			d.pendingTriggers[part] = ctx
+		if err := d.enqueueLocked(ctx, trigger); err != nil {
+			return nil, err
 		}
 		if d.pendingRequestedAt.IsZero() {
 			d.pendingRequestedAt = requested
@@ -796,10 +832,17 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Co
 		d.discardRefreshesLocked()
 	}
 	keys := make([]string, 0, len(d.pendingTriggers))
-	for key, owner := range d.pendingTriggers {
-		if owner.Err() == nil {
+	live := make(map[<-chan struct{}]context.Context)
+	for key, owners := range d.pendingTriggers {
+		wanted := false
+		for id, owner := range owners {
+			if owner.Err() == nil {
+				live[id] = owner
+				wanted = true
+			}
+		}
+		if wanted {
 			keys = append(keys, key)
-			d.refreshOwners = append(d.refreshOwners, owner)
 		}
 	}
 	queued := d.pendingRequestedAt
@@ -816,9 +859,10 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Co
 	// only when the last of its requesting owners goes away.
 	run, cancel := context.WithCancel(d.refreshLifetime)
 	var remaining atomic.Int32
-	remaining.Store(int32(len(keys)))
+	remaining.Store(int32(len(live)))
 	var detach []func() bool
-	for _, owner := range d.refreshOwners {
+	for _, owner := range live {
+		d.refreshOwners = append(d.refreshOwners, owner)
 		detach = append(detach, context.AfterFunc(owner, func() {
 			if remaining.Add(-1) == 0 {
 				cancel()
@@ -927,6 +971,7 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			envelope.Ledger.Admission = admission
 			snap.Publication = envelope
 			if loaded && d.ledger.IsIssuer() {
+				envelope.Ledger.Isolated = true
 				snapshotview.ApplyIssuerEntries(snap, st, ledgerEntries, loaded)
 			} else {
 				snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)

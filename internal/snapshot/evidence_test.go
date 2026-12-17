@@ -2,13 +2,28 @@ package snapshot_test
 
 import (
 	"encoding/json"
+	"testing"
+	"time"
+
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
 	"github.com/toasterbook88/axis/internal/snapshot"
 	"github.com/toasterbook88/axis/internal/snapshotview"
-	"testing"
-	"time"
 )
+
+func TestEvidenceMissingRuntimeExplainsRemovedCapabilities(t *testing.T) {
+	for _, coverage := range []string{"", "unknown"} {
+		n := observed("one", "unique")
+		n.RuntimeEvidence = models.RuntimeEvidence{Coverage: coverage}
+		n.Tools = []models.ToolInfo{{Name: "compiler"}}
+		s := snapshot.Build([]models.NodeFacts{n})
+		s.ProjectEvidence(time.Now())
+		if len(s.Nodes[0].Tools) != 0 || !s.Nodes[0].CapacityEligible() || s.Summary.TotalRAMMB == 0 ||
+			len(s.Warnings) != 1 || s.Warnings[0].Kind != "runtime_evidence" || s.Warnings[0].Node != n.Name {
+			t.Fatalf("coverage %q should explain runtime loss and retain CPU: %+v", coverage, s)
+		}
+	}
+}
 
 func TestEvidenceReassemblyAndCacheCannotRenewSource(t *testing.T) {
 	now := time.Now().UTC()

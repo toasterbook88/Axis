@@ -28,10 +28,11 @@ type IssuerBinding struct {
 }
 
 const (
-	issuerSchema = "axis.isolated-ledger/v1"
-	issuerData   = "ledger.json"
-	issuerOwner  = issuerData + ".issuer"
-	issuerWriter = issuerData + ".lock"
+	issuerSchema   = "axis.isolated-ledger/v1"
+	issuerData     = "ledger.json"
+	issuerOwner    = issuerData + ".issuer"
+	issuerWriter   = issuerData + ".lock"
+	issuerRollback = issuerData + ".releasing"
 )
 
 func privateID(info os.FileInfo, directory bool) string {
@@ -122,10 +123,11 @@ func issuerIDs(directory string, root *os.Root, generation string) (IssuerBindin
 // Keep the lifetime lock independent of the per-operation writer lock.
 // fileMu serializes every transaction and the final descriptor close.
 type issuerLease struct {
-	binding IssuerBinding
-	root    *os.Root
-	owner   *os.File
-	sealed  atomic.Bool
+	ownedSince time.Time
+	binding    IssuerBinding
+	root       *os.Root
+	owner      *os.File
+	sealed     atomic.Bool
 }
 
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
@@ -187,6 +189,7 @@ func OpenIssuer(ctx context.Context, binding IssuerBinding) (*Ledger, error) {
 		err = persist.LockOpenedFileContext(ctx, owner)
 	}
 	if err == nil {
+		lease.ownedSince = time.Now().UTC()
 		err = l.loadIssuer(ctx)
 	}
 	if err != nil {
@@ -267,7 +270,15 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 	if err := l.issuer.check(l.lockFile); err != nil {
 		return nil, err
 	}
-	f, err := l.issuer.root.OpenFile(issuerData, ledgerReadFlags, 0)
+	// The previous charged state wins until a release has committed. This
+	// includes a restart between replacing the ledger and syncing it.
+	name := issuerData
+	if _, err := l.issuer.root.Lstat(issuerRollback); err == nil {
+		name = issuerRollback
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	f, err := l.issuer.root.OpenFile(name, ledgerReadFlags, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open isolated ledger: %w", err)
 	}
@@ -300,6 +311,19 @@ func (l *Ledger) readIssuer() ([]*Entry, error) {
 		}
 		total += e.RAMMB
 	}
+	if name == issuerRollback {
+		s := l.issuer
+		if err := s.check(l.lockFile); err != nil {
+			return nil, err
+		}
+		if err := s.root.Rename(issuerRollback, issuerData); err != nil {
+			return nil, err
+		}
+		if err := syncIssuerDirectory(s.root); err != nil {
+			l.SealIssuer()
+			return nil, err
+		}
+	}
 	return entries, nil
 }
 
@@ -330,6 +354,41 @@ func (l *Ledger) writeIssuer(entries []*Entry) error {
 		return err
 	}
 	return check()
+}
+
+// releaseIssuer is called under both writer locks after readIssuer has
+// resolved any previous attempt. Save the old state before making a
+// capacity-increasing replacement visible, including to a successor.
+func (l *Ledger) releaseIssuer(next []*Entry, released *Entry) error {
+	s := l.issuer
+	prior := append(next, released)
+	data, err := encodeIssuer(prior)
+	if err != nil {
+		return err
+	}
+	check := func() error { return s.check(l.lockFile) }
+	if err := replaceBoundLedger(s.root, issuerRollback, data, check); err != nil {
+		return err
+	}
+	if err := syncIssuerDirectory(s.root); err != nil {
+		return err
+	}
+	if err := l.writeIssuer(next); err != nil {
+		return err
+	}
+	if err := s.root.Remove(issuerRollback); err != nil {
+		return err
+	}
+	if err := syncIssuerDirectory(s.root); err != nil {
+		// The rollback file may be gone. Restore the charge in the main
+		// file before allowing further writes, or close admission.
+		if restoreErr := l.writeIssuer(prior); restoreErr != nil {
+			l.SealIssuer()
+			return errors.Join(err, restoreErr)
+		}
+		return err
+	}
+	return nil
 }
 
 var syncIssuerDirectory = func(root *os.Root) error {

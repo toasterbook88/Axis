@@ -151,6 +151,7 @@ func TestModelPlanWriteProfileAndExplicitPort(t *testing.T) {
 			}},
 		}},
 	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 	out := filepath.Join(t.TempDir(), "profile.json")
 	cmd := modelPlanCmd()

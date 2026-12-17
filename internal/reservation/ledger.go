@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -266,7 +267,7 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 		l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
 		// Preserve an explicit invalid source. It must not become eligible
 		// later when the wall clock catches up with a future timestamp.
-		if n.CoreIssue(now) == "" {
+		if n.CoreIssue(now) == "" && (!l.IsIssuer() || !n.CollectedAt.Before(l.issuer.ownedSince)) {
 			l.nodeObserved[n.Name] = n.CollectedAt
 		} else {
 			l.nodeObserved[n.Name] = time.Time{}
@@ -327,15 +328,23 @@ func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSna
 	if snap == nil || snap.Timestamp.IsZero() || maxAge <= 0 {
 		return nil, errors.New("reservation: snapshot time and positive freshness window required")
 	}
+	if snap.Publication != nil && snap.Publication.Ledger.Isolated {
+		return nil, errors.New("reservation: isolated snapshots require the owning issuer")
+	}
 	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge), sourceLimit: min(maxAge, models.CoreMaxAge)}
 	now := time.Now()
 	if now.Before(window.observedAt) || !now.Before(window.before) {
 		return nil, errors.New("reservation: cluster snapshot is stale or from the future")
 	}
-	ctx, cancel := context.WithDeadline(ctx, window.before)
-	defer cancel()
 	l := NewLedger(DefaultLimits(), nil)
 	l.SetNodeLimits(snap.Nodes)
+	if at := l.nodeObserved[req.Node]; !at.IsZero() {
+		if deadline := at.Add(window.sourceLimit); deadline.Before(window.before) {
+			window.before = deadline
+		}
+	}
+	ctx, cancel := context.WithDeadline(ctx, window.before)
+	defer cancel()
 	return l.reserve(ctx, Path(), req, window, nil, nil)
 }
 
@@ -739,11 +748,9 @@ func (l *Ledger) Release(id string) error {
 		if e.Managed != (ManagedHold{}) {
 			return ErrManagedHold
 		}
-		l.totalReleased += e.RAMMB
 		released = *e
-		delete(l.entries, id)
-		delete(l.granted, id)
 		snap = l.snapshotEntriesLocked()
+		snap = slices.DeleteFunc(snap, func(entry *Entry) bool { return entry.ID == id })
 		return nil
 	}()
 	if err != nil {
@@ -754,15 +761,20 @@ func (l *Ledger) Release(id string) error {
 		return nil
 	}
 
-	if err := l.writeSnapshot(snap); err != nil {
-		// Do not drop a charge from memory or announce a release when
-		// persistence is uncertain. The next locked read reconciles it.
-		l.mu.Lock()
-		l.entries[id] = &released
-		l.totalReleased -= released.RAMMB
-		l.mu.Unlock()
+	// Readers continue to see the charge until durable release.
+	if l.IsIssuer() {
+		err = l.releaseIssuer(snap, &released)
+	} else {
+		err = l.writeSnapshot(snap)
+	}
+	if err != nil {
 		return err
 	}
+	l.mu.Lock()
+	delete(l.entries, id)
+	delete(l.granted, id)
+	l.totalReleased += released.RAMMB
+	l.mu.Unlock()
 	l.logger.Info("reservation released", "id", id, "node", released.Node, "ram_mb", released.RAMMB)
 
 	// Advisory event

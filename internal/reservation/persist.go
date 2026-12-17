@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -195,28 +196,20 @@ func (l *Ledger) lockWriter(ctx context.Context) error {
 }
 
 func (l *Ledger) takeFileLock(ctx context.Context, f *os.File) error {
-	start := time.Now()
-	timeout := 500 * time.Millisecond
-	for {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				f.Close()
-				return err
-			}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if err := persist.LockOpenedFileContext(wait, f); err != nil {
+		_ = f.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
-			f.Close()
-			return fmt.Errorf("acquiring file lock: %w", err)
-		}
-		if time.Since(start) > timeout {
-			f.Close()
+		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("failed to acquire ledger lock within 500ms — the ledger is currently busy")
 		}
-		time.Sleep(10 * time.Millisecond)
+		return fmt.Errorf("acquiring file lock: %w", err)
 	}
 
 	l.lockFile = f

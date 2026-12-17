@@ -13,7 +13,7 @@ func ts() time.Time {
 }
 
 func completeNode(name string, totalRAM, freeRAM int64, pressure string) models.NodeFacts {
-	return models.NodeFacts{
+	n := models.NodeFacts{
 		Name:   name,
 		Status: models.StatusComplete,
 		Resources: &models.Resources{
@@ -24,6 +24,8 @@ func completeNode(name string, totalRAM, freeRAM int64, pressure string) models.
 		},
 		CollectedAt: ts(),
 	}
+	n.RecordDirectRuntime(nil)
+	return n
 }
 
 // --- Healthy scenarios ---
