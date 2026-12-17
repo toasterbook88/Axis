@@ -30,7 +30,7 @@ func FetchSnapshot(ctx context.Context, addr string) (*models.ClusterSnapshot, s
 	if err := auth.RefuseOffBoxBearer(addr); err != nil {
 		return nil, "", err
 	}
-	token, err := auth.LoadOrGenerateToken()
+	token, err := auth.ReadExistingToken()
 	if err != nil {
 		return nil, "", fmt.Errorf("loading api token: %w", err)
 	}
@@ -132,7 +132,7 @@ func FetchMeta(ctx context.Context, addr string) (Metadata, error) {
 		return Metadata{}, err
 	}
 
-	token, err := auth.LoadOrGenerateToken()
+	token, err := auth.ReadExistingToken()
 	if err != nil {
 		return Metadata{}, fmt.Errorf("loading api token: %w", err)
 	}

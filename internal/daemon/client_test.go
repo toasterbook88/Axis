@@ -3,9 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,49 @@ import (
 	"github.com/toasterbook88/axis/internal/execution"
 	"github.com/toasterbook88/axis/internal/models"
 )
+
+func TestSnapshotReadsNeverProvisionCredentials(t *testing.T) {
+	for _, read := range []string{"meta", "snapshot"} {
+		t.Run(read, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("AXIS_HOME", "")
+			t.Setenv(auth.TokenEnvVar, "")
+			path := auth.TokenPath()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel() // no real connection even if the read incorrectly proceeds
+			check := func(want error) {
+				t.Helper()
+				var err error
+				if read == "snapshot" {
+					_, _, err = FetchSnapshot(ctx, "localhost:1")
+				} else {
+					_, err = FetchMeta(ctx, "localhost:1")
+				}
+				if !errors.Is(err, want) {
+					t.Errorf("read error = %v, want %v", err, want)
+				}
+				if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
+					t.Error("read touched the token writer lock")
+				}
+			}
+			check(auth.ErrTokenFileMissing)
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("read created a token")
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const invalid = "invalid fixture"
+			if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+				t.Fatal(err)
+			}
+			check(auth.ErrTokenFileInvalid)
+			if data, err := os.ReadFile(path); err != nil || string(data) != invalid {
+				t.Fatal("read replaced invalid token")
+			}
+		})
+	}
+}
 
 func TestFetchSnapshotReadsDaemonEndpoints(t *testing.T) {
 	t.Setenv(auth.TokenEnvVar, "tok")
