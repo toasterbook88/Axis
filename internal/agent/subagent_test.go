@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -27,9 +28,7 @@ func briefArgs(extra map[string]any) map[string]any {
 		"sources":       "the child tools only",
 		"boundary":      "do not change files",
 	}
-	for k, v := range extra {
-		args[k] = v
-	}
+	maps.Copy(args, extra)
 	return args
 }
 

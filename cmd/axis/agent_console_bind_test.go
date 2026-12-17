@@ -50,11 +50,11 @@ func TestLauncher_BindIsRaceFree(t *testing.T) {
 	submit := l.submit(context.Background())
 
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 25; i++ {
+			for i := range 25 {
 				msg := submit(console.TurnID(g*100+i), "/autonomy")()
 				if _, ok := msg.(console.TurnDoneMsg); !ok {
 					t.Errorf("want TurnDoneMsg, got %T", msg)
@@ -174,7 +174,7 @@ func TestConsoleFleet_FooterNeverWaitsOnLoader(t *testing.T) {
 	f.mu.Unlock()
 
 	start := time.Now()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if got := f.footerLabel(); got != "no snapshot" {
 			t.Fatalf("footer label = %q, want no snapshot", got)
 		}

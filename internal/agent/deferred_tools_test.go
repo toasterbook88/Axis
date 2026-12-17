@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,9 +61,9 @@ func (b *kvCacheProbeBackend) ChatStream(_ context.Context, msgs []chat.Message,
 
 func buildLargeMCPRegistry(serverCount, toolsPerServer int) *mcpclient.Registry {
 	reg := mcpclient.NewRegistry()
-	for s := 0; s < serverCount; s++ {
+	for s := range serverCount {
 		var tools []mcp.Tool
-		for i := 0; i < toolsPerServer; i++ {
+		for i := range toolsPerServer {
 			tools = append(tools, mcp.Tool{
 				Name:        fmt.Sprintf("op_%02d", i),
 				Description: fmt.Sprintf("Perform operation %d cleanly with detailed structured diagnostics output across targets", i),
@@ -321,7 +322,7 @@ func TestToolSearch_SelectAndKeywordRanking(t *testing.T) {
 			},
 		},
 	})
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		reg.Add(&mcpclient.ServerConnection{
 			Name:       "batch",
 			InitResult: &mcp.InitializeResult{},
@@ -331,7 +332,7 @@ func TestToolSearch_SelectAndKeywordRanking(t *testing.T) {
 	}
 	// Put 6 batch tools cleanly on one connection (duplicate server name Add replaces previous).
 	batchTools := make([]mcp.Tool, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		batchTools[i] = mcp.Tool{
 			Name:        fmt.Sprintf("item_%02d", i),
 			Description: "Batch helper item for rank tiebreak",
@@ -652,9 +653,9 @@ func extractFunctionPayloads(t *testing.T, out string) []toolSearchFunction {
 }
 
 func latestToolMessage(msgs []chat.Message, id string) string {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == chat.RoleTool && msgs[i].ToolCallID == id {
-			return msgs[i].Content
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Role == chat.RoleTool && msg.ToolCallID == id {
+			return msg.Content
 		}
 	}
 	return ""
@@ -769,7 +770,7 @@ func TestToolSearch_OversizedSingleSchemaPaginationEndToEnd(t *testing.T) {
 func TestToolSearch_MultiToolCapPaginationEndToEnd(t *testing.T) {
 	reg := mcpclient.NewRegistry()
 	var tools []mcp.Tool
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		tools = append(tools, mcp.Tool{
 			Name:        fmt.Sprintf("item_%02d", i),
 			Description: fmt.Sprintf("Tool %d description padded: %s", i, strings.Repeat("d", 1400)),
@@ -950,7 +951,7 @@ func TestToolSearch_BoundaryContinuationAndNoteIsolation(t *testing.T) {
 	rSmall.RegisterMCPTools(regSmall)
 	rSmall.SetResultCapBytes(2048)
 	var misses []string
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		misses = append(misses, fmt.Sprintf("missing_%02d", i))
 	}
 	smallQuery := fmt.Sprintf(`{"query":"select:mcp_s_tiny,%s"}`, strings.Join(misses, ","))

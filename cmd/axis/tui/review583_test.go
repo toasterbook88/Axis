@@ -135,10 +135,10 @@ func TestAllocatableUsesReservationOverlay(t *testing.T) {
 
 func sampleExplanation(candidates, reasons int) *models.PlacementExplanation {
 	e := &models.PlacementExplanation{Decision: models.PlacementDecision{Node: "node-a", OK: true, FitScore: 80}}
-	for i := 0; i < reasons; i++ {
+	for i := range reasons {
 		e.Decision.Reasoning = append(e.Decision.Reasoning, fmt.Sprintf("reason %d: a fairly long explanation of why the ranking came out this way", i))
 	}
-	for i := 0; i < candidates; i++ {
+	for i := range candidates {
 		e.Eligible = append(e.Eligible, models.PlacementCandidateExplanation{Node: fmt.Sprintf("node-%c", 'a'+i), HeadroomMB: int64(4096 * (i + 1))})
 	}
 	return e

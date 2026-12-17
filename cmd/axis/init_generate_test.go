@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,10 +150,8 @@ func notSeen(r generateReport, name string) string {
 			return n.Status
 		}
 	}
-	for _, n := range r.NotObservable {
-		if n == name {
-			return "not observable"
-		}
+	if slices.Contains(r.NotObservable, name) {
+		return "not observable"
 	}
 	return ""
 }
@@ -555,8 +554,8 @@ func TestGenerateResolutionBudget(t *testing.T) {
 	}
 	var nodes []config.NodeConfig
 	for name := range f.hang {
-		if strings.HasSuffix(name, ".slow.example.com") {
-			nodes = append(nodes, node(strings.TrimSuffix(name, ".slow.example.com"), name))
+		if before, ok := strings.CutSuffix(name, ".slow.example.com"); ok {
+			nodes = append(nodes, node(before, name))
 		}
 	}
 	start := time.Now()

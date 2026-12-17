@@ -138,10 +138,7 @@ func populateSummaryView(snap *models.ClusterSnapshot, meta daemon.Metadata) Clu
 	if snap.Vantage != nil {
 		view.VantageName = snap.Vantage.NodeName
 		if !snap.Vantage.ObservedAt.IsZero() {
-			view.VantageAge = time.Since(snap.Vantage.ObservedAt)
-			if view.VantageAge < 0 {
-				view.VantageAge = 0
-			}
+			view.VantageAge = max(time.Since(snap.Vantage.ObservedAt), 0)
 		}
 	}
 	if view.VantageAge == 0 && meta.CacheAgeSec > 0 {
@@ -283,13 +280,7 @@ func (v ClusterSummaryView) Render() string {
 
 // renderBar creates a visual percentage bar.
 func renderBar(pct float64, width int) string {
-	filled := int(pct / 100.0 * float64(width))
-	if filled > width {
-		filled = width
-	}
-	if filled < 0 {
-		filled = 0
-	}
+	filled := max(min(int(pct/100.0*float64(width)), width), 0)
 
 	bar := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
 

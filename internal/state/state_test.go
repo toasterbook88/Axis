@@ -220,7 +220,7 @@ func TestUpdatePreservesConcurrentTaskHistory(t *testing.T) {
 	const writers = 20
 	var wg sync.WaitGroup
 	errCh := make(chan error, writers)
-	for i := 0; i < writers; i++ {
+	for i := range writers {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -892,7 +892,7 @@ func TestRecordPlacementCapsDecisionHistory(t *testing.T) {
 
 	s := &ClusterState{}
 
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		s.RecordPlacement("alpha", 100, fmt.Sprintf("task-%d", i))
 	}
 

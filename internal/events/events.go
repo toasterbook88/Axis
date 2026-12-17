@@ -240,7 +240,7 @@ var (
 func startDispatchPool() {
 	dispatchOnce.Do(func() {
 		dispatchQueue = make(chan dispatchJob, dispatchQueueSize)
-		for i := 0; i < dispatchWorkers; i++ {
+		for range dispatchWorkers {
 			go dispatchWorker()
 		}
 	})
@@ -341,7 +341,7 @@ func SetEventBufferSize(size int) {
 	bufferSize = size
 	if len(eventBuffer) > bufferSize {
 		discardCount := len(eventBuffer) - bufferSize
-		for i := 0; i < discardCount; i++ {
+		for i := range discardCount {
 			eventBuffer[i] = Event{}
 		}
 		eventBuffer = eventBuffer[discardCount:]

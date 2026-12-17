@@ -80,13 +80,6 @@ func Diff(oldStr, newStr string) []DiffLine {
 	return diff
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // FormatDiff computes the diff and returns a formatted unified diff preview string.
 // Shows only changed lines and up to 3 lines of surrounding context.
 func FormatDiff(oldStr, newStr string) string {

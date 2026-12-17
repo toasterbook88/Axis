@@ -75,10 +75,7 @@ func (a *Agent) timedDispatch(ctx context.Context, tc chat.ToolCall) (string, ti
 	wait := &approvalWait{parent: parent}
 	start := time.Now()
 	result, err := a.dispatchToolCall(context.WithValue(ctx, approvalWaitKey{}, wait), tc)
-	elapsed := time.Since(start) - wait.total()
-	if elapsed < 0 {
-		elapsed = 0
-	}
+	elapsed := max(time.Since(start)-wait.total(), 0)
 	if err != nil && refused != nil && refused.Load() {
 		err = fmt.Errorf("%w (%s)", err, unattendedRefusalHint)
 	}

@@ -170,7 +170,7 @@ func hostRAM(ctx context.Context, osName string) (int64, int64, error) {
 // to MemFree, which ignores reclaimable page cache.
 func parseStrictMeminfo(data string) (int64, int64, error) {
 	values := map[string]int64{}
-	for _, line := range strings.Split(data, "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 3 || (fields[0] != "MemTotal:" && fields[0] != "MemAvailable:") {
 			continue
@@ -235,7 +235,7 @@ func deviceMemory(ctx context.Context, nodeID, fingerprint string) (int64, int64
 	}
 	var total, free int64
 	matches := 0
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

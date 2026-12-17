@@ -136,7 +136,7 @@ func (l *DailySessionLog) beginTurn(a *Agent, prompt string) {
 	})
 }
 
-func (l *DailySessionLog) finishTurn(a *Agent, prompt string, runErr, ctxErr error, decided RunStop, startIn, startOut, startUsageTurns int) {
+func (l *DailySessionLog) finishTurn(a *Agent, runErr, ctxErr error, decided RunStop, startIn, startOut, startUsageTurns int) {
 	if l == nil || a == nil || l.base != nil {
 		return
 	}

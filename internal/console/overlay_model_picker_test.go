@@ -160,12 +160,12 @@ func TestModelPickerOverlayRenderDisabled(t *testing.T) {
 
 func TestModelPickerOverlayRenderScrollWindow(t *testing.T) {
 	var items []PickerItem
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		items = append(items, PickerItem{ID: fmt.Sprintf("m%02d", i), Label: fmt.Sprintf("model-%02d", i)})
 	}
 	o := NewModelPickerOverlay("pick", items, make(chan string, 1))
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		o.Update(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	plain := renderPlain(o.Render(80))

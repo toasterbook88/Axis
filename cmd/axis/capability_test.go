@@ -92,7 +92,7 @@ func TestCapabilityPromotionComesOnlyFromAxisCheckers(t *testing.T) {
 
 func TestCapabilityRecordedPassesNeverCount(t *testing.T) {
 	useTempAxisHome(t)
-	for i := 0; i < capability.DefaultPromoteAfter+5; i++ {
+	for i := range capability.DefaultPromoteAfter + 5 {
 		out, err := runCapability(t, "record", "--capability", "facts.hardware", "--outcome", "pass",
 			"--evidence-kind", "live-probe", "--evidence-ref", "not-executed")
 		if err != nil || !strings.Contains(out, "counted as inconclusive") || !strings.Contains(out, "never counts") {
@@ -111,7 +111,7 @@ func TestCapabilityRecordedPassesNeverCount(t *testing.T) {
 func TestCapabilityFailuresCountFromAnywhere(t *testing.T) {
 	useTempAxisHome(t)
 	fakeHardware(t, sampleFacts(sampleHardware), nil, sampleHardware, nil)
-	for i := 0; i < capability.DefaultPromoteAfter; i++ {
+	for range capability.DefaultPromoteAfter {
 		if _, err := runCapability(t, "check", "facts.hardware"); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,7 @@ func TestCapabilityTransitionsReachTheEventLog(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = events.ResetTestLog("") })
 	fakeHardware(t, sampleFacts(sampleHardware), nil, sampleHardware, nil)
-	for i := 0; i < capability.DefaultPromoteAfter; i++ {
+	for range capability.DefaultPromoteAfter {
 		if _, err := runCapability(t, "check", "facts.hardware"); err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestCapabilityRecordedFailuresAreNeverCritical(t *testing.T) {
 	if _, err := runCapability(t, "ceiling", "facts.hardware", "supervised"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2*capability.DefaultPromoteAfter; i++ {
+	for range 2 * capability.DefaultPromoteAfter {
 		if _, err := runCapability(t, "check", "facts.hardware"); err != nil {
 			t.Fatal(err)
 		}

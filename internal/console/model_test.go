@@ -325,7 +325,7 @@ func TestWindowSizeChangesWrapWidth(t *testing.T) {
 	_, cmd := m.Update(EntryMsg{
 		Entry: NewAgentEntry(at, "node-a has 28 GB free of 48 GB and node-b has 16 GB free"),
 	})
-	for _, line := range strings.Split(strings.Join(printed(cmd), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.Join(printed(cmd), "\n"), "\n") {
 		if visibleWidth(line) > 30 {
 			t.Errorf("line exceeds resized width: %q", line)
 		}

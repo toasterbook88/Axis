@@ -224,15 +224,9 @@ func buildRankKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, 
 		if free >= minNeeded {
 			var penalty int64
 			if minNeeded > 0 && n.RAMReservedMB > 0 && clusterReserved > 0 {
-				penalty = int64(math.Round(share * float64(minNeeded) * 1.5))
-				if penalty < 0 {
-					penalty = 0
-				}
+				penalty = max(int64(math.Round(share*float64(minNeeded)*1.5)), 0)
 			}
-			adjusted := free - penalty
-			if adjusted < 0 {
-				adjusted = 0
-			}
+			adjusted := max(free-penalty, 0)
 			hr = adjusted - minNeeded
 		}
 
@@ -626,10 +620,7 @@ func gpuScore(n models.NodeFacts, reqs models.TaskRequirements) int {
 
 		// VRAM bonus: 1 pt per GB, capped at 5
 		if gpu.VRAMMB > 0 {
-			vramPts := gpu.VRAMMB / 1024
-			if vramPts > 5 {
-				vramPts = 5
-			}
+			vramPts := min(gpu.VRAMMB/1024, 5)
 			score += vramPts
 		}
 
@@ -670,10 +661,7 @@ func ComputeTaskFitScore(n models.NodeFacts, isLocal bool, st *state.ClusterStat
 
 	// Allocatable RAM: 1pt per 256MB, cap 30
 	adjusted := freeRAMWithState(n)
-	ramPts := int(adjusted / 256)
-	if ramPts > 30 {
-		ramPts = 30
-	}
+	ramPts := min(int(adjusted/256), 30)
 	score += ramPts
 
 	// Pressure
@@ -691,20 +679,14 @@ func ComputeTaskFitScore(n models.NodeFacts, isLocal bool, st *state.ClusterStat
 	if somePressure <= 0 && n.Resources.PressureSource == "linux-psi" {
 		somePressure = n.Resources.PressureStall10
 	}
-	psiPenalty := int(somePressure * 0.25)
-	if psiPenalty > 25 {
-		psiPenalty = 25
-	}
+	psiPenalty := min(int(somePressure*0.25), 25)
 	score -= psiPenalty
 
 	// Check load average relative to CPU cores (up to -15 points)
 	if n.Resources.CPUCores > 0 {
 		loadRatio := n.Resources.Load1M / float64(n.Resources.CPUCores)
 		if loadRatio > 1.5 {
-			loadPenalty := int((loadRatio - 1.5) * 10)
-			if loadPenalty > 15 {
-				loadPenalty = 15
-			}
+			loadPenalty := min(int((loadRatio-1.5)*10), 15)
 			score -= loadPenalty
 		}
 	}
@@ -753,10 +735,7 @@ func ComputeTaskFitScore(n models.NodeFacts, isLocal bool, st *state.ClusterStat
 
 		if futureSkew > currentSkew && futureSkew > 0 {
 			skewDiff := futureSkew - currentSkew
-			penalty := int(math.Round((skewDiff / futureSkew) * 30.0))
-			if penalty > 15 {
-				penalty = 15
-			}
+			penalty := min(int(math.Round((skewDiff/futureSkew)*30.0)), 15)
 			if penalty < 5 && skewDiff > 0 {
 				penalty = 5
 			}
@@ -765,17 +744,11 @@ func ComputeTaskFitScore(n models.NodeFacts, isLocal bool, st *state.ClusterStat
 	}
 
 	// GPU — capability-weighted score (up to 25 pts)
-	gpuPts := gpuScore(n, reqs)
-	if gpuPts > 25 {
-		gpuPts = 25
-	}
+	gpuPts := min(gpuScore(n, reqs), 25)
 	score += gpuPts
 
 	// CPU: 1pt per core, cap 10
-	cpuPts := n.Resources.CPUCores
-	if cpuPts > 10 {
-		cpuPts = 10
-	}
+	cpuPts := min(n.Resources.CPUCores, 10)
 	score += cpuPts
 
 	// Local bonus
@@ -842,10 +815,7 @@ func Headroom(n models.NodeFacts, nodes []models.NodeFacts, reqs models.TaskRequ
 	}
 
 	penalty := clusterPressurePenalty(n, nodes, minNeeded)
-	adjusted := free - penalty
-	if adjusted < 0 {
-		adjusted = 0
-	}
+	adjusted := max(free-penalty, 0)
 	return adjusted - minNeeded
 }
 

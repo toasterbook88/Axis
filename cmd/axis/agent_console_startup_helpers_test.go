@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,12 +71,7 @@ func (p *fakeConsoleProgram) waitMsg(t *testing.T, what string, pred func(tea.Ms
 }
 
 func (p *fakeConsoleProgram) has(pred func(tea.Msg) bool) bool {
-	for _, m := range p.all() {
-		if pred(m) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.all(), pred)
 }
 
 func describeMsgs(msgs []tea.Msg) string {
@@ -278,10 +274,5 @@ func runCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
 }
 
 func (c *capture) has(pred func(tea.Msg) bool) bool {
-	for _, m := range c.all() {
-		if pred(m) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.all(), pred)
 }

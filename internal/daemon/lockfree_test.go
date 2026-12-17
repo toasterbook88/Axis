@@ -35,12 +35,10 @@ func TestDaemonReadsLockFreeDuringRefresh(t *testing.T) {
 	const readsPerReader = 1000
 	var wg sync.WaitGroup
 	errs := make(chan string, readers)
-	for i := 0; i < readers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range readers {
+		wg.Go(func() {
 			var lastRefreshCount int64
-			for j := 0; j < readsPerReader; j++ {
+			for range readsPerReader {
 				snapshot, ok := d.Snapshot()
 				if !ok || snapshot == nil {
 					errs <- "Snapshot returned nil after initial refresh"
@@ -64,10 +62,10 @@ func TestDaemonReadsLockFreeDuringRefresh(t *testing.T) {
 				}
 				lastRefreshCount = meta.RefreshCount
 			}
-		}()
+		})
 	}
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if err := d.RefreshNow(context.Background()); err != nil {
 			t.Fatalf("RefreshNow %d: %v", i, err)
 		}
@@ -136,9 +134,7 @@ func BenchmarkSnapshotUnderRefresh(b *testing.B) {
 
 	stop := make(chan struct{})
 	var refreshWG sync.WaitGroup
-	refreshWG.Add(1)
-	go func() {
-		defer refreshWG.Done()
+	refreshWG.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -147,7 +143,7 @@ func BenchmarkSnapshotUnderRefresh(b *testing.B) {
 				_ = d.RefreshNow(context.Background())
 			}
 		}
-	}()
+	})
 	b.Cleanup(func() {
 		close(stop)
 		refreshWG.Wait()

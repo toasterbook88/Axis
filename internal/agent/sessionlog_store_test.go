@@ -64,7 +64,7 @@ func TestDailySessionLogQuotaRotationAgeAndMidnight(t *testing.T) {
 	a := newSessionLogAgent(t, l, nil, &scriptedBackend{})
 	l.beginTurn(a, "cross-midnight")
 	now = now.Add(2 * time.Minute)
-	l.finishTurn(a, "cross-midnight", nil, nil, RunStopAnswered, 0, 0, 0)
+	l.finishTurn(a, nil, nil, RunStopAnswered, 0, 0, 0)
 	records, _, _ := readSessionSegments(t, dir)
 	finished := finishedRecords(t, records)
 	if len(finished) != 1 || finished[0].Day != "2026-10-21" {
@@ -73,7 +73,7 @@ func TestDailySessionLogQuotaRotationAgeAndMidnight(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(dir, "agent-2026-10-22.jsonl")); err != nil {
 		t.Fatal("midnight write must use current-day segment:", err)
 	}
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		l.append(sessionRecord{Kind: "turn.started", Prompt: strings.Repeat("x", 200)})
 	}
 	_, size, count := readSessionSegments(t, dir)
@@ -270,7 +270,7 @@ func TestDailySessionLogConcurrentProcesses(t *testing.T) {
 		}
 		l.SetWarn(func(message string) { t.Log("child log warning:", message) })
 		l.policy = sessionLogPolicy{totalBytes: 1 << 20, segmentBytes: 2048, days: 30}
-		for i := 0; i < 25; i++ {
+		for i := range 25 {
 			l.append(sessionRecord{Kind: "child", Prompt: fmt.Sprintf("%d %d", os.Getpid(), i)})
 		}
 		if l.dropped != 0 {
@@ -280,16 +280,14 @@ func TestDailySessionLogConcurrentProcesses(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 4 {
+		wg.Go(func() {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestDailySessionLogConcurrentProcesses$")
 			cmd.Env = append(os.Environ(), "AXIS_SESSIONLOG_TEST_CHILD="+dir)
 			if raw, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("child: %v %s", err, raw)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	raw, size, count := readSessionSegments(t, dir)
@@ -304,8 +302,7 @@ func BenchmarkDailySessionLogToolAppend(b *testing.B) {
 		b.Fatal(err)
 	}
 	rec := sessionRecord{Kind: "tool", Tool: &sessionTool{Name: "example", Args: strings.Repeat("x", 1000)}}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		l.append(rec)
 	}
 	b.StopTimer()
@@ -327,7 +324,7 @@ func TestDailySessionLogTrajectorySurvivesConversationRemoval(t *testing.T) {
 	// Compaction or the backend error rollback can remove every original message.
 	a.conv.ReplaceRange(0, a.conv.Len(), nil)
 	l.noteResponse(chat.Message{Role: chat.RoleAssistant, Content: "one-copy-answer"})
-	l.finishTurn(a, "one-copy-prompt", nil, nil, RunStopAnswered, 0, 0, 0)
+	l.finishTurn(a, nil, nil, RunStopAnswered, 0, 0, 0)
 	raw, _, _ := readSessionSegments(t, l.dir)
 	for _, s := range []string{"one-copy-prompt", "one-copy-tool-output", "one-copy-answer", "intermediate explanation"} {
 		if count := bytes.Count(raw, []byte(s)); count != 1 {

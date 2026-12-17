@@ -548,20 +548,14 @@ func publicationAge(snap *models.ClusterSnapshot) (time.Duration, bool) {
 	}
 	now := time.Now()
 	if snap.Publication != nil && !snap.Publication.AssembledAt.IsZero() {
-		age := now.Sub(snap.Publication.AssembledAt)
-		if age < 0 {
-			age = 0
-		}
+		age := max(now.Sub(snap.Publication.AssembledAt), 0)
 		return age, true
 	}
 	if snap.Publication != nil && snap.Publication.CacheAgeSec > 0 {
 		return time.Duration(snap.Publication.CacheAgeSec) * time.Second, true
 	}
 	if !snap.Timestamp.IsZero() {
-		age := now.Sub(snap.Timestamp)
-		if age < 0 {
-			age = 0
-		}
+		age := max(now.Sub(snap.Timestamp), 0)
 		return age, true
 	}
 	return 0, false

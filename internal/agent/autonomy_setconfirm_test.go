@@ -97,11 +97,11 @@ func TestConfirmFieldsConcurrentAccess(t *testing.T) {
 	fn := func(_, _ string, _ int) ConfirmResult { return ConfirmYes }
 
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			for j := 0; j < 200; j++ {
+			for j := range 200 {
 				switch (i + j) % 4 {
 				case 0:
 					a.SetConfirm(fn)

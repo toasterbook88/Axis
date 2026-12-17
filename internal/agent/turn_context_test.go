@@ -100,7 +100,7 @@ func TestInjectTurnContextKeepsSystemPromptStable(t *testing.T) {
 
 	// Everything before the newest user message is byte-identical across
 	// turns, so a server-side prompt cache can reuse it.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !reflect.DeepEqual(a[i], b[i]) {
 			t.Fatalf("message %d differs between turns: %+v vs %+v", i, a[i], b[i])
 		}

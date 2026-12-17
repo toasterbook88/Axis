@@ -110,7 +110,7 @@ func runTaskAgent(rec *askRecorder) (*Agent, *int) {
 func TestFullAutonomyRunTaskAsksForSpecificRisks(t *testing.T) {
 	rec := &askRecorder{answer: ConfirmAlways}
 	a, runs := runTaskAgent(rec)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, err := a.dispatchRunTask(context.Background(), json.RawMessage(`{"description":"git push origin main"}`)); err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +189,7 @@ func TestFullAutonomyShellChecksCwd(t *testing.T) {
 func TestFullAutonomySessionAlwaysCoversLaterAsks(t *testing.T) {
 	rec := &askRecorder{answer: ConfirmAlways}
 	a, ran := fullAutonomyShellAgent(t, rec)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := runShellCmd(a, "git push origin main"); err != nil {
 			t.Fatal(err)
 		}

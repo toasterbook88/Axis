@@ -79,20 +79,17 @@ type NetworkWorkerRequest struct {
 
 // NetworkWorkerResult reports kernel/timer state, never independent verification.
 type NetworkWorkerResult struct {
-	ID             string `json:"id"`
-	Digest         string `json:"digest"`
-	State          string `json:"state"`
-	RuntimeOnly    bool   `json:"runtime_only"`
+	ID          string `json:"id"`
+	Digest      string `json:"digest"`
+	State       string `json:"state"`
+	RuntimeOnly bool   `json:"runtime_only"`
+	// TablePresent is nil when the listing failed and presence is unknown.
 	TablePresent   *bool  `json:"table_present,omitempty"`
 	RuleExact      bool   `json:"rule_exact"`
 	TimerActive    bool   `json:"timer_active"`
 	RecoveryActive bool   `json:"recovery_active"`
 	Error          string `json:"error,omitempty"`
 }
-
-// networkBool records a confirmed table observation. A nil TablePresent means
-// the listing failed and presence is unknown.
-func networkBool(v bool) *bool { return &v }
 
 func networkTablePresent(v *bool) bool { return v != nil && *v }
 

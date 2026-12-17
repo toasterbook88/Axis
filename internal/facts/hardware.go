@@ -233,7 +233,7 @@ func cloneHardwareInventory(src *models.HardwareReport) *models.HardwareReport {
 
 func hardwareKeyValues(raw string, separator string) map[string]string {
 	v := map[string]string{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if k, x, ok := strings.Cut(line, separator); ok {
 			v[strings.TrimSpace(k)] = strings.TrimSpace(x)
 		}

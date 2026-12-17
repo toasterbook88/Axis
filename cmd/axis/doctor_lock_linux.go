@@ -32,7 +32,7 @@ func probeAdvisoryLockHeld(path string) (bool, error) {
 	inode := uint64(st.Ino)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		for _, field := range strings.Fields(scanner.Text()) {
+		for field := range strings.FieldsSeq(scanner.Text()) {
 			parts := strings.Split(field, ":")
 			if len(parts) != 3 {
 				continue

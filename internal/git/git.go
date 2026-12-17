@@ -74,7 +74,7 @@ func GetRepoState(dir string) (RepoState, error) {
 		if statusLines != "" {
 			state.IsDirty = true
 			var rawLines []string
-			for _, line := range strings.Split(statusLines, "\n") {
+			for line := range strings.SplitSeq(statusLines, "\n") {
 				if line != "" {
 					rawLines = append(rawLines, line)
 				}

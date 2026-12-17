@@ -329,7 +329,7 @@ func (c *HardwareCollector) linuxPressureMetrics(r *models.HardwareReport) {
 			mem.Metrics = append(mem.Metrics, c.unavailable(resource+" pressure", path, err))
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 			f := strings.Fields(line)
 			if len(f) < 2 {
 				continue

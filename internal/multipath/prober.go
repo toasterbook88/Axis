@@ -137,14 +137,12 @@ func probe(ctx context.Context, port int, addresses []models.NetworkAddress, mea
 	var wg sync.WaitGroup
 	workers := min(maxConcurrentProbes, len(candidates))
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for candidate := range jobs {
 				probeStats.candidateAttempts.Add(1)
 				results <- measure(ctx, port, candidate)
 			}
-		}()
+		})
 	}
 
 	go func() {

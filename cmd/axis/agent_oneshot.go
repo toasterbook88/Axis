@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +52,7 @@ func depthTag(id string) string {
 
 func (o *pipedToolObserver) ToolCalled(id, name, args string) {
 	line := depthTag(id) + "→ " + name
-	if first := strings.SplitN(strings.TrimSpace(args), "\n", 2)[0]; first != "" {
+	if first, _, _ := strings.Cut(strings.TrimSpace(args), "\n"); first != "" {
 		line += " " + clipLine(first, 80)
 	}
 	fmt.Fprintf(o.w, "%s\n", line)
@@ -331,9 +332,9 @@ type pipedRunUsage struct {
 // calls, often empty.
 func lastAssistantText(a *agent.Agent) string {
 	msgs := a.Conversation().Messages()
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == chat.RoleAssistant {
-			return msgs[i].Content
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Role == chat.RoleAssistant {
+			return msg.Content
 		}
 	}
 	return ""

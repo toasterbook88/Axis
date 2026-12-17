@@ -52,7 +52,7 @@ func loggedResumed(t *testing.T, a *agent.Agent, logDir string) []bool {
 		if err != nil {
 			t.Fatalf("read log: %v", err)
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 			var rec struct {
 				Resumed bool `json:"resumed"`
 			}

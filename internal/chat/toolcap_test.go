@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -20,9 +21,9 @@ func toolCapMarker(total, kept int) string {
 func lastTool(t *testing.T, c *Conversation) string {
 	t.Helper()
 	msgs := c.Messages()
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == RoleTool {
-			return msgs[i].Content
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Role == RoleTool {
+			return msg.Content
 		}
 	}
 	t.Fatal("no tool message")

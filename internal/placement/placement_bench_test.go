@@ -67,7 +67,7 @@ func makeBenchNodes(count int) []models.NodeFacts {
 		{"git", "go", "python3", "ollama"},
 	}
 	nodes := make([]models.NodeFacts, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		name := fmt.Sprintf("node-%03d", i)
 		freeRAM := int64(2048 + (i%12)*1024)
 		pressure := pressures[i%len(pressures)]

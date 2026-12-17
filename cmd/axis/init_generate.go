@@ -697,7 +697,7 @@ func proposalYAML(p generateProposal, date string) string {
 	_ = enc.Close()
 	var out strings.Builder
 	fmt.Fprintf(&out, "  # proposed by axis init --generate from Tailscale on %s\n", date)
-	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(buf.String(), "\n"), "\n") {
 		out.WriteString("  " + line + "\n")
 	}
 	return out.String()

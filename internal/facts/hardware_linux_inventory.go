@@ -265,7 +265,7 @@ func (c *HardwareCollector) linuxPCINames(ctx context.Context, r *models.Hardwar
 		return
 	}
 	names := map[string]map[string]string{}
-	for _, block := range strings.Split(string(raw), "\n\n") {
+	for block := range strings.SplitSeq(string(raw), "\n\n") {
 		fields := hardwareKeyValues(block, ":")
 		if slot := fields["Slot"]; slot != "" {
 			names[slot] = fields

@@ -61,10 +61,7 @@ func (p *PagerOverlay) Render(width int) []Line {
 		out = append(out, Line{Text: "(empty)", Style: StyleMuted})
 		return out
 	}
-	end := p.top + p.rows
-	if end > len(p.lines) {
-		end = len(p.lines)
-	}
+	end := min(p.top+p.rows, len(p.lines))
 	for _, line := range p.lines[p.top:end] {
 		out = append(out, Line{Text: clipRunes(line, width), Style: StylePlain})
 	}

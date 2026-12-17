@@ -29,7 +29,7 @@ func checked(outcome Outcome) Observation {
 func passes(t *testing.T, s *Store, n int) Record {
 	t.Helper()
 	var rec Record
-	for i := 0; i < n; i++ {
+	for i := range n {
 		var err error
 		if rec, _, _, err = s.RecordCheck(checked(OutcomePass), fastPolicy); err != nil {
 			t.Fatalf("RecordCheck %d: %v", i+1, err)
@@ -104,7 +104,7 @@ func TestCheckerObservationsAreJournaledChainedAndCounted(t *testing.T) {
 func TestPassesReportedFromOutsideAreKeptButNeverCount(t *testing.T) {
 	s := newStore(t)
 	var rec Record
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		o := checked(OutcomePass)
 		o.Origin = OriginChecker // the caller cannot choose its origin
 		var err error
@@ -398,7 +398,7 @@ func TestReportListsObservedAndUnobservedCapabilitiesInRungOrder(t *testing.T) {
 		"facts.hardware": {ID: "facts.hardware", Rung: 1, PromoteAfter: 10, Window: 20, MinRate: 0.9, Description: "Hardware facts"},
 		"health.service": {ID: "health.service", Rung: 2},
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, _, _, err := s.RecordCheck(checked(OutcomePass), pols); err != nil {
 			t.Fatal(err)
 		}
@@ -424,7 +424,7 @@ func TestResolveClosesOneOpenFailureForAMachineThatIsGone(t *testing.T) {
 	if _, _, _, err := s.RecordCheck(failing, fastPolicy); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 20; i++ { // a long healthy streak elsewhere cannot promote past it
+	for i := range 20 { // a long healthy streak elsewhere cannot promote past it
 		o := checked(OutcomePass)
 		o.Subject = "node:alpha"
 		if rec, _, tr, err := s.RecordCheck(o, fastPolicy); err != nil || tr != nil || len(rec.OpenFailures) != 1 {
@@ -504,17 +504,15 @@ func TestConcurrentWritersNeverLoseOrRepeatAnEntry(t *testing.T) {
 	const writers, each = 4, 25
 	errs := make(chan error, writers*each)
 	var wg sync.WaitGroup
-	for w := 0; w < writers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range writers {
+		wg.Go(func() {
 			s := Open(dir) // its own store, as separate processes would have
-			for i := 0; i < each; i++ {
+			for range each {
 				if _, _, _, err := s.RecordCheck(checked(OutcomePass), fastPolicy); err != nil {
 					errs <- err
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

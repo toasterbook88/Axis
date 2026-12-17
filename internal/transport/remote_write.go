@@ -58,10 +58,7 @@ func BuildRemoteWriteCommandChunked(path string, content []byte, budget int) str
 	b.WriteString(") && : > ")
 	b.WriteString(quotedPath)
 	for i := 0; i < len(encoded); i += group {
-		end := i + group
-		if end > len(encoded) {
-			end = len(encoded)
-		}
+		end := min(i+group, len(encoded))
 		b.WriteString(" && printf '%s' ")
 		b.WriteString(shellescapeQuote(encoded[i:end]))
 		b.WriteString(" >> ")

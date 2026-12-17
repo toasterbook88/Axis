@@ -100,7 +100,7 @@ func TestTurnUsesOneBackendWhenSwappedMidTurn(t *testing.T) {
 	}()
 
 	big := strings.Repeat("tool output content ", 120)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "do thing " + string(rune('a'+i))})
 		a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "ok"})
 		a.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "c", Content: big})

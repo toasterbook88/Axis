@@ -384,9 +384,7 @@ func (d *Daemon) Start(ctx context.Context) {
 	d.mu.Unlock()
 
 	// Periodic cache refresh loop
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		_ = d.refreshWithTrigger(ctx, RefreshTriggerStartup)
 
 		ticker := time.NewTicker(d.interval)
@@ -400,12 +398,10 @@ func (d *Daemon) Start(ctx context.Context) {
 				_ = d.refreshWithTrigger(ctx, RefreshTriggerInterval)
 			}
 		}
-	}()
+	})
 
 	// Periodic lease eviction loop (every 10 seconds)
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		evictTicker := time.NewTicker(10 * time.Second)
 		defer evictTicker.Stop()
 
@@ -419,7 +415,7 @@ func (d *Daemon) Start(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // WatchConfig polls configPath and triggers Invalidate+Refresh whenever the
@@ -454,9 +450,7 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 		d.beaconRegistry = discovery.NewBeaconRegistry()
 	}
 
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 
 		var (
 			lastFingerprint configFingerprint
@@ -578,7 +572,7 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 func (d *Daemon) watchFile(ctx context.Context, path, trigger string) {
@@ -586,9 +580,7 @@ func (d *Daemon) watchFile(ctx context.Context, path, trigger string) {
 }
 
 func (d *Daemon) watchFileWithFingerprint(ctx context.Context, path, trigger string, fingerprintFn func(string) (configFingerprint, error)) {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 
 		lastFingerprint, err := fingerprintFn(path)
 		if err != nil {
@@ -615,7 +607,7 @@ func (d *Daemon) watchFileWithFingerprint(ctx context.Context, path, trigger str
 				}
 			}
 		}
-	}()
+	})
 }
 
 // WatchMesh starts the mesh gossip layer and refreshes cache on peer events
@@ -623,9 +615,7 @@ func (d *Daemon) WatchMesh(ctx context.Context) {
 	if d.mesh == nil {
 		return
 	}
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 
 		d.mesh.OnPeerJoin = func(p mesh.Peer) {
 			slog.Info("mesh: peer joined", "peer", p.Name)
@@ -643,7 +633,7 @@ func (d *Daemon) WatchMesh(ctx context.Context) {
 
 		<-ctx.Done()
 		d.mesh.Stop()
-	}()
+	})
 }
 
 // WaitStopped blocks until all background goroutines have finished or ctx
@@ -1072,10 +1062,7 @@ func (d *Daemon) Snapshot() (*models.ClusterSnapshot, bool) {
 	}
 	clone := snapshotview.Clone(snapshot)
 	if clone.Publication != nil {
-		age := time.Since(clone.Publication.AssembledAt)
-		if age < 0 {
-			age = 0
-		}
+		age := max(time.Since(clone.Publication.AssembledAt), 0)
 		clone.Publication.CacheAgeSec = int64(age / time.Second)
 	}
 	return clone, true

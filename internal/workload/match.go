@@ -1,5 +1,7 @@
 package workload
 
+import "slices"
+
 import "github.com/toasterbook88/axis/internal/models"
 
 // Match returns the best-fitting workload profile for a task description.
@@ -67,10 +69,8 @@ func matchFromSignals(signals workloadSignals) models.WorkloadProfileMatch {
 }
 
 func appendUniqueClass(classes []models.WorkloadClass, class models.WorkloadClass) []models.WorkloadClass {
-	for _, existing := range classes {
-		if existing == class {
-			return classes
-		}
+	if slices.Contains(classes, class) {
+		return classes
 	}
 	return append(classes, class)
 }

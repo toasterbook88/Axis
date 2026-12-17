@@ -378,7 +378,7 @@ func TestCloudBackend_OpenAI_MultiTurnEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		_, err := backend.ChatStream(context.Background(), []chat.Message{{Role: chat.RoleUser, Content: "hello"}}, nil, io.Discard)
 		if err != nil {
 			t.Fatalf("turn %d: unexpected error: %v", i, err)
@@ -408,7 +408,7 @@ func TestCloudBackend_Anthropic_MultiTurnEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		_, err := backend.ChatStream(context.Background(), []chat.Message{{Role: chat.RoleUser, Content: "hello"}}, nil, io.Discard)
 		if err != nil {
 			t.Fatalf("turn %d: unexpected error: %v", i, err)

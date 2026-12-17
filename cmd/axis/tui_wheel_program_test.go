@@ -46,13 +46,11 @@ func TestWorkspaceProgramMouseScrollsChat(t *testing.T) {
 	done := make(chan error, 1)
 	var final tea.Model
 	var run sync.WaitGroup
-	run.Add(1)
-	go func() {
-		defer run.Done()
+	run.Go(func() {
 		model, err := p.Run()
 		final = model
 		done <- err
-	}()
+	})
 	// Quit, then wait, then the PTY cleanup closes the slave. Kill does not
 	// wait for the read loop, so closing after it races File.Fd.
 	t.Cleanup(func() {
@@ -62,7 +60,7 @@ func TestWorkspaceProgramMouseScrollsChat(t *testing.T) {
 
 	waitProgram(t, scr, "\x1b[?1002h")
 	waitProgram(t, scr, "\x1b[?1006h")
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		name := "entry-" + string(rune('A'+i%26)) + string(rune('a'+i/26))
 		p.Send(console.EntryMsg{Entry: console.NewNoticeEntry(fixed, name)})
 	}
@@ -118,12 +116,10 @@ func TestDashboardAndStandaloneDoNotEnableMouse(t *testing.T) {
 		)
 		done := make(chan error, 1)
 		var run sync.WaitGroup
-		run.Add(1)
-		go func() {
-			defer run.Done()
+		run.Go(func() {
 			_, err := p.Run()
 			done <- err
-		}()
+		})
 		t.Cleanup(func() {
 			p.Quit()
 			run.Wait()
@@ -151,12 +147,10 @@ func TestDashboardAndStandaloneDoNotEnableMouse(t *testing.T) {
 		p := tea.NewProgram(model, opts...)
 		done := make(chan error, 1)
 		var run sync.WaitGroup
-		run.Add(1)
-		go func() {
-			defer run.Done()
+		run.Go(func() {
 			_, err := p.Run()
 			done <- err
-		}()
+		})
 		t.Cleanup(func() {
 			p.Quit()
 			run.Wait()

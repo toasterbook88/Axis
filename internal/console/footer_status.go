@@ -86,10 +86,7 @@ func formatContextBar(used, max, barWidth int, fill, empty string) (bar string, 
 		ratio = 1.0
 	}
 	percent = int(ratio * 100)
-	filled := int(ratio * float64(barWidth))
-	if filled > barWidth {
-		filled = barWidth
-	}
+	filled := min(int(ratio*float64(barWidth)), barWidth)
 	bar = strings.Repeat(fill, filled) + strings.Repeat(empty, barWidth-filled)
 	return bar, percent
 }
@@ -121,10 +118,7 @@ func modelSegment(st FooterState, name string) string {
 // display columns: the last column stays empty so a full-width write cannot
 // trigger a terminal auto-wrap.
 func (f *StatusFooter) Render(width int, st FooterState) []Line {
-	limit := width - 1
-	if limit < 0 {
-		limit = 0
-	}
+	limit := max(width-1, 0)
 
 	model := "default"
 	if f.cfg.Model != nil {

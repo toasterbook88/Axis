@@ -457,10 +457,7 @@ func normalizeNodeStateExecTracking(ns NodeState, now time.Time) (NodeState, boo
 		missingReservations = append(missingReservations, execID)
 	}
 	if len(missingReservations) > 0 {
-		remainder := ns.ReservedMB - reservedSum
-		if remainder < 0 {
-			remainder = 0
-		}
+		remainder := max(ns.ReservedMB-reservedSum, 0)
 		base := int64(0)
 		extra := int64(0)
 		if len(missingReservations) > 0 {

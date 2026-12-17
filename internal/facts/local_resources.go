@@ -154,12 +154,12 @@ func localCPU(ctx context.Context) (int, string, error) {
 		if out, err := procutil.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
 			var cores int
 			var model string
-			for _, line := range strings.Split(string(out), "\n") {
+			for line := range strings.SplitSeq(string(out), "\n") {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "Chip:") {
-					model = strings.TrimSpace(strings.TrimPrefix(trimmed, "Chip:"))
-				} else if strings.HasPrefix(trimmed, "Total Number of Cores:") {
-					fields := strings.Fields(strings.TrimPrefix(trimmed, "Total Number of Cores:"))
+				if after, ok := strings.CutPrefix(trimmed, "Chip:"); ok {
+					model = strings.TrimSpace(after)
+				} else if after, ok := strings.CutPrefix(trimmed, "Total Number of Cores:"); ok {
+					fields := strings.Fields(after)
 					if len(fields) > 0 {
 						cores, _ = strconv.Atoi(fields[0])
 					}
@@ -172,7 +172,7 @@ func localCPU(ctx context.Context) (int, string, error) {
 		}
 
 		if out, err := procutil.CommandContext(ctx, "hostinfo").Output(); err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
+			for line := range strings.SplitSeq(string(out), "\n") {
 				trimmed := strings.TrimSpace(line)
 				if strings.Contains(trimmed, "processors are logically available.") {
 					fields := strings.Fields(trimmed)
@@ -353,7 +353,7 @@ func darwinTotalRAMMB(ctx context.Context) int64 {
 	}
 
 	if out, err := procutil.CommandContext(ctx, "hostinfo").Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "Primary memory available:") {
 				fields := strings.Fields(trimmed)
@@ -372,10 +372,10 @@ func darwinTotalRAMMB(ctx context.Context) int64 {
 	}
 
 	if out, err := procutil.CommandContext(ctx, "system_profiler", "SPHardwareDataType").Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "Memory:") {
-				fields := strings.Fields(strings.TrimPrefix(trimmed, "Memory:"))
+			if after, ok := strings.CutPrefix(trimmed, "Memory:"); ok {
+				fields := strings.Fields(after)
 				if len(fields) >= 2 {
 					value, _ := strconv.ParseFloat(fields[0], 64)
 					unit := strings.ToLower(fields[1])

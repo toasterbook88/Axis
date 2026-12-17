@@ -291,16 +291,14 @@ func TestContextPruneSerializesAgainstConcurrentSkillsWriter(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 4; i++ {
+	wg.Go(func() {
+		for i := range 4 {
 			_ = skills.Update(func(s *skills.Store) error {
 				s.RecordSuccess(fmt.Sprintf("concurrent-%d", i), "cmd", "node-a")
 				return nil
 			})
 		}
-	}()
+	})
 
 	var buf bytes.Buffer
 	pruneErr := runContextPrune(&buf, []string{"ghost"}, true)

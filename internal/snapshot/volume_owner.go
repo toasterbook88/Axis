@@ -136,8 +136,8 @@ func shareHost(device string) string {
 	if device == "" {
 		return ""
 	}
-	if strings.HasPrefix(device, "//") {
-		rest := strings.TrimPrefix(device, "//")
+	if after, ok := strings.CutPrefix(device, "//"); ok {
+		rest := after
 		if i := strings.Index(rest, "/"); i >= 0 {
 			rest = rest[:i]
 		}

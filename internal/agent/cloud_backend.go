@@ -677,7 +677,7 @@ func (b *CloudBackend) accumulateTokens(prompt, completion int) {
 // chat_template_kwargs) once per backend when a 4xx rejects them.
 func (b *CloudBackend) openOpenAIStream(ctx context.Context, reqBody map[string]any, thinking *bool) (*http.Response, *streamIdleGuard, error) {
 	const maxAttempts = 3
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for range maxAttempts {
 		includeUsage := !b.noStreamUsage.Load()
 		if includeUsage {
 			reqBody["stream_options"] = map[string]any{"include_usage": true}

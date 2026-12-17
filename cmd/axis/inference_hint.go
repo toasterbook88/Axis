@@ -261,8 +261,8 @@ func apiKeyForAIBackend(providerName, endpoint string) string {
 		return ""
 	}
 	backendName := ""
-	if strings.HasPrefix(providerName, "ai-backend:") {
-		backendName = strings.TrimPrefix(providerName, "ai-backend:")
+	if after, ok := strings.CutPrefix(providerName, "ai-backend:"); ok {
+		backendName = after
 	}
 	if backendName != "" {
 		for _, b := range cfg.Backends {

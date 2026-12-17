@@ -99,7 +99,7 @@ func TestPTYWheelAtTopDoesNotRecallHistory(t *testing.T) {
 	s.wait("\x1b[?1002h")
 	last := s.seed(30)
 	s.wait(last)
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		s.write(sgrMouse(64, 10, 5, 'M'))
 		s.until(wheelButton(tea.MouseButtonWheelUp))
 	}
@@ -154,7 +154,7 @@ func TestPTYPgUpStillScrolls(t *testing.T) {
 	s.poke()
 	s.wait("more line(s) below")
 	// Half a pane is more than one wheel notch. A handful of notches returns.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		s.write(sgrMouse(65, 10, 5, 'M'))
 		s.until(wheelButton(tea.MouseButtonWheelDown))
 	}
@@ -399,7 +399,7 @@ func startWorkspace(t *testing.T, cols, rows int, mouse bool) *ptySession {
 func (s *ptySession) seed(n int) string {
 	s.t.Helper()
 	last := noticeName(n - 1)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		s.p.Send(console.EntryMsg{Entry: console.NewNoticeEntry(ptyClock, noticeName(i))})
 	}
 	s.until(noticeIs(last))

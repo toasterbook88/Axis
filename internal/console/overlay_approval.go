@@ -164,10 +164,7 @@ func (o *ApprovalOverlay) Decision() agent.ConfirmResult {
 
 func (o *ApprovalOverlay) Render(width int) []Line {
 	width = effectiveWidth(width)
-	boxWidth := width - 2
-	if boxWidth < 30 {
-		boxWidth = 30
-	}
+	boxWidth := max(width-2, 30)
 
 	var lines []Line
 
@@ -228,10 +225,7 @@ func (o *ApprovalOverlay) Render(width int) []Line {
 	// Details / description lines
 	lines = append(lines, Line{Text: "│ Details:", Style: StyleMuted})
 	descLines := strings.Split(strings.TrimSpace(o.description), "\n")
-	avail := boxWidth - 6
-	if avail < 10 {
-		avail = 10
-	}
+	avail := max(boxWidth-6, 10)
 	for _, rawLine := range descLines {
 		rawLine = strings.TrimSpace(rawLine)
 		if rawLine == "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,9 +223,7 @@ func TestSubAgentTargetRules(t *testing.T) {
 			}
 			var sa subAgentArgs
 			args := briefArgs(map[string]any{"prompt": "summarize"})
-			for k, v := range tc.args {
-				args[k] = v
-			}
+			maps.Copy(args, tc.args)
 			if err := json.Unmarshal([]byte(mustJSON(t, args)), &sa); err != nil {
 				t.Fatal(err)
 			}
@@ -351,15 +350,13 @@ func TestChildPromptsNeverOverlap(t *testing.T) {
 	defer a.Close()
 	a.tools.SetScope(ScopeExec)
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		child := a.buildChildAgent(childSpec{MaxTurns: 1})
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, _, err := child.timedDispatch(context.Background(), toolCall("c1", "run_shell", `{"command":"echo hi"}`)); err != nil {
 				t.Errorf("child run_shell: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if asked.Load() != 4 || peak.Load() != 1 {
@@ -445,12 +442,12 @@ func TestSubAgentRunningCap(t *testing.T) {
 	}
 	a := peerRoot(t, be, AutonomyDefault)
 	args := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "wait", "async": true})))
-	for i := 0; i < maxRunningSubAgents; i++ {
+	for i := range maxRunningSubAgents {
 		if _, err := a.dispatchSubagent(context.Background(), args); err != nil {
 			t.Fatalf("spawn %d: %v", i+1, err)
 		}
 	}
-	for i := 0; i < maxRunningSubAgents; i++ {
+	for range maxRunningSubAgents {
 		<-started
 	}
 	if _, err := a.dispatchSubagent(context.Background(), args); err == nil || err.Error() != subAgentLimitText {
@@ -490,16 +487,14 @@ func TestSubAgentRunningCapAllSync(t *testing.T) {
 	syncArgs := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "wait"})))
 	var wg sync.WaitGroup
 	errs := make(chan error, maxRunningSubAgents)
-	for i := 0; i < maxRunningSubAgents; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range maxRunningSubAgents {
+		wg.Go(func() {
 			if _, err := a.dispatchSubagent(context.Background(), syncArgs); err != nil {
 				errs <- err
 			}
-		}()
+		})
 	}
-	for i := 0; i < maxRunningSubAgents; i++ {
+	for range maxRunningSubAgents {
 		<-started
 	}
 	_, err := a.dispatchSubagent(context.Background(), syncArgs)
@@ -902,9 +897,7 @@ func TestAutonomyChangeDuringAsyncChildren(t *testing.T) {
 	args := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "work", "async": true, "max_turns": 6})))
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		modes := []AutonomyMode{AutonomyDefault, AutonomyEdit, AutonomyFull}
 		for i := 0; ; i++ {
 			select {
@@ -915,8 +908,8 @@ func TestAutonomyChangeDuringAsyncChildren(t *testing.T) {
 			a.SetAutonomy(modes[i%len(modes)])
 			_ = a.Autonomy()
 		}
-	}()
-	for i := 0; i < 3; i++ {
+	})
+	for range 3 {
 		if _, err := a.dispatchSubagent(context.Background(), args); err != nil {
 			t.Fatal(err)
 		}

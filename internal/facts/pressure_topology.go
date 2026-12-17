@@ -60,12 +60,12 @@ func DetectMemoryTopology(osName, arch, cpuModel string) (models.MemoryTopology,
 }
 
 func parseLinuxPressureStall10(data string) (float64, bool) {
-	for _, line := range strings.Split(data, "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "some ") {
 			continue
 		}
-		for _, field := range strings.Fields(line) {
+		for field := range strings.FieldsSeq(line) {
 			if !strings.HasPrefix(field, "avg10=") {
 				continue
 			}
@@ -118,7 +118,7 @@ func darwinPressureLevel(level int) string {
 func parseLinuxPSI(data string) (some float64, full float64, ok bool) {
 	hasSome := false
 	hasFull := false
-	for _, line := range strings.Split(data, "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		line = strings.TrimSpace(line)
 		var isSome bool
 		if strings.HasPrefix(line, "some ") {
@@ -128,7 +128,7 @@ func parseLinuxPSI(data string) (some float64, full float64, ok bool) {
 		} else {
 			continue
 		}
-		for _, field := range strings.Fields(line) {
+		for field := range strings.FieldsSeq(line) {
 			if !strings.HasPrefix(field, "avg10=") {
 				continue
 			}

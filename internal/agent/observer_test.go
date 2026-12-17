@@ -17,7 +17,7 @@ type recordingObserver struct {
 	events []string
 }
 
-func (o *recordingObserver) record(format string, args ...interface{}) {
+func (o *recordingObserver) record(format string, args ...any) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.events = append(o.events, fmt.Sprintf(format, args...))

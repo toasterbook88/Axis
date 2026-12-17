@@ -128,7 +128,7 @@ func parseRestartCountersAt(scope, out string, now time.Duration) []unitRestarts
 		}
 		cur = fresh()
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			flush()

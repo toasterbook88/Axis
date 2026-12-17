@@ -302,7 +302,7 @@ func TestCharPrintFactsTextGPUAndThermal(t *testing.T) {
 		{Vendor: "nvidia", Model: "NVIDIA GeForce RTX 5060", VRAMMB: 8074, Capabilities: []string{"cuda"}},
 	}
 	nf.Resources.ThermalState = "nominal"
-	nf.Resources.BatteryPercent = ptrInt(87)
+	nf.Resources.BatteryPercent = new(87)
 	var out bytes.Buffer
 	if err := printFactsText(newFactsTestCmdShim(&out), nf, false); err != nil {
 		t.Fatalf("gpu/thermal: %v", err)
@@ -321,5 +321,3 @@ func TestCharPrintFactsTextGPUAndThermal(t *testing.T) {
 		t.Errorf("battery row, got %q", outStr)
 	}
 }
-
-func ptrInt(i int) *int { return &i }

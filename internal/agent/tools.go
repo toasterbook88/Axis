@@ -1303,11 +1303,7 @@ func (r *ToolRegistry) registerGrepSearch() {
 
 			maxMatches := 50
 			if a.MaxMatches > 0 {
-				if a.MaxMatches > 200 {
-					maxMatches = 200
-				} else {
-					maxMatches = a.MaxMatches
-				}
+				maxMatches = min(a.MaxMatches, 200)
 			}
 
 			var matches []string
@@ -1356,7 +1352,7 @@ func (r *ToolRegistry) registerGrepSearch() {
 
 				buf := make([]byte, 512)
 				n, _ := f.Read(buf)
-				for i := 0; i < n; i++ {
+				for i := range n {
 					if buf[i] == 0 {
 						return nil
 					}

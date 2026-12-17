@@ -164,7 +164,7 @@ func parseRemoteFactBundle(out string) (remoteBundleKV, error) {
 
 func parseRemoteBundleLines(out string) remoteBundleKV {
 	kv := make(remoteBundleKV)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line == "__AXIS_BUNDLE_V1__" {
 			continue
@@ -392,7 +392,7 @@ func (c *RemoteCollector) tryBundleCollect(ctx context.Context, facts *models.No
 	facts.Resources = res
 
 	// Addresses
-	for _, line := range strings.Split(b64field(kv, "addrs_b64"), "\n") {
+	for line := range strings.SplitSeq(b64field(kv, "addrs_b64"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -452,7 +452,7 @@ func storageClassFromLinuxBundle(source, rota string) string {
 
 func parseDarwinBatteryPercent(pmset string) (int, bool) {
 	// e.g. " -InternalBattery-0 (id=...) 82%; charging; ..."
-	for _, field := range strings.Fields(pmset) {
+	for field := range strings.FieldsSeq(pmset) {
 		if strings.HasSuffix(field, "%;") || strings.HasSuffix(field, "%") {
 			num := strings.TrimSuffix(strings.TrimSuffix(field, ";"), "%")
 			if pct, err := strconv.Atoi(num); err == nil {
@@ -495,7 +495,7 @@ func parseLinuxThermalZonesBundle(tempsRaw, typesRaw string) []models.ThermalZon
 
 func linuxThermalStateFromTempLines(tempsRaw string) string {
 	var maxTemp int
-	for _, line := range strings.Split(strings.TrimSpace(tempsRaw), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(tempsRaw), "\n") {
 		if temp, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && temp > maxTemp {
 			maxTemp = temp
 		}

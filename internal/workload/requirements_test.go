@@ -3,6 +3,7 @@ package workload
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -43,13 +44,7 @@ func TestMatchPromotesLongContextOverLocalInference(t *testing.T) {
 	if match.Class != models.ClassLongContextInference {
 		t.Fatalf("match class = %q, want %q", match.Class, models.ClassLongContextInference)
 	}
-	foundNote := false
-	for _, note := range match.Notes {
-		if note == "also matched class: local-llm-inference" {
-			foundNote = true
-			break
-		}
-	}
+	foundNote := slices.Contains(match.Notes, "also matched class: local-llm-inference")
 	if !foundNote {
 		t.Fatalf("expected local-llm note, got %v", match.Notes)
 	}

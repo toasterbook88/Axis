@@ -59,7 +59,7 @@ func TestEmbeddedFrameIsExactlyPaneHeight(t *testing.T) {
 	for _, n := range []int{0, 1, 5, 40} {
 		mm := m
 		mm.log = &transcriptLog{}
-		for i := 0; i < n; i++ {
+		for range n {
 			mm = feed(t, mm, EntryMsg{Entry: NewNoticeEntry(mm.now(), "line")})
 		}
 		if got := len(strings.Split(mm.View(), "\n")); got != 12 {
@@ -78,7 +78,7 @@ func TestScrollMsgMovesTranscriptNotHistory(t *testing.T) {
 		Now:      func() time.Time { return fixed },
 	})
 	m = feed(t, m, tea.WindowSizeMsg{Width: 60, Height: 8})
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), "entry-"+string(rune('A'+i%26))+string(rune('a'+i/26)))})
 	}
 	m = feed(t, m, ScrollMsg{Lines: 3})
@@ -99,7 +99,7 @@ func TestScrollMsgMovesTranscriptNotHistory(t *testing.T) {
 // line count lifts, matching pgup, so it is an up key.
 func TestScrollMsgMovesOpenOverlayNotTranscript(t *testing.T) {
 	m := embeddedModel(t, 60, 8)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), "entry-"+string(rune('A'+i%26))+string(rune('a'+i/26)))})
 	}
 	m = feed(t, m, ScrollMsg{Lines: 3})
@@ -130,7 +130,7 @@ func TestScrollMsgMovesOpenOverlayNotTranscript(t *testing.T) {
 	}
 
 	var body strings.Builder
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		fmt.Fprintf(&body, "row-%02d\n", i)
 	}
 	m = m.SetOverlay(NewPagerOverlay("tool", body.String()))
@@ -147,7 +147,7 @@ func TestScrollMsgMovesOpenOverlayNotTranscript(t *testing.T) {
 // pgup lifts the view to older entries; pgdown returns to the newest.
 func TestEmbeddedScroll(t *testing.T) {
 	m := embeddedModel(t, 60, 8)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), "entry-"+string(rune('A'+i%26))+string(rune('a'+i/26)))})
 	}
 	if !strings.Contains(m.View(), "entry-Db") {
@@ -158,13 +158,13 @@ func TestEmbeddedScroll(t *testing.T) {
 	if strings.Contains(view, "entry-Db") || !strings.Contains(view, "more line(s) below") {
 		t.Fatalf("pgup did not scroll back:\n%s", view)
 	}
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		m = feed(t, m, tea.KeyMsg{Type: tea.KeyPgUp})
 	}
 	if !strings.Contains(m.View(), "entry-Aa") {
 		t.Fatalf("scrolling to the top did not reach the first entry:\n%s", m.View())
 	}
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		m = feed(t, m, tea.KeyMsg{Type: tea.KeyPgDown})
 	}
 	if m.log.scroll != 0 || !strings.Contains(m.View(), "entry-Db") {
@@ -174,7 +174,7 @@ func TestEmbeddedScroll(t *testing.T) {
 
 func TestEmbeddedTranscriptIsBounded(t *testing.T) {
 	l := &transcriptLog{}
-	for i := 0; i < maxEmbeddedEntries+10; i++ {
+	for range maxEmbeddedEntries + 10 {
 		l.add(NewNoticeEntry(time.Time{}, "x"))
 	}
 	if len(l.entries) != maxEmbeddedEntries {

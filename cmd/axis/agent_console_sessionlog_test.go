@@ -44,7 +44,7 @@ func TestConsoleStartupRecordsSessionLogAndModelSwitch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 			var rec struct {
 				Kind       string `json:"kind"`
 				Provenance struct {

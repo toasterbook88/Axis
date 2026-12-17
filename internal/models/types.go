@@ -197,10 +197,7 @@ func (n *NodeFacts) PopulateMemoryMetrics() {
 	n.Resources.RAMEvictionReservedMB = evictionFloor
 
 	// Calculate Allocatable
-	allocatable := n.Resources.RAMTotalMB - n.Resources.RAMSystemReservedMB - n.Resources.RAMEvictionReservedMB
-	if allocatable < 0 {
-		allocatable = 0
-	}
+	allocatable := max(n.Resources.RAMTotalMB-n.Resources.RAMSystemReservedMB-n.Resources.RAMEvictionReservedMB, 0)
 	n.Resources.RAMAllocatableMB = allocatable
 	n.RAMAllocatableMB = allocatable
 }

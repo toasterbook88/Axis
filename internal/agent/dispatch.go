@@ -87,8 +87,8 @@ func formatToolResultSummary(toolName, result string) string {
 	case "list_directory":
 		if i := strings.Index(result, "\n"); i > 0 {
 			line := result[:i]
-			if idx := strings.Index(line, "Directory:"); idx >= 0 {
-				return toolName + ": " + strings.TrimSpace(line[idx+len("Directory:"):])
+			if _, after, ok := strings.Cut(line, "Directory:"); ok {
+				return toolName + ": " + strings.TrimSpace(after)
 			}
 		}
 		return toolName + ": listed directory"

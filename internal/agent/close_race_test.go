@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,7 @@ func TestCloseRacingAsyncSpawn(t *testing.T) {
 	}
 	args := spawnArgs(t, true)
 	var failures []string
-	for i := 0; i < closeRaceRuns; i++ {
+	for i := range closeRaceRuns {
 		a := peerRoot(t, be, AutonomyDefault)
 		rep, err := raceClose(a, func() error {
 			_, err := a.dispatchSubagent(context.Background(), args)
@@ -125,7 +126,7 @@ func TestCloseRacingRunBackground(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	var failures []string
-	for i := 0; i < closeRaceRuns; i++ {
+	for i := range closeRaceRuns {
 		a := peerRoot(t, &depthBackend{}, AutonomyDefault)
 		a.SetRunShell(func(ctx context.Context, _ string) (string, error) {
 			select {
@@ -158,12 +159,7 @@ func TestCloseRacingRunBackground(t *testing.T) {
 }
 
 func inReport(rep CloseReport, id string) bool {
-	for _, x := range append(append([]string{}, rep.Cancelled...), rep.Stopping...) {
-		if x == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(append(append([]string{}, rep.Cancelled...), rep.Stopping...), id)
 }
 
 // After the store is closed, both add sites refuse with "session closed",
@@ -215,12 +211,12 @@ func TestSubAgentCapTextFollowsCallersStore(t *testing.T) {
 	a := peerRoot(t, be, AutonomyDefault)
 	asyncArgs := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "wait", "async": true})))
 	syncArgs := json.RawMessage(mustJSON(t, briefArgs(map[string]any{"prompt": "wait"})))
-	for i := 0; i < maxRunningSubAgents-1; i++ {
+	for i := range maxRunningSubAgents - 1 {
 		if _, err := a.dispatchSubagent(context.Background(), asyncArgs); err != nil {
 			t.Fatalf("root spawn %d: %v", i+1, err)
 		}
 	}
-	for i := 0; i < maxRunningSubAgents-1; i++ {
+	for range maxRunningSubAgents - 1 {
 		<-started
 	}
 	childOf := func(id string) *Agent {

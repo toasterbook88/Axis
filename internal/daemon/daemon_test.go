@@ -1433,12 +1433,10 @@ func TestDaemonSnapshotChangedHooksConcurrent(t *testing.T) {
 	})
 
 	// Run concurrent refreshes to trigger potential data race on lastHash/lastSet
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			_ = d.RefreshWithTrigger(context.Background(), "manual")
-		}()
+		})
 	}
 
 	wg.Wait()

@@ -131,7 +131,7 @@ func hasObservedTool(node models.NodeFacts, name string) bool {
 }
 
 func commandEntrypoint(command string) string {
-	for _, field := range strings.Fields(command) {
+	for field := range strings.FieldsSeq(command) {
 		if strings.Contains(field, "=") && !strings.HasPrefix(field, "-") {
 			continue
 		}

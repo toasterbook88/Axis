@@ -108,7 +108,7 @@ func TestStartScreen_PersistLinesFlushedOnce(t *testing.T) {
 		{Key: "cwd", State: StatusInfo, Text: "cwd: /home/user"},
 	}})
 	var all []string
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		m = typeText(m, "/usage")
 		var cmd tea.Cmd
 		m, cmd = press(m, tea.KeyEnter)
@@ -175,7 +175,7 @@ func TestStartScreen_ResizeAcrossTiers(t *testing.T) {
 		if w == 0 {
 			w = 80
 		}
-		for _, l := range strings.Split(stripANSI(m.View()), "\n") {
+		for l := range strings.SplitSeq(stripANSI(m.View()), "\n") {
 			if got := visibleWidth(l); got > w-1 {
 				t.Errorf("%dx%d: line width %d > %d: %q", sz[0], sz[1], got, w-1, l)
 			}
@@ -262,7 +262,7 @@ func TestStartScreen_PromptRule(t *testing.T) {
 	}
 
 	plain := NewModel(Options{Submit: noopSubmit, Now: fixedNow, Unicode: true})
-	for _, l := range strings.Split(stripANSI(plain.View()), "\n") {
+	for l := range strings.SplitSeq(stripANSI(plain.View()), "\n") {
 		if strings.Contains(l, "─") || strings.HasPrefix(l, "❯") {
 			t.Fatalf("model without Start must keep today's output: %q", l)
 		}

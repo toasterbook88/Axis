@@ -25,10 +25,7 @@ func ReservableRAMMB(totalRAMMB, freeRAMMB int64) int64 {
 		return freeRAMMB
 	}
 
-	capMB := totalRAMMB - SystemReserveMB(totalRAMMB)
-	if capMB < 0 {
-		capMB = 0
-	}
+	capMB := max(totalRAMMB-SystemReserveMB(totalRAMMB), 0)
 	if freeRAMMB < capMB {
 		return freeRAMMB
 	}
@@ -74,10 +71,7 @@ func ReservableRAMMBWithConfig(totalRAMMB, freeRAMMB, configReserveMB int64) int
 	if totalRAMMB <= 0 {
 		return freeRAMMB
 	}
-	capMB := totalRAMMB - SystemReserveMBWithConfig(totalRAMMB, configReserveMB)
-	if capMB < 0 {
-		capMB = 0
-	}
+	capMB := max(totalRAMMB-SystemReserveMBWithConfig(totalRAMMB, configReserveMB), 0)
 	if freeRAMMB < capMB {
 		return freeRAMMB
 	}

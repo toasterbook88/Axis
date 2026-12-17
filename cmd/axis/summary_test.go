@@ -261,7 +261,7 @@ func TestSummaryRenderReachability(t *testing.T) {
 
 	t.Run("T1_same_cidr_no_connectors", func(t *testing.T) {
 		assertNoPairwiseConnectors(t, out)
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if strings.Contains(line, "node-a") && strings.Contains(line, "node-b") {
 				t.Fatalf("same-CIDR nodes rendered on one connector line: %q", line)
 			}
@@ -413,7 +413,7 @@ func mixedReachabilitySnapshot() *models.ClusterSnapshot {
 }
 
 func reachabilityClass(out, node string) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == node {
 			return fields[1]

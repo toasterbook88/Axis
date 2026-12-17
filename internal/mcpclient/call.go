@@ -67,7 +67,7 @@ func isTransientError(err error) bool {
 func withRetry(ctx context.Context, fn func() error) error {
 	var err error
 	backoff := 200 * time.Millisecond
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		if attempt > 0 {
 			select {
 			case <-time.After(backoff):
