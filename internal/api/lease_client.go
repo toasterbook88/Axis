@@ -135,6 +135,14 @@ func (c *LocalLeaseClient) start(ctx context.Context, r LeaseTerms, p grantPilot
 	// Admission can wait for a writer after delivery. Bound that wait by
 	// our own monotonic deadline and retain the parent for reconciliation.
 	grantCtx, cancel := context.WithDeadline(ctx, window.until)
+	if err := ctx.Err(); err != nil {
+		cancel()
+		return LeaseObservation{}, err
+	}
+	if deadline, ok := grantCtx.Deadline(); ok && !time.Now().Before(deadline) {
+		cancel()
+		return LeaseObservation{}, context.DeadlineExceeded
+	}
 	var code int
 	var body []byte
 	var outcome error

@@ -14,9 +14,11 @@ import (
 )
 
 func TestGrantPilotLimits(t *testing.T) {
+	t.Run("cancel-at-handoff", checkCancelAtHandoff)
+	t.Run("delayed-caller", func(t *testing.T) { checkRetryDeadline(t, true, true) })
 	t.Run("late-status", checkLatePilotStatus)
-	t.Run("caller", func(t *testing.T) { checkRetryDeadline(t, true) })
-	t.Run("admission", func(t *testing.T) { checkRetryDeadline(t, false) })
+	t.Run("caller", func(t *testing.T) { checkRetryDeadline(t, true, false) })
+	t.Run("admission", func(t *testing.T) { checkRetryDeadline(t, false, false) })
 	t.Run("other-owner", checkRetryOwners)
 }
 
@@ -68,8 +70,59 @@ func checkLatePilotStatus(t *testing.T) {
 	}
 }
 
-func checkRetryDeadline(t *testing.T, caller bool) {
+// Decouple the caller's Done from notification to derived contexts.
+type slowNotification struct{ context.Context }
+
+func (slowNotification) Value(any) any { return nil }
+func (s slowNotification) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(s.Context, func() { time.Sleep(250 * time.Millisecond); f() })
+}
+
+func checkCancelAtHandoff(t *testing.T) {
+	for _, atSync := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			defer time.Sleep(time.Second)
+			_, l := replayIssuer(t, replayStore(t))
+			c := trialClient(t, l, "")
+			parent, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, spent := 0, false
+			c.write = func(name string, data []byte) error {
+				if err := writeDurable(name, data); err != nil {
+					return err
+				}
+				if filepath.Base(name) == "spend.sha256" {
+					spent = true
+					if atSync {
+						cancel()
+					}
+				}
+				return nil
+			}
+			p := grantPilot{optIn: true, enabled: func() bool {
+				if spent && !atSync {
+					cancel()
+				}
+				return true
+			}, send: func(ctx context.Context, data []byte) (int, []byte, error) {
+				calls++
+				if calls == 1 {
+					return 0, nil, errGrantLost
+				}
+				code, body := c.post(ctx, data)
+				return code, body, nil
+			}}
+			_, err := c.start(slowNotification{parent}, trialTerms(), p)
+			if !spent || !errors.Is(err, context.Canceled) || calls != 1 || len(l.Entries()) != 0 {
+				t.Fatalf("atSync=%v calls=%d charges=%d err=%v", atSync, calls, len(l.Entries()), err)
+			}
+		})
+	}
+}
+
+func checkRetryDeadline(t *testing.T, caller, delayed bool) {
 	synctest.Test(t, func(t *testing.T) {
+		defer time.Sleep(time.Second)
 		b := replayStore(t)
 		_, l := replayIssuer(t, b)
 		c := trialClient(t, l, "")
@@ -81,6 +134,9 @@ func checkRetryDeadline(t *testing.T, caller bool) {
 			until = time.Now().Add(time.Second)
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, until)
+			if delayed {
+				ctx = slowNotification{ctx}
+			}
 			defer cancel()
 		}
 		// Keep the issuer deadline later than both client limits.
@@ -123,7 +179,7 @@ func checkRetryDeadline(t *testing.T, caller bool) {
 			if err := lock.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if code := <-done; code == 201 || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if code := <-done; code == 201 || (!delayed && !errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 				t.Fatalf("late retry HTTP %d, context %v", code, ctx.Err())
 			}
 			return 0, nil, errGrantLost

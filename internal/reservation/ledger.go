@@ -621,6 +621,12 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			}
 			var reversed bool
 			now, reversed = l.leaseTime()
+			// A caller's deadline may precede preparation expiry. After
+			// writer waits, cancellation propagation can lag the deadline.
+			// Compare on the local monotonic clock, not the issuer wall clock.
+			if deadline, ok := ctx.Deadline(); l.IsIssuer() && ok && !time.Now().Before(deadline) {
+				return nil, context.DeadlineExceeded
+			}
 			if reversed || (l.IsIssuer() && !window.before.IsZero() && !now.Before(window.before)) {
 				return nil, ErrReconcile
 			}

@@ -60,13 +60,15 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 	}
 	blocked := func(reason string, err error) (LeaseObservation, bool, error) {
 		got.Reason = reason
-		return got, false, errors.Join(reservation.ErrReconcile, err, ctx.Err())
+		return got, false, errors.Join(reservation.ErrReconcile, err, parent.Err(), ctx.Err())
 	}
 	// A timer can fire before its context cancellation is observable.
 	// Check the admission window independently of the observation deadline.
 	deadline, _ := ctx.Deadline()
 	ready := func() bool {
-		return p.allowed() && ctx.Err() == nil && time.Now().Before(deadline) && w.open()
+		// The caller may already be canceled while its notification to
+		// the derived polling context is still queued.
+		return p.allowed() && parent.Err() == nil && ctx.Err() == nil && time.Now().Before(deadline) && w.open()
 	}
 	if !ready() {
 		return blocked("retry_disabled", nil)
