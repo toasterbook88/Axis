@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -116,7 +117,7 @@ func TestReadFileRanges(t *testing.T) {
 			t.Errorf("%s got %q, %v, want %q", tc.args, got, err, tc.want)
 		}
 	}
-	for _, arg := range []string{`,"max_lines":0`, `,"start_line":-1`, `,"max_lines":1.5`, `,"start_line":4`, `,"start_line":0`, `,"max_lines":"5"`, `,"path":"../sample"`} {
+	for _, arg := range []string{`,"max_lines":0`, `,"start_line":-1`, `,"max_lines":1.5`, `,"start_line":4`, `,"start_line":0`, `,"max_lines":"5"`} {
 		if _, err := read(arg); err == nil {
 			t.Errorf("accepted %s", arg)
 		}
@@ -144,6 +145,28 @@ func TestReadFileRanges(t *testing.T) {
 	}
 	if _, err := read(`,"start_line":3`); err == nil || !strings.Contains(err.Error(), "skip limit") {
 		t.Fatalf("over skip limit: %v", err)
+	}
+}
+
+func TestReadFileRejectsPathOutsideWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sample"), []byte("outside\nsecond line\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+	r := NewToolRegistry(NewToolContext(&RuntimeView{}, nil))
+	for _, args := range []string{
+		`{"path":"../sample"}`,
+		`{"path":"../sample","start_line":2,"max_lines":1}`,
+	} {
+		got, err := r.Execute(t.Context(), "read_file", json.RawMessage(args))
+		if err == nil || !strings.Contains(err.Error(), "escapes working directory") || got != "" {
+			t.Errorf("%s: want traversal rejection and no content, got %q, %v", args, got, err)
+		}
 	}
 }
 
