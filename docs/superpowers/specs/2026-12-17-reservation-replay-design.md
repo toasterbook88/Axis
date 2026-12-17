@@ -99,3 +99,31 @@ Run focused tests, the repository suite and race detector locally. Keep
 automatic retries disabled regardless of results.
 
 ## Review
+
+Kind: spec
+Reviewer: Fresh-context local reviewer A
+Model: OpenAI GPT
+Base: b4fb96e2c24e2d6b2508578204030023146c7ba3
+Head: a1cc848824cfdb754cd7ff059bc663cb070ebdc6
+Date: 2026-12-17
+Verdict: revise
+
+1. An expired execution ID could be reused by a standalone snapshot grant. Fixed in 77210896.
+
+Questions:
+- Which fixtures cover lost replies? Verified: the external local pack runs 11 HTTP, nine MCP and 19 issuer cases. The revised spec also calls for committed regression tests.
+
+Note: Static review of the spec and reservation, execution, HTTP and MCP source.
+
+Kind: spec
+Reviewer: Fresh-context local reviewer B
+Model: OpenAI GPT
+Base: b4fb96e2c24e2d6b2508578204030023146c7ba3
+Head: 77210896f509e33527edd8998a71d76e0800797d
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Separate the second parent-credit case from retired-ID refusal. Fixed in aeb19691.
+2. Specify snapshot-first replay coverage too. Fixed in aeb19691.
+
+Note: Static review of admission, rollback, HTTP, MCP and existing test fixtures.
