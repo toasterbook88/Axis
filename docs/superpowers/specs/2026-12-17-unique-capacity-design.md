@@ -217,7 +217,7 @@ Verdict: approve-with-changes
 
 Questions:
 - Should per-node listings follow the same charge attribution? Ledger.EntriesForNode (ledger.go:959-969, used by mcp/reservations.go:68) still filters on the raw entry name, so it can disagree with NodeSummaryFor after a target moves. The same mismatch exists at Base. open: deferred by the operator as a follow-up; per-entry listings are outside the surfaces this spec names, and the behavior predates it.
-- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. verified: CapacityView caps a read-back reason at 128 bytes on a rune boundary in ba815f82; TestCapacityViewBoundsPersistedConflictReason checks node facts and warnings stay bounded and the node stays excluded.
+- Should readers bound a persisted capacity_conflict? It is copied verbatim from cached JSON into warnings (capacity.go:43-45, 132). Producers write fixed strings. verified: CapacityView caps a read-back reason at 128 bytes on a rune boundary in ba815f82; TestCapacityViewBoundsPersistedConflictReason checks that node facts and new warnings stay bounded and the node stays excluded. Persisted warnings were not bounded until da8bcb13; see subagent F's finding 1.
 
 Note: The reviewer ran make test and hack/ci-preflight.sh in a fresh clone at Head (both exit 0) and wrote its own classification, serialization and ledger probes outside the repo. Every design bullet maps to code. The partial-node Ollama bootstrap removal matches the spec. Not probed: no real daemon, cluster or network.
 
@@ -254,3 +254,21 @@ Questions:
 - Does a partial collection normally carry an Identity? verified: answered under subagent D's questions above, by reading internal/facts/remote_bundle.go.
 
 Note: Reviewed on fix/observation-safety-v9, where f2850a4f..b4fb96e2 holds the commits ported here as 75a5c1be and 9757f52d. The reviewer ran make test, make lint and the repository gates in a fresh clone at Head, all exit 0, and probed matching aliases, pinned and unpinned rows, input order and stale nodes. Its ci-preflight run had not finished when it reported.
+
+Kind: diff
+Reviewer: fresh-context subagent F (Claude Code)
+Model: Anthropic Claude
+Base: 75a5c1be
+Head: fb35b28c
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Minor: a persisted identity_conflict warning was not bounded on read-back, and RecheckCapacity appended the bounded copy beside it. A JSON round-trip probe with a 4096-byte reason left two warnings for the node, of 4115 and 147 bytes. Fixed in da8bcb13: RecheckCapacity drops stored identity_conflict warnings and rebuilds them from the rechecked rows (both producers derive them from the row's reason), and TestRecheckCapacityRebuildsPersistedConflictWarnings covers it.
+2. Minor: the cached-snapshot target gate in CapacityView had no test of its own. Removing it left the models and snapshot tests green. Fixed in da8bcb13: TestRecheckCapacityIgnoresStaleTargetOnUnobservedRow fails with the gate removed and passes with it.
+3. Minor: the review record cited pre-rebase SHAs (34283609, 2c1271ef) and had no block for review E. declined: already fixed at the PR head in bf3ebc7b, which maps the SHAs to 75a5c1be and ba815f82 and records review E (grep of this spec at da8bcb13 finds neither old SHA); the reviewer read the spec at fb35b28c, before that commit.
+
+Questions:
+- Could a reason whose first 128 bytes are all UTF-8 continuation bytes pass through whole? became a fix in da8bcb13: such a reason becomes "invalid conflict reason", and TestCapacityViewBoundsReasonWithoutRuneStart covers it.
+- Is the internal/manageddeploy race timeout under ci-preflight a host flake? open: the package is untouched by this change and passed alone under -race in 192 s in the reviewer's clone; this PR's CI and the author's ci-preflight at bf3ebc7b passed it.
+
+Note: The reviewer ran focused tests, make lint, race tests on models and snapshot, the public boundary and verify-specs in a fresh clone at Head, all exit 0. It confirmed fb35b28c's regression test by reverting the fix, and probed cached read-back with JSON round trips. Its ci-preflight timed out in internal/manageddeploy, as noted above.
