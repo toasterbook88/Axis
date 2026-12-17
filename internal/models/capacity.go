@@ -80,6 +80,33 @@ func CapacityView(nodes []NodeFacts) []NodeFacts {
 	return nodes
 }
 
+// RestrictReservationTargets only revokes bindings. After CapacityView each
+// surviving target has one owner. Its own name can still carry a historical
+// charge without resource readings, but a suppressed alias needs an eligible
+// owner. Recheck those aliases even though they have no visible row.
+func RestrictReservationTargets(rows []NodeFacts, targets map[string]string) {
+	if len(targets) == 0 {
+		return
+	}
+	owners := make(map[string]*NodeFacts, len(rows))
+	for i := range rows {
+		n := &rows[i]
+		name := strings.ToLower(strings.TrimSpace(n.Name))
+		if targets[name] != n.ReservationTargetID {
+			targets[name] = ""
+		}
+		if n.ReservationTargetID != "" {
+			owners[n.ReservationTargetID] = n
+		}
+	}
+	for name, id := range targets {
+		owner := owners[id]
+		if owner == nil || (!owner.CapacityEligible() && name != strings.ToLower(strings.TrimSpace(owner.Name))) {
+			targets[name] = ""
+		}
+	}
+}
+
 // RecheckCapacity restricts an assembled or cached snapshot without
 // retimestamping it or inferring new bindings or ledger commitments.
 func (s *ClusterSnapshot) RecheckCapacity() {
@@ -90,6 +117,7 @@ func (s *ClusterSnapshot) RecheckCapacity() {
 		}
 	}
 	s.Nodes = CapacityView(s.Nodes)
+	RestrictReservationTargets(s.Nodes, s.ReservationTargets)
 	var total, free, reservable, allocatable int64
 	restricted := false
 	for _, n := range s.Nodes {
@@ -98,9 +126,6 @@ func (s *ClusterSnapshot) RecheckCapacity() {
 			AppendWarningIfMissing(s, Warning{Node: n.Name, Kind: "identity_conflict", Message: "capacity excluded: " + n.CapacityConflict})
 		}
 		if !n.CapacityEligible() {
-			if s.ReservationTargets != nil && n.ReservationTargetID == "" {
-				s.ReservationTargets[strings.ToLower(strings.TrimSpace(n.Name))] = ""
-			}
 			restricted = true
 			continue
 		}

@@ -92,17 +92,10 @@ func capacityRows(nodes []models.NodeFacts) ([]models.NodeFacts, map[string]stri
 		}
 	}
 	rows := models.CapacityView(deduped)
-	// An old lease can still name a matching learned alias. Retain the
-	// lookup only while a unique eligible owner proves that target.
-	owners := make(map[string]bool)
-	for _, n := range rows {
-		if n.CapacityEligible() && n.ReservationTargetID != "" {
-			owners[n.ReservationTargetID] = true
-		}
-	}
+	models.RestrictReservationTargets(rows, targets)
 	for _, n := range nodes {
 		name := strings.ToLower(strings.TrimSpace(n.Name))
-		if disputed[name] || !owners[targets[name]] || n.Status != models.StatusComplete || n.CapacityConflict != "" {
+		if disputed[name] || n.Status != models.StatusComplete || n.CapacityConflict != "" {
 			targets[name] = ""
 		}
 	}
