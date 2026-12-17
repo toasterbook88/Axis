@@ -54,9 +54,9 @@ processes. No conversion of pre-trial history or claim about earlier requests.
    Identical intent must use fresh explicit IDs or preparation for new work.
    For the standalone ledger, keep managed and ordinary entry encodings
    unchanged. Under the writer lock, durably spend a bounded fingerprint for
-   each new HTTP or snapshot grant before committing capacity. Use the private
-   permanent writer lock for this append-only history. Check it also on
-   other ordinary admissions to prevent reusing protected handles. Validate
+   every new ordinary grant, including direct execution, before committing
+   capacity. Use the private permanent writer lock for this append-only
+   history. Refuse cross-path reuse in either direction. Validate
    file identity and records, sync before granting and refuse uncertainty
    or exhaustion. A crash can burn an ID without a charge. Never truncate
    or replace that lock. No mixed writers or support for previously retired
@@ -81,8 +81,13 @@ history scans and a sync prioritize correctness in the local trial.
 
 ## Verification
 
-Run the original lost-reply, racing retry, frozen/reversed clock, expiry,
-subprocess crash and release replay cases. For replacements requiring a
+Run the separate 39-case local characterization pack (11 HTTP, nine MCP,
+19 issuer cases) for lost replies, racing retries, frozen/reversed clocks,
+expiry, subprocess crash and release replay. Commit regression tests with
+headroom for two grants that check one charge after reopening. Test execution
+first, then expiry, snapshot reuse refusal and delayed execution cleanup
+beside a fresh unrelated grant using separate ledger instances.
+For replacements requiring a
 second grant under the same reference, explicitly prepare fresh intent and
 assert different physical IDs while preserving stale actions. Cover altered
 payloads, contention, expiry, cancellation, uncertainty, restart, auth,
