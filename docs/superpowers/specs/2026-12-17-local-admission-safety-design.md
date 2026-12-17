@@ -52,6 +52,13 @@ can overwrite a more recent grant.
    writers must refuse the isolated ledger. Avoid stale Save overwrites and
    reject duplicate committed IDs before indexing also on legacy reload.
    Preserve existing managed entry validation. Do not weaken managed checks.
+   Disable engine intent admission for the isolated store. Neither publication
+   nor verification may import commitments from a default ledger. Allow no
+   ambient parent credit on isolated grants or published views. Keep isolated
+   commitments charged through every reload, refresh and pruning pass, even
+   after heartbeat expiry, until explicit owner release. A failed durability
+   acknowledgement after replacement must never report success or remove
+   the observed charge from the issuer's accounting.
 
 ## Non-goals
 
@@ -91,6 +98,8 @@ clock. Use channel barriers for blocked manual work, cancellation, invalidation,
 queued work, churn and shutdown. In disposable directories test contention
 across processes, rejected standalone writes, stale Save, changed locks,
 abrupt owner exit, recovery of charges and refusal until new observations.
+Include a different default ledger, inherited parent credit, recovery after
+heartbeat expiry, pruning, a second restart and failure after replacement.
 Run hermetic Go tests, race detection, builds, lint and local repository gates.
 
 ## Review
