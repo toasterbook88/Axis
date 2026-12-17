@@ -125,6 +125,29 @@ func TestUniqueCapacityNoFirstLearnedOwner(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityRechecksHiddenAliasClaims(t *testing.T) {
+	owner, alias, other := observed("new", "one"), observed("old", "one"), observed("other", "two")
+	alias.Epistemic.VerifiedBy = models.VerifiedByMesh
+	for _, claim := range []string{" ONE ", "two", ""} {
+		rows := []models.NodeFacts{owner, alias, other}
+		raw := snapshot.Build(rows)
+		claims := map[string]string{" OLD ": claim, "unknown": "one"}
+		raw.Nodes[1].ReservationNameClaims = claims
+		rows[2].ReservationNameClaims = claims
+		raw.RecheckCapacity()
+		want := ""
+		if claim == " ONE " {
+			want = "one"
+		}
+		for _, view := range []*models.ClusterSnapshot{raw, snapshot.Build(rows)} {
+			targets := view.ReservationTargets
+			if len(targets) != 3 || targets["old"] != want || targets["new"] != "one" || targets["other"] != "two" {
+				t.Fatalf("claim %q produced targets %v", claim, targets)
+			}
+		}
+	}
+}
+
 func TestUniqueCapacityConflictSurvivesProjection(t *testing.T) {
 	a := observed("alpha", "one")
 	hidden := observed("alpha", "two")

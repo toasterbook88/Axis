@@ -95,6 +95,14 @@ func RestrictReservationTargets(rows []NodeFacts, targets map[string]string) {
 		if targets[name] != n.ReservationTargetID {
 			targets[name] = ""
 		}
+		// A new claim may dispute a suppressed name without changing the
+		// visible owner's identity. A claim alone cannot add an alias.
+		for alias, claimed := range n.ReservationNameClaims {
+			alias = strings.ToLower(strings.TrimSpace(alias))
+			if id := targets[alias]; id != "" && id != NormalizeStableID(claimed) {
+				targets[alias] = ""
+			}
+		}
 		if n.ReservationTargetID != "" {
 			owners[n.ReservationTargetID] = n
 		}
