@@ -25,15 +25,14 @@ func TestSnapshotReadsNeverProvisionCredentials(t *testing.T) {
 			t.Setenv("AXIS_HOME", "")
 			t.Setenv(auth.TokenEnvVar, "")
 			path := auth.TokenPath()
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel() // no real connection even if the read incorrectly proceeds
-			check := func(want error) {
+			addr := filepath.Join(t.TempDir(), "absent.sock")
+			check := func(ctx context.Context, want error) {
 				t.Helper()
 				var err error
 				if read == "snapshot" {
-					_, _, err = FetchSnapshot(ctx, "localhost:1")
+					_, _, err = FetchSnapshot(ctx, addr)
 				} else {
-					_, err = FetchMeta(ctx, "localhost:1")
+					_, err = FetchMeta(ctx, addr)
 				}
 				if !errors.Is(err, want) {
 					t.Errorf("read error = %v, want %v", err, want)
@@ -42,7 +41,10 @@ func TestSnapshotReadsNeverProvisionCredentials(t *testing.T) {
 					t.Error("read touched the token writer lock")
 				}
 			}
-			check(auth.ErrTokenFileMissing)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			check(ctx, context.Canceled)
+			check(t.Context(), auth.ErrTokenFileMissing)
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("read created a token")
 			}
@@ -53,7 +55,7 @@ func TestSnapshotReadsNeverProvisionCredentials(t *testing.T) {
 			if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
 				t.Fatal(err)
 			}
-			check(auth.ErrTokenFileInvalid)
+			check(t.Context(), auth.ErrTokenFileInvalid)
 			if data, err := os.ReadFile(path); err != nil || string(data) != invalid {
 				t.Fatal("read replaced invalid token")
 			}
