@@ -247,7 +247,7 @@ Date: 2026-12-17
 Verdict: approve-with-changes
 
 1. Major: a configured node that is down but visible through mesh with a matching stable ID was still reported as "target does not match observation". The unobserved row inherited the target its learned alias supplied (snapshot.go:90), and the target check in CapacityView was not gated on observation. A probe with an unreachable pinned or unpinned row plus a matching learned alias reported the conflict in both orders. Fixed in fb35b28c.
-2. Minor: the ineligible-node listing called a stale complete node "complete" under a header saying no node is complete, because it judged eligibility through CapacityView while selection used DecisionView. declined: does not apply on this branch, which has no DecisionView or CapacityUnavailable (grep of internal/models at fb35b28c finds neither); it is fixed where staleness exclusion lives, on fix/observation-safety-v9.
+2. Minor: the ineligible-node listing called a stale complete node "complete" under a header saying no node is complete, because it judged eligibility through CapacityView while selection used DecisionView. declined: does not apply on this branch, which has no DecisionView or CapacityUnavailable (grep of internal/models at fb35b28c finds neither); the fix belongs with the change that adds staleness exclusion and lands there, not here.
 
 Questions:
 - Should the JSON output of task context also explain an ineligible cluster? It still returns an empty node with no reason. open: an empty node is "not observed", which the Truth Rule allows; a reason field is an output-schema change and needs its own spec.
