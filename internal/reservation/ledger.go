@@ -261,13 +261,13 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 	for _, n := range rows {
 		// A cleared binding may reflect a conflict hidden by deduplication
 		// in an older publication. Never recreate it by name.
-		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID {
+		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID || l.IssuerCapacityIssue(n) != "" {
 			continue
 		}
 		l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
 		// Preserve an explicit invalid source. It must not become eligible
 		// later when the wall clock catches up with a future timestamp.
-		if n.CoreIssue(now) == "" && (!l.IsIssuer() || !n.CollectedAt.Before(l.issuer.ownedSince)) {
+		if n.CoreIssue(now) == "" {
 			l.nodeObserved[n.Name] = n.CollectedAt
 		} else {
 			l.nodeObserved[n.Name] = time.Time{}

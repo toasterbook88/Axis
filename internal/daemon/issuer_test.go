@@ -71,6 +71,82 @@ func TestIsolatedDaemonRetainsOwnershipUntilManualRefreshDrains(t *testing.T) {
 	next.WaitStopped(t.Context())
 }
 
+func TestIsolatedAliasRecoveryAcrossRestart(t *testing.T) {
+	t.Setenv(persist.AxisHomeEnv, t.TempDir())
+	binding, err := reservation.ProvisionIssuerStore(filepath.Join(t.TempDir(), "trial"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(name string) models.NodeFacts {
+		n := models.NodeFacts{Name: name, Role: "worker", Status: models.StatusComplete, Identity: models.NewNodeIdentity("unique", "fixture"), CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}
+		n.RecordDirectRuntime(nil)
+		return n
+	}
+	var rows []models.NodeFacts
+	open := func() *Daemon {
+		d, err := NewIsolatedIssuer(t.Context(), time.Minute, func(context.Context) (*models.ClusterSnapshot, error) { return snapshot.Build(rows), nil }, binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { d.WaitStopped(context.Background()) })
+		return d
+	}
+	d := open()
+	refresh := func(total, reserved int64) {
+		t.Helper()
+		if err := d.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s, ok := d.Snapshot()
+		if !ok {
+			t.Fatal("missing publication")
+		}
+		if total == 0 && (s.Summary.TotalReservableMB != 0 || s.Summary.TotalAllocatableMB != 0) {
+			t.Fatalf("offered ineligible capacity: %+v", s.Summary)
+		}
+		if s.Summary.TotalReservedMB != reserved || s.Summary.TotalRAMMB != total || s.Summary.ReachableNodes != len(rows) {
+			t.Fatalf("unexpected accounting: %+v", s.Summary)
+		}
+		t.Logf("routes=%d total=%d reserved=%d", len(rows), total, reserved)
+	}
+	attempt := func(id, node string, ram int64, want bool) {
+		t.Helper()
+		_, err := d.Ledger().Reserve(reservation.Entry{ID: id, Node: node, RAMMB: ram})
+		if (err == nil) != want {
+			t.Fatalf("%s grant=%t want %t, error %v", id, err == nil, want, err)
+		}
+		t.Logf("%s accepted=%t", id, want)
+	}
+	rows = []models.NodeFacts{row("first")}
+	refresh(8192, 0)
+	attempt("prior", "first", 6000, true)
+	rows = []models.NodeFacts{row("first"), row("second")}
+	refresh(0, 6000)
+	attempt("a", "first", 1, false)
+	attempt("b", "second", 1, false)
+	rows = rows[1:]
+	d.WaitStopped(t.Context())
+	d = open()
+	// The old row is recent, but predates this owner's acquisition.
+	refresh(0, 6000)
+	attempt("replay", "second", 1, false)
+	unbound := row("second")
+	unbound.Identity = nil
+	rows = []models.NodeFacts{unbound}
+	refresh(0, 6000)
+	attempt("unbound", "second", 1, false)
+	rows = []models.NodeFacts{row("second")}
+	refresh(8192, 6000)
+	attempt("over", "second", 6000, false)
+	attempt("small", "second", 100, true)
+	refresh(8192, 6100)
+	if err := d.Ledger().Release("prior"); err != nil {
+		t.Fatal(err)
+	}
+	refresh(8192, 100)
+	attempt("restored", "second", 6000, true)
+}
+
 func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 	t.Setenv(persist.AxisHomeEnv, t.TempDir())
 	t.Setenv("AXIS_EXECUTION_PARENT_ID", "prior")

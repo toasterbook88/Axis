@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/persist"
 )
 
@@ -131,6 +132,21 @@ type issuerLease struct {
 }
 
 func (l *Ledger) IsIssuer() bool { return l != nil && l.issuer != nil }
+
+// IssuerCapacityIssue applies the same ownership constraints to published
+// headroom and ledger limits. A recent row may belong to the previous owner.
+func (l *Ledger) IssuerCapacityIssue(n models.NodeFacts) string {
+	if !l.IsIssuer() {
+		return ""
+	}
+	if n.ReservationTargetID == "" || n.ReservationTargetID != n.ObservedStableID() {
+		return "isolated issuer requires a verified target"
+	}
+	if n.CollectedAt.Before(l.issuer.ownedSince) {
+		return "core observation predates issuer ownership"
+	}
+	return ""
+}
 
 func (l *Ledger) path() string {
 	if l.IsIssuer() {

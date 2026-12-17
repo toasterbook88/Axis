@@ -972,6 +972,13 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 			snap.Publication = envelope
 			if loaded && d.ledger.IsIssuer() {
 				envelope.Ledger.Isolated = true
+				for i := range snap.Nodes {
+					n := &snap.Nodes[i]
+					if n.CapacityEligible() {
+						n.CapacityUnavailable = d.ledger.IssuerCapacityIssue(*n)
+					}
+				}
+				snap.ProjectEvidence(now)
 				snapshotview.ApplyIssuerEntries(snap, st, ledgerEntries, loaded)
 			} else {
 				snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)
