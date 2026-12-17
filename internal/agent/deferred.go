@@ -273,7 +273,7 @@ func (r *ToolRegistry) execToolSearchSelect(rawList string, maxResults, page int
 }
 
 func (r *ToolRegistry) formatToolSearchOutput(matched []ToolCatalogEntry, eagerAlready, missing, ambiguous, truncated []string, page int) string {
-	capBytes := r.toolSearchCapBytes()
+	capBytes := r.toolResultCapBytes()
 	baseNotes := buildToolSearchNotes(eagerAlready, missing, ambiguous, truncated)
 	if len(matched) == 0 {
 		return joinToolSearchSections("", baseNotes, capBytes)

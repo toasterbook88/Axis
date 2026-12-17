@@ -572,6 +572,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		}
 
 		if len(liveCalls) > 0 {
+			batchCtx := a.withFileReadBudget(ctx, liveCalls, userPrompt, turnContext)
 			type toolResult struct {
 				result string
 				err    error
@@ -590,7 +591,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					result, elapsed, err := a.timedDispatch(ctx, tc)
+					result, elapsed, err := a.timedDispatch(batchCtx, tc)
 					if result != "" {
 						a.sessionLog.noteToolOutput(tc.ID, tc.Function.Name, result, err == nil)
 					}

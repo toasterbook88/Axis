@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,8 +57,7 @@ type ToolRegistry struct {
 	// disableDeferral forces all permitted non-bridge tools into Defs() and omits
 	// the tool_search/tool_call bridge, taking precedence over eagerAllowlist.
 	disableDeferral bool
-	// resultCapBytes mirrors Conversation's RoleTool byte cap so tool_search
-	// returns complete or cleanly paginated schemas without mid-JSON truncation.
+	// resultCapBytes mirrors Conversation's RoleTool byte cap for schema and file pagination.
 	resultCapBytes int
 	// consultResolver resolves consult_model's seat argument. Nil means the
 	// tool returns an error and does not call a backend.
@@ -147,8 +145,7 @@ func (r *ToolRegistry) SetDisableDeferral(disable bool) {
 	r.disableDeferral = disable
 }
 
-// SetResultCapBytes sets the output byte budget used by tool_search to keep
-// returned schemas within Conversation's tool-result cap. Non-positive values
+// SetResultCapBytes sets the output byte budget for tool_search and read_file. Non-positive values
 // use chat.ToolResultCap(0).
 func (r *ToolRegistry) SetResultCapBytes(limit int) {
 	if r == nil {
@@ -157,7 +154,7 @@ func (r *ToolRegistry) SetResultCapBytes(limit int) {
 	r.resultCapBytes = limit
 }
 
-func (r *ToolRegistry) toolSearchCapBytes() int {
+func (r *ToolRegistry) toolResultCapBytes() int {
 	if r != nil && r.resultCapBytes > 0 {
 		return r.resultCapBytes
 	}
@@ -606,20 +603,35 @@ func (r *ToolRegistry) registerReservations(tc *ToolContext) {
 // --- Tool: read_file ---
 
 type readFileArgs struct {
-	Path string `json:"path"`
+	Path      string `json:"path"`
+	StartLine *int   `json:"start_line"`
+	MaxLines  *int   `json:"max_lines"`
 }
 
 func (r *ToolRegistry) registerReadFile() {
 	r.add("read_file",
-		"Read the contents of a file at a given path. Returns the file contents as text. Paths are restricted to the current working directory and its subdirectories for safety.",
-		json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"}},"required":["path"]}`),
+		"Read local text under the working directory. Use max_lines for excerpts and start_line (1-based) to continue. Report any omissions.",
+		json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1}},"required":["path"]}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var a readFileArgs
 			if err := json.Unmarshal(args, &a); err != nil {
-				return "", fmt.Errorf("invalid arguments for read_file: expected {\"path\": \"...\"}, got: %s", string(args))
+				return "", fmt.Errorf("invalid arguments for read_file: %w", err)
 			}
 			if a.Path == "" {
 				return "", fmt.Errorf("read_file requires a non-empty \"path\" argument")
+			}
+			if (a.StartLine != nil && *a.StartLine <= 0) || (a.MaxLines != nil && *a.MaxLines <= 0) {
+				return "", fmt.Errorf("start_line and max_lines must be positive integers")
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			limit := min(maxFileReadBytes, r.toolResultCapBytes())
+			if share, ok := ctx.Value(fileReadBudgetKey{}).(int); ok {
+				limit = min(limit, share)
+			}
+			if limit < minFileReadBytes {
+				return "", fmt.Errorf("too little context for read_file, try a fresh session")
 			}
 			clean, err := validateToolPath(a.Path)
 			if err != nil {
@@ -631,18 +643,7 @@ func (r *ToolRegistry) registerReadFile() {
 			}
 			defer f.Close()
 
-			const maxFileSize = 32000
-			// Read up to maxFileSize+1 to detect truncation.
-			limited := io.LimitReader(f, int64(maxFileSize)+1)
-			data, err := io.ReadAll(limited)
-			if err != nil {
-				return "", fmt.Errorf("cannot read file %q: %w", clean, err)
-			}
-			content := string(data)
-			if len(data) > maxFileSize {
-				content = truncateRunes(content, maxFileSize) + "\n... [truncated due to size limit]"
-			}
-			return content, nil
+			return readFilePage(ctx, f, a, limit)
 		},
 	)
 }

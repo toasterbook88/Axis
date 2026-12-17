@@ -18,14 +18,14 @@ import (
 )
 
 // completedToolSummary keeps the outer call identity for observer correlation,
-// but uses the terminal list report even when the deferred bridge ran the tool.
+// including summaries for tools run through the deferred bridge.
 func (a *Agent) completedToolSummary(tc chat.ToolCall, result string) string {
 	name := tc.Function.Name
 	if name == toolCallName {
 		var req deferredToolCallArgs
-		if json.Unmarshal(tc.Function.Arguments, &req) == nil && strings.EqualFold(strings.TrimSpace(req.Name), "axis_terminal_list") {
+		if json.Unmarshal(tc.Function.Arguments, &req) == nil {
 			target, _ := resolveRegisteredToolName(req.Name, a.tools.registeredNames())
-			if target == "axis_terminal_list" {
+			if target == "axis_terminal_list" || target == "read_file" {
 				name = target
 			}
 		}
@@ -69,8 +69,15 @@ func formatToolResultSummary(toolName, result string) string {
 	case "axis_terminal_read":
 		return "axis_terminal_read: read pane evidence"
 	case "read_file":
+		// Never echo a label from file content into the operator's terminal.
+		if strings.HasPrefix(result, "[read_file: ") {
+			return fmt.Sprintf("read_file: excerpt (%d bytes)", len(result))
+		}
 		lines := strings.Count(result, "\n")
-		return fmt.Sprintf("%s: read %d lines (%d chars)", toolName, lines, len(result))
+		if result != "" && !strings.HasSuffix(result, "\n") {
+			lines++
+		}
+		return fmt.Sprintf("%s: read %d lines (%d bytes)", toolName, lines, len(result))
 	case "write_file":
 		return fmt.Sprintf("%s: wrote file", toolName)
 	case "edit_file":
