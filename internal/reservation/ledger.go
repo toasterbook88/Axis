@@ -988,7 +988,8 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	total, ok := l.nodeRAM[node]
-	if !ok || !l.currentSource(node, l.now(), 0) {
+	now, reversed := l.leaseTime()
+	if !ok || reversed || !l.currentSource(node, now, 0) {
 		return 0
 	}
 	allocatable := total - l.systemReserveFor(node)
@@ -1009,12 +1010,12 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now, _ := l.leaseTime()
+	now, reversed := l.leaseTime()
 	summary := NodeSummary{
 		Node:       node,
 		TotalRAMMB: l.nodeRAM[node],
 	}
-	if !l.currentSource(node, now, 0) {
+	if reversed || !l.currentSource(node, now, 0) {
 		summary.TotalRAMMB = 0
 	}
 	for _, e := range l.entries {
@@ -1039,11 +1040,11 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 func (l *Ledger) Summary() ClusterSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now, _ := l.leaseTime()
+	now, reversed := l.leaseTime()
 
 	nodeMap := make(map[string]*NodeSummary)
 	for node, ram := range l.nodeRAM {
-		if !l.currentSource(node, now, 0) {
+		if reversed || !l.currentSource(node, now, 0) {
 			ram = 0
 		}
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}

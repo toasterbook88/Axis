@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 func TestOrdinaryIDCannotCrossGrantPaths(t *testing.T) {
 	for _, first := range []string{"execution", "snapshot"} {
 		t.Run(first, func(t *testing.T) {
-			l := setupTestLedger(t, DefaultLimits())
+			t.Setenv(persist.AxisHomeEnv, t.TempDir())
+			l := NewLedger(DefaultLimits(), nil)
 			l.SetNodeCapacity("alpha", 8192)
 			ctx := t.Context()
 			req := Entry{ID: "original", Node: "alpha", RAMMB: 512, OwnerExecID: "task"}

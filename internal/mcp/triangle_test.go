@@ -13,6 +13,7 @@ import (
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
@@ -91,7 +92,7 @@ func TestLeaseObservationOutsideWriterLock(t *testing.T) {
 }
 
 func TestLeaseRequestRejectsLossyDefaults(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv(persist.AxisHomeEnv, t.TempDir())
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
 			{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},

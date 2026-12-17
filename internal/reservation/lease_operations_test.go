@@ -145,6 +145,25 @@ func TestLeasePreparationConsumption(t *testing.T) {
 	}
 }
 
+func TestReversedClockWithholdsIssuerCapacity(t *testing.T) {
+	l := ownIssuer(t, issuerFixture(t))
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	observeIssuer(l)
+	if _, err := l.Reserve(Entry{ID: "prior", Node: "alpha", RAMMB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if l.NodeSummaryFor("alpha").TotalRAMMB != 8192 {
+		t.Fatal("missing current capacity")
+	}
+	now = now.Add(-2 * time.Second)
+	s := l.Summary()
+	if len(s.Nodes) != 1 || s.Nodes[0].TotalRAMMB != 0 || s.TotalReservedMB != 512 || l.NodeSummaryFor("alpha").TotalRAMMB != 0 || l.AllocatableRAM("alpha") != 0 {
+		t.Fatalf("future capacity or lost charge: %+v", s)
+	}
+}
+
 func TestLeaseDeadlinesDoNotReverse(t *testing.T) {
 	for _, kind := range []string{"prepared", "stale", "expired"} {
 		t.Run(kind, func(t *testing.T) {
