@@ -29,10 +29,11 @@ func TestWordmarkFitsBothDimensions(t *testing.T) {
 }
 
 func TestPrintLogoFitsNarrowPanes(t *testing.T) {
-	old := termGetSize
-	t.Cleanup(func() { termGetSize = old })
+	oldSize, oldColor := termGetSize, color.NoColor
+	t.Cleanup(func() { termGetSize, color.NoColor = oldSize, oldColor })
 	t.Setenv("NO_COLOR", "1")
 	t.Setenv("TERM", "xterm-256color")
+	Init(false)
 	for _, locale := range []string{"C.UTF-8", "C"} {
 		t.Setenv("LC_ALL", locale)
 		for _, width := range []int{16, 22, 23, 32, 38, 39, 44} {
