@@ -241,7 +241,8 @@ func TestApplyReservationViewWithNilStateUsesZeroReserved(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  4096,
@@ -277,14 +278,16 @@ func TestApplyReservationViewAppliesReservedFromState(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 16384,
 					RAMFreeMB:  8192,
 				},
 			},
 			{
-				Name: "beta",
+				Name:   "beta",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  4096,
@@ -339,7 +342,8 @@ func TestApplyReservationViewClampsAllocatableToZero(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMFreeMB: 512,
 				},
@@ -374,7 +378,8 @@ func TestApplyReservationViewSkipsNodesWithNilResources(t *testing.T) {
 		Nodes: []models.NodeFacts{
 			{Name: "bare", Resources: nil},
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMFreeMB: 4096,
 				},
@@ -414,7 +419,8 @@ func TestApplyReservationViewNodeNotInStateGetsZeroReserved(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "unknown",
+				Name:   "unknown",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMFreeMB: 2048,
 				},

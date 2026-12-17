@@ -8,6 +8,24 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestUniqueCapacityExcludesBeforeFilteringAndRanking(t *testing.T) {
+	a, b := nodeComplete("alpha", 7000, "low", "ollama"), nodeComplete("beta", 7000, "low", "ollama")
+	a.Identity, b.Identity = models.NewNodeIdentity("shared", "fixture"), models.NewNodeIdentity("shared", "fixture")
+	a.ReservationTargetID, b.ReservationTargetID = "shared", "shared"
+	a.Labels = map[string]string{"pool": "requested"}
+	b.Status = models.StatusPartial
+	b.Ollama = &models.OllamaInfo{Installed: true}
+	req := models.TaskRequirements{RequiredTools: []string{"ollama"}, RequiredLabels: map[string]string{"pool": "requested"}}
+	rows := []models.NodeFacts{a, b}
+	if SelectBestNode(req, rows, nil).OK || len(RankCandidates(rows, req, nil)) != 0 {
+		t.Error("losing a claimant during filtering restored capacity")
+	}
+	req.RequiredLabels = nil
+	if SelectBestNode(req, rows[1:], nil).OK {
+		t.Error("bootstrap restored partial capacity")
+	}
+}
+
 func TestPlacementRejectsUnreservableRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

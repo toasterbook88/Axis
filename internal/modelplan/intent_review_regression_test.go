@@ -8,6 +8,15 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestUniqueCapacityIntentRejectsNormalizedNameCollision(t *testing.T) {
+	intent, evidence, snapshot, now := enginePlanFixture(t)
+	snapshot.Nodes[1].Name = " NODE-CUDA "
+	plan, err := PlanEngine(intent, evidence, snapshot, now)
+	if err != nil || plan.Selected != nil {
+		t.Fatalf("conflicting name selected: %+v, %v", plan.Selected, err)
+	}
+}
+
 func TestIntentUnnamedAndReservedPortsStayUnchecked(t *testing.T) {
 	for _, endpoints := range []*models.LocalEndpoints{
 		{Candidates: []models.LocalEndpointCandidate{{Port: 8080, Reason: "no-model"}}},

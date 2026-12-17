@@ -715,6 +715,12 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if err != nil {
 		return err
 	}
+	if nf.CapacityConflict != "" {
+		return fmt.Errorf("cannot start model on %q: identity conflict: %s", nf.Name, nf.CapacityConflict)
+	}
+	if !nf.CapacityEligible() {
+		return fmt.Errorf("cannot start model on %q: complete resource observation required", nf.Name)
+	}
 	if profile.Engine == models.EngineOllama {
 		return placeOllamaModel(ctx, cmd, nf, cfgNode, profile, source, snap, startedAt, format)
 	}
@@ -1512,9 +1518,10 @@ func resolveModelNodeFromSnapshot(snap *models.ClusterSnapshot, name string) (mo
 		return models.NodeFacts{}, nil, fmt.Errorf("no cluster snapshot")
 	}
 	var nf *models.NodeFacts
-	for i := range snap.Nodes {
-		if snap.Nodes[i].Name == name {
-			nf = &snap.Nodes[i]
+	nodes := models.CapacityView(snap.Nodes)
+	for i := range nodes {
+		if nodes[i].Name == name {
+			nf = &nodes[i]
 			break
 		}
 	}

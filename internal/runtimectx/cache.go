@@ -176,6 +176,7 @@ func badgeCacheRead(snap *models.ClusterSnapshot, source string) {
 	if snap == nil {
 		return
 	}
+	snap.RecheckCapacity()
 	var age time.Duration
 	if !snap.Timestamp.IsZero() {
 		age = max(time.Since(snap.Timestamp).Round(time.Second), 0)

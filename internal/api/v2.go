@@ -85,13 +85,13 @@ func (h *v2Handlers) handleCluster(w http.ResponseWriter, r *http.Request) {
 		CacheAge:  fmt.Sprintf("%ds", meta.CacheAgeSec),
 	}
 
-	for _, node := range snap.Nodes {
+	for _, node := range models.CapacityView(snap.Nodes) {
 		if node.Status == "complete" {
 			resp.HealthyNodes++
 		} else {
 			resp.DegradedNodes++
 		}
-		if node.Resources != nil {
+		if node.CapacityEligible() {
 			resp.TotalRAMMB += node.Resources.RAMTotalMB
 			resp.FreeRAMMB += node.Resources.RAMFreeMB
 			resp.GPUCount += len(node.Resources.GPUs)

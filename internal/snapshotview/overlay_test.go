@@ -12,12 +12,74 @@ import (
 
 func baseNode(name string, freeRAM int64) models.NodeFacts {
 	return models.NodeFacts{
-		Name: name,
+		Name:   name,
+		Status: models.StatusComplete,
 		Resources: &models.Resources{
 			RAMFreeMB:  freeRAM,
 			RAMTotalMB: freeRAM * 2,
 			CPUCores:   4,
 		},
+	}
+}
+
+func TestUniqueCapacityCountEachHoldOnce(t *testing.T) {
+	a, b := baseNode("same", 8192), baseNode("same", 8192)
+	a.Status, b.Status = models.StatusComplete, models.StatusComplete
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b, {Name: "offline", Status: models.StatusUnreachable}}}
+	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{
+		{Node: "same", RAMMB: 1024}, {Node: "offline", RAMMB: 512}, {Node: "removed", RAMMB: 256},
+	}, true)
+	if snap.Summary.TotalReservedMB != 1792 || snap.Summary.TotalReservableMB != 0 || snap.Summary.TotalAllocatableMB != 0 {
+		t.Fatalf("ambiguous or missing rows changed totals: %+v", snap.Summary)
+	}
+}
+
+func TestUniqueCapacityLegacyStateChargesRemovedNodes(t *testing.T) {
+	s := &models.ClusterSnapshot{Nodes: []models.NodeFacts{baseNode("ALPHA", 8192)}}
+	st := &state.ClusterState{Nodes: map[string]state.NodeState{"alpha": {ReservedMB: 512}, "removed": {ReservedMB: 1024}}}
+	snapshotview.ApplyReservationView(s, st, nil)
+	if s.Summary.TotalReservedMB != 1536 || s.Nodes[0].RAMReservedMB != 512 {
+		t.Fatalf("state-only charges: %+v", s.Summary)
+	}
+	snapshotview.ApplyReservationEntries(s, st, nil, true)
+	if s.Summary.TotalReservedMB != 0 || s.Nodes[0].RAMReservedMB != 0 {
+		t.Fatal("state overrode available ledger")
+	}
+}
+
+func TestUniqueCapacityOverlayRevokesStaleTotalsAndBindings(t *testing.T) {
+	a, b := baseNode("alpha", 8192), baseNode("beta", 8192)
+	for _, n := range []*models.NodeFacts{&a, &b} {
+		n.Identity = models.NewNodeIdentity("shared", "fixture")
+		n.ReservationTargetID = "shared"
+	}
+	s := &models.ClusterSnapshot{
+		Nodes: []models.NodeFacts{a, b}, ReservationTargets: map[string]string{"alpha": "shared", "beta": "shared"},
+		Summary: models.ClusterSummary{TotalRAMMB: 32768, TotalFreeRAMMB: 16384},
+	}
+	snapshotview.ApplyReservationEntries(s, nil, nil, true)
+	if s.Summary.TotalRAMMB != 0 || s.Summary.TotalFreeRAMMB != 0 || s.ReservationTargets["alpha"] != "" || s.ReservationTargets["beta"] != "" {
+		t.Errorf("contradictory snapshot: %+v, targets=%v", s.Summary, s.ReservationTargets)
+	}
+}
+
+func TestUniqueCapacityOverlayNameReuseAndRecovery(t *testing.T) {
+	replacement := baseNode("ALPHA", 8192)
+	replacement.ReservationTargetID = "new"
+	replacement.Identity = models.NewNodeIdentity("new", "fixture")
+	s := &models.ClusterSnapshot{Nodes: []models.NodeFacts{replacement}}
+	entries := []reservation.Entry{{Node: "alpha", TargetStableID: "old", RAMMB: 3000}}
+	snapshotview.ApplyReservationEntries(s, nil, entries, true)
+	if s.Nodes[0].RAMReservedMB != 3000 || s.Summary.TotalAllocatableMB != 5192 {
+		t.Errorf("charge lost on name reuse: %+v", s.Summary)
+	}
+	returned := baseNode("returned", 8192)
+	returned.ReservationTargetID = "old"
+	returned.Identity = models.NewNodeIdentity("old", "fixture")
+	s.Nodes = append(s.Nodes, returned)
+	snapshotview.ApplyReservationEntries(s, nil, entries, true)
+	if s.Nodes[0].RAMReservedMB != 0 || s.Nodes[1].RAMReservedMB != 3000 || s.Summary.TotalReservedMB != 3000 {
+		t.Fatal("charge did not move exactly once")
 	}
 }
 
@@ -28,7 +90,7 @@ func TestReservationOverlayChargesUnprovenTargetOnEntryNode(t *testing.T) {
 	snapshotview.ApplyReservationEntries(snap, nil, []reservation.Entry{{
 		ID: "hold", Node: node.Name, TargetStableID: "unbound-target", RAMMB: 4096,
 	}}, true)
-	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 4096 || snap.Summary.TotalReservedMB != 4096 {
+	if snap.Nodes[0].RAMReservedMB != 4096 || snap.Nodes[0].RAMAllocatableMB != 0 || snap.Summary.TotalReservedMB != 4096 {
 		t.Fatalf("unproven target hold was dropped: reserved=%d allocatable=%d total=%d",
 			snap.Nodes[0].RAMReservedMB, snap.Nodes[0].RAMAllocatableMB, snap.Summary.TotalReservedMB)
 	}
@@ -277,7 +339,8 @@ func TestApplyReservationViewKeepsSystemReserveOutOfAllocatablePool(t *testing.T
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "alpha",
+				Name:   "alpha",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  7900,
@@ -431,7 +494,8 @@ func TestApplyReservationViewParentInheritance(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name: "node-a",
+				Name:   "node-a",
+				Status: models.StatusComplete,
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  8192,
@@ -569,6 +633,7 @@ func TestCloneIsolatesPrivateCloudCompute(t *testing.T) {
 func TestApplyReservationEntriesRankingFigureIgnoresEvictionFloor(t *testing.T) {
 	node := models.NodeFacts{
 		Name:            "node-a",
+		Status:          models.StatusComplete,
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
 	}

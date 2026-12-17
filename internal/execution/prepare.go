@@ -229,7 +229,7 @@ func CanReserve(snap *models.ClusterSnapshot, node string, mb int64) bool {
 		return true
 	}
 
-	for _, n := range snap.Nodes {
+	for _, n := range models.CapacityView(snap.Nodes) {
 		if n.Name == node {
 			return placement.CanReserveRAM(n, mb)
 		}
@@ -308,7 +308,7 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 	nodesToEvaluate := rt.Snapshot.Nodes
 	if req.RequestedNode != "" {
 		var matchedNode *models.NodeFacts
-		for _, n := range rt.Snapshot.Nodes {
+		for _, n := range models.CapacityView(rt.Snapshot.Nodes) {
 			if strings.EqualFold(n.Name, req.RequestedNode) {
 				nodeCopy := n
 				matchedNode = &nodeCopy

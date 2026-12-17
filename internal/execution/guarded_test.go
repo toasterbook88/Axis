@@ -372,6 +372,18 @@ func TestRunGuardedEmitsExecutionStateChanges(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityPinnedNodeStillChecksOtherClaimants(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), ReservationTargetID: "shared", Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096}}
+	b := a
+	b.Name = "beta"
+	rt := testGuardedRuntime(t, []models.NodeFacts{a, b})
+	_, err := PrepareGuardedExecution(t.Context(), rt, GuardedExecutionRequest{Description: "echo ok", Mode: ModeExec, Confirm: ConfirmWord, RequestedNode: "alpha"})
+	if err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("pinned placement: %v", err)
+	}
+}
+
 func TestPrepareGuardedExecutionDefersOnReadyAndStateMutation(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 

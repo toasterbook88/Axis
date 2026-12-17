@@ -147,7 +147,7 @@ func populateSummaryView(snap *models.ClusterSnapshot, meta daemon.Metadata) Clu
 	if view.Version == "" {
 		view.Version = Version
 	}
-	for _, n := range snap.Nodes {
+	for _, n := range models.CapacityView(snap.Nodes) {
 		switch n.Status {
 		case models.StatusComplete:
 			view.Healthy++
@@ -156,7 +156,7 @@ func populateSummaryView(snap *models.ClusterSnapshot, meta daemon.Metadata) Clu
 		case models.StatusUnreachable, models.StatusError:
 			view.Unreachable++
 		}
-		if n.Resources != nil {
+		if n.CapacityEligible() {
 			view.GPUCount += len(n.Resources.GPUs)
 		}
 	}

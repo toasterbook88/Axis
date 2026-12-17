@@ -343,7 +343,7 @@ func (a *Agent) resolveSubAgentTarget(ctx context.Context, sa subAgentArgs, chil
 			inConfig[n.Name] = true
 		}
 		candidates := make([]models.NodeFacts, 0, len(view.Snapshot.Nodes))
-		for _, n := range view.Snapshot.Nodes {
+		for _, n := range models.CapacityView(view.Snapshot.Nodes) {
 			if inConfig[n.Name] {
 				candidates = append(candidates, n)
 			}

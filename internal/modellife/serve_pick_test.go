@@ -7,6 +7,15 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestUniqueCapacityServingPick(t *testing.T) {
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), Ollama: &models.OllamaInfo{Listening: true, Models: []string{"demo"}}}
+	b := a
+	b.Name = "beta"
+	if _, err := PickServingNode([]models.NodeFacts{a, b}, "demo"); err == nil {
+		t.Fatal("selected a conflicting target")
+	}
+}
+
 func TestPickServingNodePrefersResidentOverListening(t *testing.T) {
 	nodes := []models.NodeFacts{
 		{

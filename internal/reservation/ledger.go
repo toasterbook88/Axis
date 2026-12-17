@@ -166,6 +166,7 @@ type Ledger struct {
 	nodeRAM map[string]int64
 	// nodeTargets binds names to the physical targets observed at grant time.
 	nodeTargets map[string]string
+	owners      ChargeOwners
 
 	// granted holds the IDs this ledger reserved and has not released. A reload
 	// can drop one that another process removed; Release then treats it as
@@ -234,34 +235,20 @@ func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
 	clear(l.nodeRAM)
 	clear(l.nodeReserve)
 	l.nodeTargets = make(map[string]string)
-	for _, n := range nodes {
-		if n.Resources != nil && n.Status != models.StatusUnreachable && n.Status != models.StatusError {
-			l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
+	rows := models.CapacityView(nodes)
+	l.owners = NewChargeOwners(rows)
+	for _, n := range rows {
+		// A cleared binding may reflect a conflict hidden by deduplication
+		// in an older publication. Never recreate it by name.
+		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID {
+			continue
 		}
+		l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
 		if n.SystemReserveMB > 0 {
 			l.nodeReserve[n.Name] = n.SystemReserveMB
 		}
-
-		target := ""
-		if _, repeated := l.nodeTargets[n.Name]; !repeated && n.Status == models.StatusComplete && n.Identity != nil {
-			if stableID := models.NormalizeStableID(n.Identity.StableID); n.ReservationTargetID == stableID {
-				target = stableID
-			}
-		}
-		l.nodeTargets[n.Name] = target
-	}
-	// A target that more than one node proves, such as a cloned host, is not
-	// verified for any of them. Their grants and summaries fall back to the
-	// node name, and managed admission refuses them.
-	provers := make(map[string]int, len(l.nodeTargets))
-	for _, target := range l.nodeTargets {
-		if target != "" {
-			provers[target]++
-		}
-	}
-	for name, target := range l.nodeTargets {
-		if provers[target] > 1 {
-			l.nodeTargets[name] = ""
+		if target := n.ReservationTargetID; target != "" {
+			l.nodeTargets[n.Name] = target
 		}
 	}
 }
@@ -479,7 +466,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 					return nil, fmt.Errorf("%w: deployment generation already holds capacity", ErrManagedHold)
 				}
 			}
-			if sameReservationTarget(*e, req.Node, target) {
+			if l.owners.Node(*e) == req.Node {
 				nodeCount++
 				nodeReserved += e.RAMMB
 				if managedAdmission == nil && e.Managed == (ManagedHold{}) && parentID != "" && (e.ID == parentID || e.OwnerExecID == parentID) {
@@ -525,13 +512,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			// Only managed admission needs a verified target and a fully
 			// bound ledger. An ordinary grant still shares RAM and VRAM with
 			// any managed hold on the same node or target.
-			var budget physicalCommitments
-			var err error
-			if managedAdmission != nil {
-				budget, err = measureCommitments(l.entries, target)
-			} else {
-				budget, err = measureOrdinaryCommitments(l.entries, req.Node, target)
-			}
+			budget, err := l.measureCommitments(req.Node, managedAdmission != nil)
 			if err != nil {
 				return nil, err
 			}
@@ -627,11 +608,39 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 	return result, nil
 }
 
-func sameReservationTarget(entry Entry, name, target string) bool {
-	if target != "" && entry.TargetStableID != "" {
-		return entry.TargetStableID == target
+// ChargeOwners resolves existing commitments identically for the ledger
+// and snapshot overlay. This lookup never authorizes a new grant.
+type ChargeOwners struct {
+	byTarget, byName map[string]string
+}
+
+// NewChargeOwners indexes a complete, classified CapacityView.
+func NewChargeOwners(rows []models.NodeFacts) ChargeOwners {
+	o := ChargeOwners{byTarget: make(map[string]string), byName: make(map[string]string)}
+	for _, n := range rows {
+		// Identity proof can locate a historical charge even if this row
+		// lacks the resource measurements needed for a new grant.
+		if n.Status != models.StatusComplete || n.CapacityConflict != "" {
+			continue
+		}
+		o.byName[strings.ToLower(strings.TrimSpace(n.Name))] = n.Name
+		if n.ReservationTargetID != "" && n.ReservationTargetID == n.ObservedStableID() {
+			o.byTarget[n.ReservationTargetID] = n.Name
+		}
 	}
-	return entry.Node == name
+	return o
+}
+
+// Node follows the sole proven owner, falling back to the original name
+// when a target disappears or becomes ambiguous.
+func (o ChargeOwners) Node(entry Entry) string {
+	if name := o.byTarget[models.NormalizeStableID(entry.TargetStableID)]; name != "" {
+		return name
+	}
+	if name := o.byName[strings.ToLower(strings.TrimSpace(entry.Node))]; name != "" {
+		return name
+	}
+	return entry.Node
 }
 
 // Release removes a reservation by ID.
@@ -851,7 +860,7 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	allocatable := total - l.systemReserveFor(node)
 	var reserved int64
 	for _, e := range l.entries {
-		if sameReservationTarget(*e, node, l.nodeTargets[node]) {
+		if l.owners.Node(*e) == node {
 			reserved += e.RAMMB
 		}
 	}
@@ -872,7 +881,7 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 		TotalRAMMB: l.nodeRAM[node],
 	}
 	for _, e := range l.entries {
-		if !sameReservationTarget(*e, node, l.nodeTargets[node]) {
+		if l.owners.Node(*e) != node {
 			continue
 		}
 		summary.ReservedRAMMB += e.RAMMB
@@ -899,24 +908,9 @@ func (l *Ledger) Summary() ClusterSummary {
 	for node, ram := range l.nodeRAM {
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
-	// SetNodeLimits clears a target that more than one node proves, so each
-	// remaining target names exactly one node.
-	namesByTarget := make(map[string]string, len(l.nodeTargets))
-	for name, target := range l.nodeTargets {
-		if target != "" {
-			namesByTarget[target] = name
-		}
-	}
-
 	var cs ClusterSummary
 	for _, e := range l.entries {
-		name := e.Node
-		// A target-bound lease follows the one node that proves its target.
-		// When no node does, keep the lease on the node that took it.
-		// Dropping it would show that RAM as free on every node.
-		if mapped := namesByTarget[e.TargetStableID]; e.TargetStableID != "" && mapped != "" {
-			name = mapped
-		}
+		name := l.owners.Node(*e)
 		stale := e.ClassifyLiveness(now, l.limits) != LivenessActive
 		cs.TotalReservedMB += e.RAMMB
 		cs.TotalVRAMMB += e.VRAMMB

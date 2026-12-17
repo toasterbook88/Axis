@@ -14,6 +14,7 @@ import (
 	"time"
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
+	"github.com/toasterbook88/axis/internal/auth"
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/models"
@@ -22,6 +23,7 @@ import (
 )
 
 func TestCurrentSnapshotUsesCacheWhenRequested(t *testing.T) {
+	t.Setenv(auth.TokenEnvVar, "fixture")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/snapshot/meta":

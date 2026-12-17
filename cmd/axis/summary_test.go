@@ -23,6 +23,22 @@ func forceNoColor() func() {
 	color.NoColor = true
 	return func() { color.NoColor = prev }
 }
+func TestUniqueCapacityDeviceSummary(t *testing.T) {
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), Resources: &models.Resources{GPUs: []models.GPUInfo{{}}}}
+	b, c, d := a, a, a
+	b.Name = "beta"
+	c.Name, c.Identity, c.Status = "partial", nil, models.StatusPartial
+	d.Name, d.Identity = "healthy", nil
+	rows := []models.NodeFacts{a, b, c, d}
+	v := populateSummaryView(&models.ClusterSnapshot{Nodes: rows}, daemon.Metadata{})
+	if v.NodeCount != 4 || v.Healthy != 3 || v.GPUCount != 1 {
+		t.Errorf("routes=%d healthy=%d GPUs=%d", v.NodeCount, v.Healthy, v.GPUCount)
+	}
+	if _, ok := selectContextNode(rows[:3], models.TaskRequirements{}); ok {
+		t.Error("task context selected excluded fallback")
+	}
+}
+
 func TestSummaryHelpNamesDashboardAndCacheDefault(t *testing.T) {
 	stdout, _, err := captureProcessOutput(t, func() error {
 		cmd := summaryCmd()

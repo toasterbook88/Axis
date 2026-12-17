@@ -71,6 +71,7 @@ func FetchSnapshot(ctx context.Context, addr string) (*models.ClusterSnapshot, s
 	if err := validatePublicationBinding(meta, &snap); err != nil {
 		return nil, "", err
 	}
+	snap.RecheckCapacity()
 
 	if meta.Stale {
 		models.AppendWarningIfMissing(&snap, staleCacheWarning(meta))

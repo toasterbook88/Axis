@@ -151,7 +151,8 @@ func stubModelConfig(t *testing.T, cfg *config.Config) {
 func testSnap() *models.ClusterSnapshot {
 	return &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{{
-			Name: "storage",
+			Name:   "storage",
+			Status: models.StatusComplete,
 			Tools: []models.ToolInfo{
 				{Name: "llama-server", Path: "/usr/local/bin/llama-server"},
 			},
@@ -309,6 +310,33 @@ func TestModelInspectRejectsUnknownInstance(t *testing.T) {
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), `model instance "mi-missing" not found`) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestUniqueCapacityPartialModelStart(t *testing.T) {
+	s := testSnap()
+	s.Nodes[0].Status = models.StatusPartial
+	stubModelSnapshot(t, s)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	r := &fakeModelRunner{}
+	err := runModelStart(t.Context(), modelStartCmd(), "storage", "/mnt/models/a.gguf", 8081, r)
+	if err == nil || len(r.started) > 0 || len(r.probed) > 0 {
+		t.Fatalf("partial start: %v, runner=%+v", err, r)
+	}
+}
+
+func TestUniqueCapacityRejectsModelStartBeforeRunner(t *testing.T) {
+	s := testSnap()
+	s.Nodes[0].Identity = models.NewNodeIdentity("shared", "fixture")
+	other := s.Nodes[0]
+	other.Name = "other"
+	s.Nodes = append(s.Nodes, other)
+	stubModelSnapshot(t, s)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	r := &fakeModelRunner{}
+	err := runModelStart(t.Context(), modelStartCmd(), "storage", "/mnt/models/a.gguf", 8081, r)
+	if err == nil || !strings.Contains(err.Error(), "identity conflict") || len(r.started) > 0 || len(r.probed) > 0 {
+		t.Fatalf("start: %v, runner=%+v", err, r)
 	}
 }
 

@@ -148,6 +148,37 @@ func TestBeaconWaitDurationDefaultsAndCaps(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityAlternateRoutesAndMissingIdentity(t *testing.T) {
+	defer stubDiscoveryIsLocalConfig(t, func(config.NodeConfig) bool { return false })()
+	for _, tc := range []struct {
+		pin, observed, hint string
+		want                int64
+	}{
+		{"one", " ONE ", "", 8192}, {"one", "", "", 0}, {"one", "other", "", 0}, {"", "", "one", 0}, {"", "", "", 8192},
+	} {
+		cfg := &config.Config{Nodes: []config.NodeConfig{{Name: "alpha", Hostname: "primary.example.invalid", StableID: tc.pin, Endpoints: []config.NodeEndpoint{{Hostname: "alternate.example.invalid"}}}}}
+		restore := stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
+			return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
+				return &models.NodeFacts{Name: nc.Name, Status: models.StatusComplete, Identity: models.NewNodeIdentity(tc.observed, "fixture"), Resources: &models.Resources{RAMTotalMB: 8192}}, nil
+			})
+		})
+		s := snapshot.Build(DiscoverSeeded(t.Context(), cfg, []config.NodeConfig{{Name: "alpha", StableID: tc.hint}}))
+		restore()
+		data, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cached models.ClusterSnapshot
+		if err = json.Unmarshal(data, &cached); err != nil {
+			t.Fatal(err)
+		}
+		cached.RecheckCapacity()
+		if len(cached.Nodes) != 1 || cached.Summary.TotalRAMMB != tc.want || cached.Nodes[0].CapacityEligible() != (tc.want != 0) {
+			t.Fatalf("case %+v: %+v", tc, cached.Summary)
+		}
+	}
+}
+
 func TestDiscoverCollectsLocalAndRemoteNodesInStableOrder(t *testing.T) {
 	restoreMatch := stubDiscoveryIsLocalConfig(t, func(nc config.NodeConfig) bool {
 		return nc.Hostname == "localhost"

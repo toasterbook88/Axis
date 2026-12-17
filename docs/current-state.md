@@ -70,6 +70,7 @@ The live repo currently contains:
 - Per-run execution context files instead of shared temp-path injection
 - Stateful placement ranking with reservation subtraction, GPU capability scoring (VRAM/vendor/backend match), and full multi-tool enforcement
 - Live and cached read paths that both overlay reservations before placement/context generation
+- Reachable routes stay visible when capacity is unavailable. Partial observations and conflicting names or stable IDs contribute no RAM or GPUs to cluster totals. Task placement and new snapshot-backed reservations exclude those rows. A node's `capacity_conflict` explains an identity exclusion. Existing charges follow the sole verified owner or stay with the original name until identity recovers.
 - Placement and guarded execution share the reservation budget: an explicit
   `memory_request_mb`, or minimum RAM plus 1024MB. Nodes whose observed
   reservable pool cannot cover existing reservations plus the request are

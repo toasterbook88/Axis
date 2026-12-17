@@ -144,29 +144,20 @@ type physicalCommitments struct {
 	unified     bool
 }
 
-// measureCommitments sums the physical commitments that share the managed
-// target's host RAM and device VRAM. Managed admission is strict: the target
-// must be verified and every commitment in the ledger must be bound to a
-// physical target.
-func measureCommitments(entries map[string]*Entry, target string) (physicalCommitments, error) {
-	if !canonicalTarget(target) {
-		return physicalCommitments{}, fmt.Errorf("%w: target identity is unavailable", ErrManagedHold)
-	}
-	for _, entry := range entries {
-		if !boundEntry(*entry) {
-			return physicalCommitments{}, fmt.Errorf("%w: unresolved physical commitment", ErrManagedHold)
+// Both budgets must attribute charges exactly as the ledger does. Managed
+// admission additionally requires a fully bound ledger and a verified target.
+func (l *Ledger) measureCommitments(node string, managed bool) (physicalCommitments, error) {
+	if managed {
+		if !canonicalTarget(l.nodeTargets[node]) {
+			return physicalCommitments{}, fmt.Errorf("%w: target identity is unavailable", ErrManagedHold)
+		}
+		for _, entry := range l.entries {
+			if !boundEntry(*entry) {
+				return physicalCommitments{}, fmt.Errorf("%w: unresolved physical commitment", ErrManagedHold)
+			}
 		}
 	}
-	return sumCommitments(entries, func(entry Entry) bool { return entry.TargetStableID == target })
-}
-
-// measureOrdinaryCommitments sums the commitments an ordinary grant on node
-// shares capacity with, using the same node or target match as the node
-// budget. Ordinary grants keep the legacy interface: an unverified node and
-// unbound leases elsewhere do not refuse the grant. A managed hold that the
-// match attributes to this node still caps it.
-func measureOrdinaryCommitments(entries map[string]*Entry, node, target string) (physicalCommitments, error) {
-	return sumCommitments(entries, func(entry Entry) bool { return sameReservationTarget(entry, node, target) })
+	return sumCommitments(l.entries, func(entry Entry) bool { return l.owners.Node(entry) == node })
 }
 
 func sumCommitments(entries map[string]*Entry, shares func(Entry) bool) (physicalCommitments, error) {

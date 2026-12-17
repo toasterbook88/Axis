@@ -22,7 +22,7 @@ func (e candidateEvaluation) Eligible() bool {
 func evaluateCandidates(reqs models.TaskRequirements, nodes []models.NodeFacts, st *state.ClusterState) []candidateEvaluation {
 	cachedModelName := inferenceModelName(reqs)
 	evals := make([]candidateEvaluation, 0, len(nodes))
-	for _, n := range nodes {
+	for _, n := range models.CapacityView(nodes) {
 		evals = append(evals, evaluateCandidate(reqs, n, st, cachedModelName))
 	}
 	return evals
@@ -38,7 +38,10 @@ func evaluateCandidate(reqs models.TaskRequirements, n models.NodeFacts, st *sta
 		}
 	}
 
-	if n.Status != models.StatusComplete && !allowsIncompleteNode(n, reqs.RequiredTools) {
+	if n.CapacityConflict != "" {
+		eval.ExclusionReasons = append(eval.ExclusionReasons, "identity conflict: "+n.CapacityConflict)
+	}
+	if n.Status != models.StatusComplete {
 		eval.ExclusionReasons = append(eval.ExclusionReasons, fmt.Sprintf("status: %s", n.Status))
 	}
 

@@ -39,8 +39,8 @@ func PickServingNode(nodes []models.NodeFacts, model string) (ServingPick, error
 	}
 	var resident []ServingPick
 	var listening []ServingPick
-	for _, node := range nodes {
-		if node.Status != models.StatusComplete || strings.TrimSpace(node.Name) == "" {
+	for _, node := range models.CapacityView(nodes) {
+		if node.Status != models.StatusComplete || node.CapacityConflict != "" {
 			continue
 		}
 		if pick, ok := residentServingPick(node, model); ok {

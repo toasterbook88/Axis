@@ -141,12 +141,12 @@ func TestBuild_PartialNode_Degraded(t *testing.T) {
 	if snap.Status != models.SnapshotDegraded {
 		t.Errorf("expected degraded, got %q", snap.Status)
 	}
-	// Partial nodes are reachable and contribute RAM
+	// A partial response proves contact but cannot contribute capacity.
 	if snap.Summary.ReachableNodes != 2 {
 		t.Errorf("reachable: got %d, want 2", snap.Summary.ReachableNodes)
 	}
-	if snap.Summary.TotalRAMMB != 16384 {
-		t.Errorf("total_ram: got %d, want 16384", snap.Summary.TotalRAMMB)
+	if snap.Summary.TotalRAMMB != 8192 || snap.Summary.TotalFreeRAMMB != 4000 {
+		t.Errorf("partial capacity counted: %+v", snap.Summary)
 	}
 	// Should have a partial warning
 	found := false

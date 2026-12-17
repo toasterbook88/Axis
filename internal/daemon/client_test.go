@@ -63,6 +63,35 @@ func TestSnapshotReadsNeverProvisionCredentials(t *testing.T) {
 	}
 }
 
+func TestUniqueCapacityLegacyCache(t *testing.T) {
+	t.Setenv(auth.TokenEnvVar, "fixture")
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), ReservationTargetID: "shared", Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096}, RAMAllocatableMB: 4096}
+	b, c := a, a
+	b.Name = "beta"
+	c.Name, c.Identity, c.ReservationTargetID = "cleared", models.NewNodeIdentity("other", "fixture"), ""
+	stamp := time.Now().UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/snapshot/meta" {
+			_ = json.NewEncoder(w).Encode(Metadata{Ready: true, PublicationID: "legacy"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(models.ClusterSnapshot{Timestamp: stamp, Nodes: []models.NodeFacts{a, b, c}, Summary: models.ClusterSummary{TotalRAMMB: 24576, TotalFreeRAMMB: 12288, TotalReservableMB: 12288, TotalAllocatableMB: 12288, TotalReservedMB: 128}, Publication: &models.PublicationEnvelope{ID: "legacy"}})
+	}))
+	defer server.Close()
+	s, _, err := FetchSnapshot(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Summary.TotalRAMMB != 0 || s.Summary.TotalFreeRAMMB != 0 || s.Summary.TotalReservableMB != 0 || s.Summary.TotalAllocatableMB != 0 || s.Summary.TotalReservedMB != 128 || !s.Timestamp.Equal(stamp) || s.Publication.ID != "legacy" {
+		t.Fatalf("legacy cache: %+v", s.Summary)
+	}
+	for _, n := range s.Nodes {
+		if n.CapacityConflict == "" || n.ReservationTargetID != "" || n.RAMAllocatableMB != 0 {
+			t.Fatalf("unrestricted cache row %s", n.Name)
+		}
+	}
+}
+
 func TestFetchSnapshotReadsDaemonEndpoints(t *testing.T) {
 	t.Setenv(auth.TokenEnvVar, "tok")
 

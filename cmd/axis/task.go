@@ -752,7 +752,7 @@ func buildContextBlock(snap *models.ClusterSnapshot, reqs models.TaskRequirement
 
 	best, ok := selectContextNode(snap.Nodes, reqs)
 	if !ok {
-		return "No nodes found in cluster."
+		return describeIneligibleNodes(snap.Nodes)
 	}
 
 	gpuSummary := ""
@@ -899,7 +899,7 @@ func clusterSummaryLine(snap *models.ClusterSnapshot) string {
 	}
 	totalReservable := snap.Summary.TotalReservableMB
 	if totalReservable <= 0 {
-		for _, node := range snap.Nodes {
+		for _, node := range models.CapacityView(snap.Nodes) {
 			totalReservable += node.ReservableRAM()
 		}
 	}
@@ -936,13 +936,13 @@ func selectContextNode(nodes []models.NodeFacts, reqs models.TaskRequirements) (
 		return ranked[0], true
 	}
 
-	for _, n := range nodes {
-		if n.Resources != nil {
+	for _, n := range models.CapacityView(nodes) {
+		if n.CapacityEligible() {
 			return n, true
 		}
 	}
 
-	return nodes[0], true
+	return models.NodeFacts{}, false
 }
 
 func toolsList(n models.NodeFacts) []string {
