@@ -993,6 +993,21 @@ func localEvictionNode(nodes []models.NodeFacts) (string, bool) {
 	return name, true
 }
 
+// The executor treats a matching hostname or address as local. A peer can
+// report localhost, so check stronger evidence before using its PIDs locally.
+func conflictingLocalEviction(node models.NodeFacts) bool {
+	if !models.IsLocalNode(node) {
+		return false
+	}
+	if node.Identity != nil {
+		observed := models.NormalizeStableID(node.Identity.StableID)
+		if local := models.CurrentLocalStableID(); local != "" && observed != "" {
+			return local != observed
+		}
+	}
+	return node.SSHTarget != "" && !models.IsLocalHost(node.SSHTarget)
+}
+
 func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName string, gpuIndex int, all bool, modeStr string, live bool, cacheAddr, format string, runner modelProcessRunner) error {
 	startedAt := time.Now().UTC()
 	mode := modellife.EvictMode(strings.TrimSpace(modeStr))
@@ -1068,6 +1083,12 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 	nf, cfgNode, err := resolveModelNodeFromSnapshot(snap, targetNodeName)
 	if err != nil {
 		return err
+	}
+	if conflictingLocalEviction(nf) {
+		return ExitCodeError{
+			Code:    ExitErrCommandFail,
+			Message: fmt.Sprintf("cannot evict on node %q: conflicting local identity", nf.Name),
+		}
 	}
 
 	var targets []modellife.EvictTarget

@@ -304,6 +304,7 @@ func TestModelEvictNodeScope(t *testing.T) {
 		name                          string
 		args                          []string
 		localHost, peerHost, peerName string
+		sshTarget, observedID         string
 		wantModel, wantErr            string
 	}{
 		{name: "peer only", args: []string{"other", "--gpu", "0"}, wantErr: "no resident model instances matched"},
@@ -315,9 +316,18 @@ func TestModelEvictNodeScope(t *testing.T) {
 		{name: "no local node", localHost: "first.example.org", args: []string{"other"}, wantErr: "--node"},
 		{name: "two local nodes", peerHost: "localhost", args: []string{"other"}, wantErr: "--node"},
 		{name: "ambiguous name", peerName: "LAB-1", args: []string{"other"}, wantErr: "--node"},
+		{name: "remote reports localhost", sshTarget: "seed.example.org", args: []string{"--gpu", "0"}, wantErr: "conflicting local identity"},
+		{name: "cached remote reports localhost", sshTarget: "seed.example.org", observedID: "fixture-peer", args: []string{"--gpu", "0", "--live=false"}, wantErr: "conflicting local identity"},
+		{name: "explicit node conflicts with local executor", sshTarget: "seed.example.org", args: []string{"--gpu", "0", "--node", "lab-1"}, wantErr: "conflicting local identity"},
+		{name: "different machine ID", observedID: "fixture-peer", args: []string{"--gpu", "0"}, wantErr: "conflicting local identity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := makeDualGPUSnapshot()
+			if tc.observedID != "" && tc.sshTarget == "" && models.CurrentLocalStableID() == "" {
+				t.Skip("no machine ID available for comparison")
+			}
+			snap.Nodes[0].SSHTarget = tc.sshTarget
+			snap.Nodes[0].Identity = models.NewNodeIdentity(tc.observedID, "fixture")
 			if tc.localHost != "" {
 				snap.Nodes[0].Hostname = tc.localHost
 			}
