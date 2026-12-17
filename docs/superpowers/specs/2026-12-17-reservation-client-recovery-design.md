@@ -1,11 +1,15 @@
 # Local reservation client recovery
 
-## Problem and limits
+## Problem
 
 An isolated issuer consumes one preparation even when delivery of the grant reply fails.
 The caller can lose both handles on restart. A second preparation would create an independent
 charge. Build a local trial that recovers the original pair and measures what a bounded retry
-policy would decide. Never automatically resend a grant, mint a replacement, execute work,
+policy would decide.
+
+## Non-goals
+
+Never automatically resend a grant, mint a replacement, execute work,
 cancel, heartbeat or release. No production wiring, network endpoint, scheduler, MCP change,
 retry switch or new dependency. Opt-in retries require a separate decision.
 
