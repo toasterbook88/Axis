@@ -621,7 +621,6 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 func finalAssistantText(conv *chat.Conversation) string {
 	msgs := conv.Messages()
 	for _, m := range slices.Backward(msgs) {
-
 		if m.Role == chat.RoleAssistant && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "" {
 			return m.Content
 		}

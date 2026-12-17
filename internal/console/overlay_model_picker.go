@@ -130,9 +130,8 @@ func (o *ModelPickerOverlay) Render(width int) []Line {
 	}
 	lines = append(lines, Line{Text: titlePrefix, Style: StyleAccent})
 
-	avail := max(
-		// "│ " + two-cell cursor column + padding
-		boxWidth-6, 10)
+	// "│ " + two-cell cursor column + padding
+	avail := max(boxWidth-6, 10)
 
 	start := max(o.cursor-5, 0)
 	if maxStart := len(o.items) - pickerWindowRows; start > maxStart {

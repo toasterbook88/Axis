@@ -1005,7 +1005,6 @@ func taskHistoryCmd() *cobra.Command {
 			fmt.Fprintln(out, ui.Bold("AXIS Task Execution History"))
 			tbl := ui.NewTable("EXEC ID", "TIMESTAMP", "NODE", "EXIT CODE", "OBS RSS", "DURATION", "COMMAND")
 			for _, rec := range slices.Backward(st.TaskHistory) {
-
 				execIDShort := rec.ExecID
 				parts := strings.SplitN(rec.ExecID, "-", 2)
 				if len(parts) == 2 && len(parts[0]) > 8 {

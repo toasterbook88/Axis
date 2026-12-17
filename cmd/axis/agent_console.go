@@ -140,7 +140,7 @@ func (l *consoleLauncher) submit(parent context.Context) console.SubmitFunc {
 		if prompt == "?" {
 			return l.runSlash(turn, "/help", b)
 		}
-		if after, ok0 := strings.CutPrefix(prompt, "!"); ok0 {
+		if after, found := strings.CutPrefix(prompt, "!"); found {
 			return l.runShell(parent, turn, after, b)
 		}
 
