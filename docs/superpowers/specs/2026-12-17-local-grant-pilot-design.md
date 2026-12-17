@@ -91,3 +91,72 @@ Verdict: approve-with-changes
 
 Questions:
 - How is polling bounded? Became an explicit per-phase requirement in 4ea66a84.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer A
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 29d7377a9c102c757425d251d0b61a99a25df068
+Date: 2026-12-17
+Verdict: revise
+
+1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9795276d.
+
+Questions:
+- Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer B
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 29d7377a9c102c757425d251d0b61a99a25df068
+Date: 2026-12-17
+Verdict: revise
+
+1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9795276d.
+
+Questions:
+- Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer C
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 9795276d15c801a9dd42a367af63f63700cab2b2
+Date: 2026-12-17
+Verdict: revise
+
+1. Delayed child cancellation allowed a handoff after the caller canceled. Fixed in 327909e4.
+
+Questions:
+- Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer D
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 9795276d15c801a9dd42a367af63f63700cab2b2
+Date: 2026-12-17
+Verdict: revise
+
+1. Delayed notification allowed a canceled handoff and admission beyond the caller deadline. Fixed in 327909e4.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer E
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 327909e4d11f873391f5e5a150013c7d1f65de9c
+Date: 2026-12-17
+Verdict: approve
+
+Note: Static review traced both dispatch gates, durable spending, issuer admission and restart behavior. No findings.
+
+Kind: diff
+Reviewer: Fresh-context local reviewer F
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 327909e4d11f873391f5e5a150013c7d1f65de9c
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. A status body without an HTTP code could be mistaken for a lost poll. Fixed in 60d72dc4.
