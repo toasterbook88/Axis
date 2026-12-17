@@ -147,6 +147,15 @@ func (i leaseIntent) classify(code int, body []byte) (LeaseObservation, error) {
 			}
 		case "active", "stale", "expired":
 			if i.matches(status.Entry) {
+				// A lease can age out while status is in flight. The
+				// local clock may disqualify a charge, never revive it.
+				now := time.Now()
+				if now.Before(status.Entry.LastHeartbeat) {
+					return unknownLease(), reservation.ErrReconcile
+				}
+				if status.State == "active" || status.Entry.IsExpired(now) {
+					status.State = string(status.Entry.ClassifyLiveness(now, reservation.DefaultLimits()))
+				}
 				return LeaseObservation{State: status.State, Entry: status.Entry}, nil
 			}
 		}

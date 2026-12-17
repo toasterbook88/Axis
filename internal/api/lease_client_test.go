@@ -227,6 +227,31 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 	})
 }
 
+func TestLeaseRecoveryDelayedStatus(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, l := replayIssuer(t, replayStore(t))
+		c := trialClient(t, l, "")
+		r := trialTerms()
+		r.TTLSeconds = 1
+		if _, err := c.Start(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(900 * time.Millisecond)
+		post := c.post
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			code, body := post(ctx, data)
+			time.Sleep(200 * time.Millisecond)
+			return code, body
+		}
+		got, err := c.Recover(t.Context(), r.ID, trustedTrial())
+		data, readErr := os.ReadFile(filepath.Join(c.path(r.ID), "stop.json"))
+		var rec shadowDecision
+		if err != nil || readErr != nil || persist.DecodeStrictJSON(data, &rec) != nil || rec.State != "expired" || got.State != "expired" || got.WouldResend || got.Polls != 1 {
+			t.Fatalf("delayed status: %+v record=%+v %v %v", got, rec, err, readErr)
+		}
+	})
+}
+
 func TestLeaseRecoveryUnsettledPreparation(t *testing.T) {
 	for _, fault := range []string{"ledger.json", "ledger.json.releasing", "canceled"} {
 		b := replayStore(t)
