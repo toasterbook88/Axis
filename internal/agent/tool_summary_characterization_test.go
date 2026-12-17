@@ -42,8 +42,8 @@ func TestCharToolSummaryReservations(t *testing.T) {
 
 func TestCharToolSummaryFileTools(t *testing.T) {
 	cases := []struct{ name, tool, result, want string }{
-		{"read counts lines", "read_file", "a\nb\nc", "read_file: read 2 lines (5 chars)"},
-		{"read empty", "read_file", "", "read_file: read 0 lines (0 chars)"},
+		{"read counts lines", "read_file", "a\nb\nc", "read_file: read 3 lines (5 bytes)"},
+		{"read empty", "read_file", "", "read_file: read 0 lines (0 bytes)"},
 		{"write", "write_file", "ignored", "write_file: wrote file"},
 		{"edit", "edit_file", "ignored", "edit_file: edited file"},
 		{"grep no matches", "grep_search", "No matches found", "grep_search: no matches found"},

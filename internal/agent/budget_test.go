@@ -161,7 +161,7 @@ func TestWindowSwitchKeepsToolResultCap(t *testing.T) {
 		subject.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "fixture", Content: payload})
 		messages := subject.conv.Messages()
 		kept := messages[len(messages)-1].Content
-		limit := subject.tools.toolSearchCapBytes()
+		limit := subject.tools.toolResultCapBytes()
 		if limit != 4096 || len(kept) > limit || len(kept) < limit-10 || !utf8.ValidString(kept) || !strings.Contains(kept, "truncated: tool output was") {
 			t.Fatalf("result=%d bytes, registry=%d", len(kept), limit)
 		}
