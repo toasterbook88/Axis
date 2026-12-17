@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -134,8 +133,7 @@ type issuerLease struct {
 	owner      *os.File
 	sealed     atomic.Bool
 	operations leaseOperations
-	clockMu    sync.Mutex
-	latest     time.Time
+	clock      *issuerClock
 	spent      []string // guarded by fileMu, refreshed from disk before each mutation
 }
 
@@ -243,6 +241,9 @@ func OpenIssuer(ctx context.Context, binding IssuerBinding) (*Ledger, error) {
 	if err == nil {
 		lease.ownedSince = time.Now().UTC()
 		err = l.loadIssuer(ctx)
+	}
+	if err == nil {
+		lease.clock, err = clockForGeneration(binding.Generation)
 	}
 	if err != nil {
 		_ = root.Close()
@@ -422,7 +423,8 @@ func validateIssuerImage(entries []*Entry, spent []string) error {
 	for _, e := range entries {
 		if e == nil || strings.HasPrefix(e.ID, operationPrefix) ||
 			(strings.HasPrefix(e.ID, leasePrefix) && !validSpentKey(strings.TrimPrefix(e.ID, leasePrefix))) ||
-			e.CreatedAt.IsZero() || e.LastHeartbeat.Before(e.CreatedAt) || e.LastHeartbeat.IsZero() {
+			e.CreatedAt.IsZero() || e.LastHeartbeat.Before(e.CreatedAt) || e.LastHeartbeat.IsZero() ||
+			(!e.ExpiresAt.IsZero() && !e.ExpiresAt.After(e.LastHeartbeat)) {
 			return errors.New("invalid issuer identity or liveness timestamps")
 		}
 		if !validLeaseID(e.ID) || !seen[leaseFingerprint(e.ID)] || e.VRAMMB != 0 || e.RAMMB > math.MaxInt64-total {

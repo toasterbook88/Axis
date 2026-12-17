@@ -148,7 +148,8 @@ func TestLeasePreparationConsumption(t *testing.T) {
 func TestLeaseDeadlinesDoNotReverse(t *testing.T) {
 	for _, kind := range []string{"prepared", "stale", "expired"} {
 		t.Run(kind, func(t *testing.T) {
-			l := ownIssuer(t, issuerFixture(t))
+			b := issuerFixture(t)
+			l := ownIssuer(t, b)
 			now := time.Now()
 			l.now = func() time.Time { return now }
 			observeIssuer(l)
@@ -189,6 +190,15 @@ func TestLeaseDeadlinesDoNotReverse(t *testing.T) {
 				}
 				now = now.Add(-2 * time.Second)
 			}
+			if err := l.CloseIssuer(ctx); err != nil {
+				t.Fatal(err)
+			}
+			l = ownIssuer(t, b)
+			l.now = func() time.Time { return now }
+			status(kind)
+			if l.Heartbeat(e.ID) == nil {
+				t.Fatal("reopening reversed observed inactivity")
+			}
 		})
 	}
 }
@@ -215,6 +225,15 @@ func TestLeaseUncertainWrite(t *testing.T) {
 
 func TestPreparationBoundsAndReservedIDs(t *testing.T) {
 	l := ownIssuer(t, issuerFixture(t))
+	observeIssuer(l)
+	if _, err := l.Reserve(Entry{ID: "past", Node: "alpha", RAMMB: 128, ExpiresAt: time.Now().Add(-time.Minute)}); err == nil {
+		t.Fatal("granted an expired lease")
+	}
+	large := strings.Repeat("a", maxPreparationBytes)
+	l.SetNodeLimits([]models.NodeFacts{{Name: "alpha", Identity: models.NewNodeIdentity(large, "fixture"), ReservationTargetID: large, Status: models.StatusComplete, CollectedAt: l.now(), Resources: &models.Resources{RAMTotalMB: 8192}}})
+	if _, err := l.PrepareLease(t.Context(), Entry{Node: "alpha", RAMMB: 128}, 0); err == nil {
+		t.Fatal("retained an oversized target")
+	}
 	observeIssuer(l)
 	for _, id := range []string{"..", "a/b", "\xff", " ", operationPrefix + "a", leasePrefix + "b"} {
 		if _, err := l.Reserve(Entry{ID: id, Node: "alpha", RAMMB: 128}); err == nil {

@@ -90,6 +90,36 @@ func TestLeaseObservationOutsideWriterLock(t *testing.T) {
 	}
 }
 
+func TestLeaseRequestRejectsLossyDefaults(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
+			{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		}}, "cache", nil
+	})()
+	server := NewServer(true, "stub", nil)
+	call := func(fields string) {
+		request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triangle_request_lease","arguments":{"node":"fixture","owner_exec_id":"exec","owner_surface":"test",%s}}}`, fields)
+		server.HandleMessage(t.Context(), json.RawMessage(request))
+	}
+	for _, bad := range []string{`"id":null`, `"id":123`, `"id":{}`, `"id":"broken\ud800"`, `"duration_seconds":9223372036854775810`, `"duration_seconds":9223372037`, `"duration_seconds":1.25`, `"description":false`} {
+		call(`"ram_mb":64,` + bad)
+		if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+			t.Fatalf("invalid request wrote a grant: %s", bad)
+		}
+	}
+	call(`"ram_mb":64.5`)
+	if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+		t.Fatal("fractional RAM was rounded")
+	}
+	for _, seconds := range []int{20, 21, 21} {
+		call(fmt.Sprintf(`"ram_mb":64,"duration_seconds":%d`, seconds))
+	}
+	if rows, err := reservation.ReadDiskEntries(); err != nil || len(rows) != 2 {
+		t.Fatalf("duration-aware replay: %d entries, %v", len(rows), err)
+	}
+}
+
 func TestLeaseVRAMJSONNumber(t *testing.T) {
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{

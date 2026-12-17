@@ -149,7 +149,6 @@ func TestIsolatedAliasRecoveryAcrossRestart(t *testing.T) {
 
 func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 	t.Setenv(persist.AxisHomeEnv, t.TempDir())
-	t.Setenv("AXIS_EXECUTION_PARENT_ID", "prior")
 	// Even a valid, bound regular ledger must not leak into this publication.
 	if err := os.WriteFile(reservation.Path(), []byte(`{"entries":[{"id":"other","node":"alpha","target_stable_id":"one","ram_mb":512}]}`), 0600); err != nil {
 		t.Fatal(err)
@@ -178,9 +177,19 @@ func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 	if err := d.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	req := reservation.Entry{ID: "prior", Node: "alpha", RAMMB: 6000, ExpiresAt: time.Now().Add(-time.Hour)}
-	if _, err := d.Ledger().Reserve(req); err != nil {
+	req := reservation.Entry{ID: "prior", Node: "alpha", RAMMB: 6000}
+	p, err := d.Ledger().PrepareLease(t.Context(), req, time.Millisecond)
+	if err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("AXIS_EXECUTION_PARENT_ID", p.LeaseID)
+	prior, err := d.Ledger().GrantLease(t.Context(), p.OperationID, p.LeaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(prior.ExpiresAt))
+	if d.Ledger().Summary().ActiveEntries != 0 {
+		t.Fatal("fixture failed to expire prior grant")
 	}
 	req.ID = "next"
 	if _, err := d.Ledger().Reserve(req); err == nil {
@@ -190,7 +199,7 @@ func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 		d.WaitStopped(t.Context())
 		old := d
 		d = open()
-		if err := old.Ledger().Release("prior"); err == nil {
+		if err := old.Ledger().Release(p.LeaseID); err == nil {
 			t.Fatal("old owner released a recovered charge")
 		}
 		if _, err := d.Ledger().Reserve(reservation.Entry{ID: "early", Node: "alpha", RAMMB: 1}); err == nil {
@@ -216,7 +225,7 @@ func TestIsolatedDaemonOwnsItsGrantsAcrossRecovery(t *testing.T) {
 			t.Fatal("double grant on recovered issuer")
 		}
 	}
-	if err := d.Ledger().Release("prior"); err != nil {
+	if err := d.Ledger().Release(p.LeaseID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Ledger().Reserve(req); err != nil {

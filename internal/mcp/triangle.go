@@ -113,12 +113,6 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 	if err != nil {
 		return mcpproto.NewToolResultError(err.Error()), nil
 	}
-	ramMB, err := req.RequireInt("ram_mb")
-	if err != nil {
-		return mcpproto.NewToolResultError(err.Error()), nil
-	}
-
-	id := req.GetString("id", "")
 	var args map[string]json.RawMessage
 	if err := req.BindArguments(&args); err != nil {
 		return mcpproto.NewToolResultError("invalid lease arguments"), nil
@@ -126,10 +120,22 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 	if v, ok := args["vram_mb"]; ok && !zeroVRAM.Match(v) {
 		return mcpproto.NewToolResultError("ordinary leases require zero VRAM"), nil
 	}
-	durationSeconds := req.GetInt("duration_seconds", 0)
-	description := req.GetString("description", "")
-
-	if durationSeconds <= 0 {
+	// Lossy getters can turn malformed fields into a different anonymous
+	// intent. Decode the values exactly before applying any defaults.
+	var ramMB, durationSeconds int64
+	var id, description string
+	for name, dst := range map[string]any{"id": &id, "description": &description, "ram_mb": &ramMB, "duration_seconds": &durationSeconds} {
+		if v, ok := args[name]; ok && (string(v) == "null" || json.Unmarshal(v, dst) != nil) {
+			return mcpproto.NewToolResultError("invalid lease field: " + name), nil
+		}
+	}
+	if ramMB <= 0 {
+		return mcpproto.NewToolResultError("ram_mb must be a positive integer"), nil
+	}
+	if durationSeconds < 0 || durationSeconds > int64((1<<63-1)/time.Second) {
+		return mcpproto.NewToolResultError("invalid lease duration"), nil
+	}
+	if durationSeconds == 0 {
 		durationSeconds = 120 // Default to 2 minutes
 	}
 
@@ -157,16 +163,12 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 		}
 	}
 
-	if int64(durationSeconds) > int64((1<<63-1)/time.Second) {
-		return mcpproto.NewToolResultError("lease duration too large"), nil
-	}
-
 	entry := reservation.Entry{
 		ID:           id,
 		Node:         node,
 		OwnerExecID:  ownerExecID,
 		OwnerSurface: ownerSurface,
-		RAMMB:        int64(ramMB),
+		RAMMB:        ramMB,
 		Description:  description,
 	}
 

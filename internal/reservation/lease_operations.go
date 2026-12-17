@@ -44,20 +44,46 @@ type leaseOperations struct {
 	pending map[string]*leaseAttempt
 }
 
-// Never unwind an observed deadline within one issuer lifetime. A lookup
-// advances only this in-process clock, never a heartbeat or persisted state.
+// Persist the observed time floor across opening the same generation again
+// in this process. A lookup never changes a heartbeat or any file. Keep
+// the registry bounded without evicting clocks that could still be needed.
+type issuerClock struct {
+	mu     sync.Mutex
+	latest time.Time
+}
+
+var issuerClocks = struct {
+	sync.Mutex
+	byGeneration map[string]*issuerClock
+}{byGeneration: make(map[string]*issuerClock)}
+
+func clockForGeneration(generation string) (*issuerClock, error) {
+	issuerClocks.Lock()
+	defer issuerClocks.Unlock()
+	if clock := issuerClocks.byGeneration[generation]; clock != nil {
+		return clock, nil
+	}
+	const maxStoreGenerations = 65536
+	if len(issuerClocks.byGeneration) >= maxStoreGenerations {
+		return nil, errors.New("reservation: issuer clock registry full")
+	}
+	clock := new(issuerClock)
+	issuerClocks.byGeneration[generation] = clock
+	return clock, nil
+}
+
 func (l *Ledger) leaseTime() (time.Time, bool) {
 	s := l.issuer
 	if s == nil {
 		return l.now(), false
 	}
-	s.clockMu.Lock()
-	defer s.clockMu.Unlock()
+	s.clock.mu.Lock()
+	defer s.clock.mu.Unlock()
 	now := l.now().UTC()
-	if now.Before(s.latest) {
-		return s.latest, true
+	if now.Before(s.clock.latest) {
+		return s.clock.latest, true
 	}
-	s.latest = now
+	s.clock.latest = now
 	return now, false
 }
 
@@ -125,6 +151,9 @@ func (l *Ledger) PrepareLease(ctx context.Context, req Entry, ttl time.Duration)
 		}
 	}
 	req.ID = p.LeaseID
+	if data, err := json.Marshal(req); err != nil || len(data) > maxPreparationBytes {
+		return empty, errors.New("reservation: oversized frozen preparation")
+	}
 	ops.pending[p.OperationID] = &leaseAttempt{request: req, ttl: ttl, prepared: now}
 	return p, nil
 }

@@ -631,6 +631,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			if window.ttl > 0 {
 				req.ExpiresAt = now.Add(window.ttl)
 			}
+			if l.IsIssuer() && !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(now) {
+				return nil, errors.New("reservation: grant expiry must follow admission")
+			}
 		}
 		req.CreatedAt = now
 		if managedAdmission == nil {

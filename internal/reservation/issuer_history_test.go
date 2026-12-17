@@ -34,6 +34,8 @@ func TestIssuerRejectsInvalidHistory(t *testing.T) {
 	prior := issuerHistoryFixture(t, "prior", []string{leaseFingerprint("prior")})
 	key := strings.Repeat("a", 64)
 	for name, data := range map[string]string{
+		"reversed expiry":    strings.Replace(prior, `"last_heartbeat"`, `"expires_at":"2030-01-01T00:00:00Z","last_heartbeat"`, 1),
+		"zero lifetime":      strings.Replace(prior, `"last_heartbeat"`, `"expires_at":"2030-01-02T00:00:00Z","last_heartbeat"`, 1),
 		"v1":                 `{"schema":"axis.isolated-ledger/v1","entries":{"records":[]}}`,
 		"missing":            strings.Replace(empty, `"spent":[],`, "", 1),
 		"null":               issuerHistoryFixture(t, "", nil),
