@@ -123,6 +123,10 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 				unknown.Reason = "issuer_unqualified"
 				return unknown, err
 			}
+			if err := c.confirm(i); err != nil {
+				unknown.Reason = "intent_unavailable"
+				return unknown, err
+			}
 		}
 		got.Polls = unknown.Polls
 		got.Reason = got.State

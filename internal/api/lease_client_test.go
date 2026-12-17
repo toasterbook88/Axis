@@ -70,7 +70,7 @@ func TestLeaseIntentBeforeGrant(t *testing.T) {
 
 func checkFailedIntent(t *testing.T) {
 	t.Helper()
-	for _, stage := range []string{"before-file", "after-rename", "checksum", "write-error"} {
+	for _, stage := range []string{"before-file", "after-rename", "checksum", "checksum-rename", "write-error"} {
 		_, l := replayIssuer(t, replayStore(t))
 		c := trialClient(t, l, "")
 		r := trialTerms()
@@ -96,7 +96,7 @@ func checkFailedIntent(t *testing.T) {
 			if err := writeDurable(path, data); err != nil {
 				return err
 			}
-			if stage == "after-rename" {
+			if stage == "after-rename" || (stage == "checksum-rename" && filepath.Ext(path) == ".sha256") {
 				return fail
 			}
 			return nil
@@ -107,6 +107,9 @@ func checkFailedIntent(t *testing.T) {
 		reopened := trialClient(t, l, c.dir)
 		if _, err := reopened.load(r.ID); err == nil {
 			t.Fatalf("%s: trusted incomplete receipt", stage)
+		}
+		if got, err := reopened.Recover(t.Context(), r.ID, trustedTrial()); err == nil || got.WouldResend || got.Polls != 0 {
+			t.Fatalf("%s: recovered incomplete intent %+v", stage, got)
 		}
 		if _, err := reopened.Start(t.Context(), r); err == nil || len(l.Entries()) != 0 {
 			t.Fatalf("%s: new charge", stage)
@@ -225,6 +228,46 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestLeaseRecoveryDamagedIntent(t *testing.T) {
+	for _, at := range []string{"grant", "status", "record"} {
+		_, l := replayIssuer(t, replayStore(t))
+		c := trialClient(t, l, "")
+		r := trialTerms()
+		damage := func() {
+			if err := os.WriteFile(filepath.Join(c.path(r.ID), "intent.json"), []byte("{}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		post := c.post
+		calls := 0
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			calls++
+			if calls == 2 {
+				if at == "grant" {
+					damage()
+				}
+				return 0, nil
+			}
+			code, body := post(ctx, data)
+			if calls == 3 && at == "status" {
+				damage()
+			}
+			return code, body
+		}
+		c.write = func(path string, data []byte) error {
+			if at == "record" && filepath.Base(path) == "suggestion.json" {
+				damage()
+			}
+			return writeDurable(path, data)
+		}
+		got, err := c.Start(t.Context(), r)
+		_, statErr := os.Stat(filepath.Join(c.path(r.ID), "suggestion.json"))
+		if !errors.Is(err, reservation.ErrReconcile) || got.WouldResend || (at != "record" && !errors.Is(statErr, os.ErrNotExist)) || calls != 3 || len(l.Entries()) != 0 {
+			t.Fatalf("%s: %+v %v calls=%d", at, got, err, calls)
+		}
+	}
 }
 
 func TestLeaseRecoveryDelayedStatus(t *testing.T) {

@@ -65,6 +65,7 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 	// A sync or the final issuer read can outlive the original decision.
 	// Retain its spent slot and record why the suggestion was suppressed.
 	verifyErr := c.verify(ctx, i.Issuer, i.Pair)
+	intentErr := c.confirm(i)
 	err := ctx.Err()
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -74,6 +75,9 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 	case verifyErr != nil:
 		got.Reason = "issuer_unqualified"
 		err = errors.Join(reservation.ErrReconcile, verifyErr)
+	case intentErr != nil:
+		got.Reason = "intent_unavailable"
+		err = intentErr
 	case !w.open():
 		got.Reason = "deadline"
 		err = reservation.ErrReconcile

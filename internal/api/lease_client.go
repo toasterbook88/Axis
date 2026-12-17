@@ -122,7 +122,7 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 		return LeaseObservation{}, err
 	}
 	window := leaseWindow{until: i.Started.Add(admissionLimit)}
-	if !window.open() || c.ledger.IssuerFingerprint() != i.Issuer {
+	if c.confirm(i) != nil || !window.open() {
 		return LeaseObservation{}, reservation.ErrReconcile
 	}
 	// Admission can wait for a writer after delivery. Bound that wait by

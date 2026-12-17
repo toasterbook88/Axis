@@ -75,7 +75,10 @@ The trial client needs a dedicated, persistent, owner-only journal directory
 and one stable caller reference per intent. Keep that directory across
 restarts. A claim is permanent even if preparation fails. The client writes
 the request, store fingerprint, both handles and timing evidence before
-the initial grant. A failed write stops the grant. Never clear a claim or
+the initial grant. A failed write stops the grant. Even a visible checksum
+is insufficient without the readiness marker created after both files sync.
+Recovery rechecks the entire intent before reporting a suggestion.
+Never clear a claim or
 create a replacement to work around a missing reply.
 
 After an ambiguous grant the client asks for the original pair's status.

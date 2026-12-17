@@ -106,13 +106,23 @@ func (c *LocalLeaseClient) save(i leaseIntent) error {
 	}
 	// Publish the checksum only after the intent itself is durable.
 	digest := sha256.Sum256(data)
-	return c.write(filepath.Join(dir, "intent.sha256"), digest[:])
+	if err := c.write(filepath.Join(dir, "intent.sha256"), digest[:]); err != nil {
+		return err
+	}
+	// A checksum can be visible even when its parent sync failed. Only
+	// create this marker after both files have crossed the durable barrier.
+	ready := filepath.Join(dir, "ready")
+	if err := os.Mkdir(ready, persist.PrivateDirMode); err != nil {
+		return err
+	}
+	return persist.SyncParentStrict(ready)
 }
 
 func (c *LocalLeaseClient) load(ref string) (leaseIntent, error) {
 	dir := c.path(ref)
 	path, sum := filepath.Join(dir, "intent.json"), filepath.Join(dir, "intent.sha256")
-	if !privatePath(c.dir, true) || !privatePath(dir, true) || !privatePath(path, false) || !privatePath(sum, false) {
+	if !privatePath(c.dir, true) || !privatePath(dir, true) || !privatePath(filepath.Join(dir, "ready"), true) ||
+		!privatePath(path, false) || !privatePath(sum, false) {
 		return leaseIntent{}, reservation.ErrReconcile
 	}
 	data, err := os.ReadFile(path)
@@ -127,4 +137,14 @@ func (c *LocalLeaseClient) load(ref string) (leaseIntent, error) {
 		return leaseIntent{}, reservation.ErrReconcile
 	}
 	return i, nil
+}
+
+// Re-read under the decision lock before spending or surfacing a suggestion.
+// The initial grant also calls this after saving, before first delivery.
+func (c *LocalLeaseClient) confirm(i leaseIntent) error {
+	disk, err := c.load(i.Terms.ID)
+	if err != nil || disk.Terms != i.Terms || disk.Issuer != i.Issuer || disk.Pair != i.Pair || !disk.Started.Equal(i.Started) {
+		return reservation.ErrReconcile
+	}
+	return nil
 }
