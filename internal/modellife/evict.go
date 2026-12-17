@@ -35,7 +35,7 @@ type EvictResult struct {
 
 // ParseEvictOutput reads the evict script marker. A bare marker is not success.
 func ParseEvictOutput(out string) (EvictResult, error) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, EvictMarkerOk+":") {
 			continue

@@ -140,8 +140,8 @@ func (l *consoleLauncher) submit(parent context.Context) console.SubmitFunc {
 		if prompt == "?" {
 			return l.runSlash(turn, "/help", b)
 		}
-		if strings.HasPrefix(prompt, "!") {
-			return l.runShell(parent, turn, strings.TrimPrefix(prompt, "!"), b)
+		if after, found := strings.CutPrefix(prompt, "!"); found {
+			return l.runShell(parent, turn, after, b)
 		}
 
 		ctx, cancel := context.WithTimeout(parent, l.timeout)
@@ -695,8 +695,8 @@ func toolEvidenceBadge(source, pubID string) string {
 
 func splitSafetyWhy(desc string) (why, argv string) {
 	const prefix = "safety why: "
-	if strings.HasPrefix(desc, prefix) {
-		rest := strings.TrimPrefix(desc, prefix)
+	if after, ok := strings.CutPrefix(desc, prefix); ok {
+		rest := after
 		line, tail, found := strings.Cut(rest, "\n")
 		if !found {
 			return strings.TrimSpace(line), ""
@@ -771,10 +771,7 @@ func consoleConfirmWithTimeout(ctx context.Context, send func(tea.Msg), now func
 		}
 
 		entry := console.NewApprovalEntry(now(), toolName, "", safetyScore, reason, decision)
-		entry.Elapsed = now().Sub(opened)
-		if entry.Elapsed < 0 {
-			entry.Elapsed = 0
-		}
+		entry.Elapsed = max(now().Sub(opened), 0)
 		send(console.EntryMsg{Entry: entry})
 
 		return result
@@ -927,7 +924,7 @@ func loadConsoleHistory(path string, max int) []string {
 		return nil
 	}
 	var out []string
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

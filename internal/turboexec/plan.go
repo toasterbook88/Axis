@@ -2,6 +2,7 @@ package turboexec
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -62,8 +63,8 @@ func Prepare(node models.NodeFacts, reqs models.TaskRequirements, command string
 }
 
 func runtimeCommand(command string) string {
-	fields := strings.Fields(command)
-	for _, field := range fields {
+	fields := strings.FieldsSeq(command)
+	for field := range fields {
 		if strings.Contains(field, "=") && !strings.HasPrefix(field, "-") {
 			continue
 		}
@@ -85,12 +86,7 @@ func hasCapability(node models.NodeFacts, capability string) bool {
 	if node.TurboQuant == nil {
 		return false
 	}
-	for _, cap := range node.TurboQuant.Capabilities {
-		if cap == capability {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(node.TurboQuant.Capabilities, capability)
 }
 
 func SupportsFlagInjection(node models.NodeFacts) bool {
@@ -115,10 +111,5 @@ func hasBackend(node models.NodeFacts, backend string) bool {
 	if node.TurboQuant == nil {
 		return false
 	}
-	for _, candidate := range node.TurboQuant.Backends {
-		if candidate == backend {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(node.TurboQuant.Backends, backend)
 }

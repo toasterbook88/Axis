@@ -69,7 +69,7 @@ func AuditNetwork(ctx context.Context) (NetworkAudit, error) {
 }
 func parseNetworkListeners(b []byte) ([]NetworkListener, error) {
 	listeners := []NetworkListener{}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
 		if line == "" {
 			continue
 		}
@@ -136,11 +136,12 @@ print(json.dumps({"hostname":socket.gethostname(),"rows":rows}))
 
 func networkQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func networkPeerArgs(p NetworkPlan, alias string) []string {
-	command := "python3 -c " + networkQuote(networkPeerProgram) + " " + strconv.Itoa(p.Port) + " " + strconv.Itoa(p.ControlPort)
+	var command strings.Builder
+	command.WriteString("python3 -c " + networkQuote(networkPeerProgram) + " " + strconv.Itoa(p.Port) + " " + strconv.Itoa(p.ControlPort))
 	for _, target := range p.Targets {
-		command += " " + networkQuote(target)
+		command.WriteString(" " + networkQuote(target))
 	}
-	return []string{"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=3", "-oConnectionAttempts=1", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oRequestTTY=no", "--", alias, command}
+	return []string{"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=3", "-oConnectionAttempts=1", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oRequestTTY=no", "--", alias, command.String()}
 }
 func networkSameHost(a, b string) bool {
 	a = strings.ToLower(strings.TrimSuffix(a, "."))
@@ -247,9 +248,7 @@ func probeNetworkPlan(ctx context.Context, p NetworkPlan, d networkProbeDeps) (N
 	peerRows := make([][]NetworkPeerObservation, len(p.Peers))
 	var wg sync.WaitGroup
 	for i, alias := range p.Peers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			b, err := d.command(ctx, "ssh", networkPeerArgs(p, alias)...)
 			var rows []NetworkPeerObservation
 			if err == nil {
@@ -261,19 +260,17 @@ func probeNetworkPlan(ctx context.Context, p NetworkPlan, d networkProbeDeps) (N
 				}
 			}
 			peerRows[i] = rows
-		}()
+		})
 	}
 	for i, u := range p.HealthURLs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			status, err := d.health(ctx, u)
 			r := NetworkHealthObservation{URL: u, Status: status}
 			if err != nil {
 				r.Error = "health request failed"
 			}
 			obs.Health[i] = r
-		}()
+		})
 	}
 	obs.Local = true
 	families := map[string]bool{}

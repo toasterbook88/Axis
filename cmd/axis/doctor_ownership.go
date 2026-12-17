@@ -152,8 +152,8 @@ func splitCmdline(raw []byte) []string {
 // while the running image is orphaned.
 func splitDeletedExe(target string) (path string, deleted bool) {
 	const marker = " (deleted)"
-	if strings.HasSuffix(target, marker) {
-		return strings.TrimSuffix(target, marker), true
+	if before, ok := strings.CutSuffix(target, marker); ok {
+		return before, true
 	}
 	return target, false
 }

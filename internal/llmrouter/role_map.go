@@ -24,8 +24,8 @@ func RoleFromTaskDescription(desc string) string {
 
 	// Explicit role= / role: / --role — slice lower only (byte-safe after ToLower).
 	for _, prefix := range []string{"role=", "role:", "--role "} {
-		if i := strings.Index(lower, prefix); i >= 0 {
-			rest := strings.TrimSpace(lower[i+len(prefix):])
+		if _, after, ok := strings.Cut(lower, prefix); ok {
+			rest := strings.TrimSpace(after)
 			fields := strings.Fields(rest)
 			if len(fields) > 0 {
 				return strings.Trim(fields[0], `",'`)

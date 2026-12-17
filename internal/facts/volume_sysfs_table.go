@@ -13,7 +13,7 @@ const sysfsBlockTableCmd = `for d in /sys/class/block/*; do [ -d "$d/queue" ] ||
 // collected from /sys/class/block without statting remote mounts.
 func ParseSysfsBlockTable(table string) map[string]models.Volume {
 	out := make(map[string]models.Volume)
-	for _, line := range strings.Split(table, "\n") {
+	for line := range strings.SplitSeq(table, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
 			continue

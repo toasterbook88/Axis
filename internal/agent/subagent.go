@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -273,9 +274,9 @@ type subAgentTarget struct {
 // written before the child ran.
 func subAgentReceipt(spawnID, taskID string, async bool, t subAgentTarget, scope ToolScope, depth, maxTurns int, outcome *RunOutcome) string {
 	var b strings.Builder
-	b.WriteString("sub-agent " + spawnID + " ")
+	fmt.Fprintf(&b, "sub-agent %s ", spawnID)
 	if async {
-		b.WriteString(taskID + " async")
+		fmt.Fprintf(&b, "%s async", taskID)
 	} else {
 		b.WriteString("sync")
 	}
@@ -619,8 +620,7 @@ func (a *Agent) buildChildAgent(spec childSpec) *Agent {
 // conversation that has non-tool-call text content.
 func finalAssistantText(conv *chat.Conversation) string {
 	msgs := conv.Messages()
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
+	for _, m := range slices.Backward(msgs) {
 		if m.Role == chat.RoleAssistant && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "" {
 			return m.Content
 		}

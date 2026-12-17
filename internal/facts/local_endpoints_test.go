@@ -331,7 +331,7 @@ func TestDiscoverLocalEndpointsDemotesOllamaMirror(t *testing.T) {
 
 func TestLocalEndpointSweepCapsModelsPerEndpoint(t *testing.T) {
 	var ids []string
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		ids = append(ids, fmt.Sprintf(`{"id":"m%03d"}`, i))
 	}
 	got, _ := epSweep{

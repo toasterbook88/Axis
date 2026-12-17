@@ -3,6 +3,7 @@ package facts
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -227,10 +228,5 @@ func mergeCapabilities(base []string, extra []string) []string {
 }
 
 func containsCapability(caps []string, want string) bool {
-	for _, cap := range caps {
-		if cap == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(caps, want)
 }

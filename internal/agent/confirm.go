@@ -44,8 +44,8 @@ func DefaultConfirm(r io.Reader, w io.Writer) ConfirmFunc {
 		}
 		fmt.Fprintf(w, "  Details:\n")
 		// Indent the description lines
-		lines := strings.Split(description, "\n")
-		for _, l := range lines {
+		lines := strings.SplitSeq(description, "\n")
+		for l := range lines {
 			fmt.Fprintf(w, "    %s\n", l)
 		}
 		fmt.Fprintf(w, "\n  %s (%s/%s/%s/%s): ",

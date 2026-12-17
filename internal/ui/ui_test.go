@@ -60,7 +60,7 @@ func TestStatusIcon(t *testing.T) {
 
 func TestColorFunctions(t *testing.T) {
 	// These should return non-empty strings.
-	for name, fn := range map[string]func(...interface{}) string{
+	for name, fn := range map[string]func(...any) string{
 		"Bold":   Bold,
 		"Green":  Green,
 		"Yellow": Yellow,

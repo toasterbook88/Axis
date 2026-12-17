@@ -641,13 +641,7 @@ func slashContext(session *agentREPLSession, _ []string) (bool, bool, error) {
 	}
 
 	barWidth := 20
-	filled := int(pct * float64(barWidth))
-	if filled > barWidth {
-		filled = barWidth
-	}
-	if filled < 0 {
-		filled = 0
-	}
+	filled := max(min(int(pct*float64(barWidth)), barWidth), 0)
 
 	barStr := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
 

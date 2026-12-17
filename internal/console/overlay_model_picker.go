@@ -114,10 +114,7 @@ func clipRunes(s string, n int) string {
 // disabled entries, and a bounded scroll window for long catalogs.
 func (o *ModelPickerOverlay) Render(width int) []Line {
 	width = effectiveWidth(width)
-	boxWidth := width - 2
-	if boxWidth < 30 {
-		boxWidth = 30
-	}
+	boxWidth := max(width-2, 30)
 
 	var lines []Line
 
@@ -133,25 +130,17 @@ func (o *ModelPickerOverlay) Render(width int) []Line {
 	}
 	lines = append(lines, Line{Text: titlePrefix, Style: StyleAccent})
 
-	avail := boxWidth - 6 // "│ " + two-cell cursor column + padding
-	if avail < 10 {
-		avail = 10
-	}
+	// "│ " + two-cell cursor column + padding
+	avail := max(boxWidth-6, 10)
 
-	start := o.cursor - 5
-	if start < 0 {
-		start = 0
-	}
+	start := max(o.cursor-5, 0)
 	if maxStart := len(o.items) - pickerWindowRows; start > maxStart {
 		start = maxStart
 	}
 	if start < 0 {
 		start = 0
 	}
-	end := start + pickerWindowRows
-	if end > len(o.items) {
-		end = len(o.items)
-	}
+	end := min(start+pickerWindowRows, len(o.items))
 
 	if start > 0 {
 		lines = append(lines, Line{Text: fmt.Sprintf("│   … %d above", start), Style: StyleMuted})

@@ -65,9 +65,9 @@ func TestAwaitInstance_ImmediateReady(t *testing.T) {
 }
 
 func TestAwaitInstance_RetriesUntilReady(t *testing.T) {
-	var attempts int32
+	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count := atomic.AddInt32(&attempts, 1)
+		count := attempts.Add(1)
 		if count < 3 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"status":"loading model"}`))
@@ -102,8 +102,8 @@ func TestAwaitInstance_RetriesUntilReady(t *testing.T) {
 	if receipt.Disposition != "ready" {
 		t.Fatalf("disposition = %q, want ready", receipt.Disposition)
 	}
-	if atomic.LoadInt32(&attempts) < 3 {
-		t.Fatalf("attempts = %d, want >= 3", atomic.LoadInt32(&attempts))
+	if attempts.Load() < 3 {
+		t.Fatalf("attempts = %d, want >= 3", attempts.Load())
 	}
 }
 

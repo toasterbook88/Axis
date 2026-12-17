@@ -679,16 +679,12 @@ func (e *SSHExecutor) ForwardLocal(ctx context.Context, localPort, remotePort in
 	var wg sync.WaitGroup
 	var acceptWg sync.WaitGroup
 
-	acceptWg.Add(1)
-	go func() {
-		defer acceptWg.Done()
+	acceptWg.Go(func() {
 		<-ctx.Done()
 		_ = listener.Close()
-	}()
+	})
 
-	acceptWg.Add(1)
-	go func() {
-		defer acceptWg.Done()
+	acceptWg.Go(func() {
 		defer listener.Close()
 		for {
 			localConn, err := listener.Accept()
@@ -701,13 +697,11 @@ func (e *SSHExecutor) ForwardLocal(ctx context.Context, localPort, remotePort in
 				}
 			}
 
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				e.handleForwardConnection(ctx, localConn, remotePort)
-			}()
+			})
 		}
-	}()
+	})
 
 	closeFn := func() {
 		cancel()
@@ -877,7 +871,7 @@ func (e *SSHExecutor) resolveSSHConfigForHost(ctx context.Context, host string) 
 func parseSSHConfigDump(output string) resolvedSSHConfig {
 	var resolved resolvedSSHConfig
 
-	for _, rawLine := range strings.Split(output, "\n") {
+	for rawLine := range strings.SplitSeq(output, "\n") {
 		fields := strings.Fields(strings.TrimSpace(rawLine))
 		if len(fields) < 2 {
 			continue
@@ -991,7 +985,7 @@ func uniqueNonEmptyPaths(paths []string) []string {
 
 func appendAlgorithmValues(existing []string, values ...string) []string {
 	for _, value := range values {
-		for _, part := range strings.Split(value, ",") {
+		for part := range strings.SplitSeq(value, ",") {
 			part = strings.TrimSpace(part)
 			if part == "" {
 				continue

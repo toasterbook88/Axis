@@ -777,7 +777,7 @@ func TestConsoleFleetThrottleOnFailure(t *testing.T) {
 	}
 
 	// Call 10 times in a tight loop
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		res := fleetFn()
 		if res != "unknown" {
 			t.Fatalf("call %d returned %q, want 'unknown'", i, res)
@@ -1189,7 +1189,7 @@ func TestLoadConsoleHistory(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "history.jsonl")
 	var buf bytes.Buffer
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		entry, _ := json.Marshal(struct {
 			Ts   string `json:"ts"`
 			Text string `json:"text"`
@@ -1272,7 +1272,7 @@ func TestTrimConsoleHistory(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "history.jsonl")
 	var buf bytes.Buffer
-	for i := 0; i < 700; i++ {
+	for i := range 700 {
 		entry, _ := json.Marshal(struct {
 			Ts   string `json:"ts"`
 			Text string `json:"text"`
@@ -1311,7 +1311,7 @@ func TestAppendConsoleHistoryConcurrent(t *testing.T) {
 	path := filepath.Join(dir, "history.jsonl")
 
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

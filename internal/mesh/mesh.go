@@ -180,25 +180,19 @@ func (m *Mesh) Start(ctx context.Context) error {
 	ctx, m.cancel = context.WithCancel(ctx)
 
 	// Listener goroutine
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		m.listenLoop(ctx)
-	}()
+	})
 
 	// Gossip broadcaster
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		m.gossipLoop(ctx)
-	}()
+	})
 
 	// Failure detector
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		m.failureDetectorLoop(ctx)
-	}()
+	})
 
 	m.logger.Info("mesh started",
 		"listen", m.cfg.ListenAddr,

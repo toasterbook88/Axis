@@ -49,10 +49,7 @@ func TestUpdateCursorNavigation(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		next, _ := UpdateWithRefresh(m, keyMsg("j"))
 		m = next.(Model)
-		want := i
-		if want > 2 {
-			want = 2
-		}
+		want := min(i, 2)
 		if m.cursor != want {
 			t.Fatalf("after %d j presses: cursor = %d, want %d", i, m.cursor, want)
 		}
@@ -62,10 +59,7 @@ func TestUpdateCursorNavigation(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		next, _ := UpdateWithRefresh(m, keyMsg("k"))
 		m = next.(Model)
-		want := 2 - i
-		if want < 0 {
-			want = 0
-		}
+		want := max(2-i, 0)
 		if m.cursor != want {
 			t.Fatalf("after %d k presses: cursor = %d, want %d", i, m.cursor, want)
 		}
@@ -103,10 +97,7 @@ func TestUpdateTabSwitching(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		next, _ := UpdateWithRefresh(m, keyMsg("l"))
 		m = next.(Model)
-		want := i
-		if want > 3 {
-			want = 3
-		}
+		want := min(i, 3)
 		if m.activeTab != want {
 			t.Fatalf("after %d l presses: activeTab = %d, want %d", i, m.activeTab, want)
 		}
@@ -116,10 +107,7 @@ func TestUpdateTabSwitching(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		next, _ := UpdateWithRefresh(m, keyMsg("h"))
 		m = next.(Model)
-		want := 3 - i
-		if want < 0 {
-			want = 0
-		}
+		want := max(3-i, 0)
 		if m.activeTab != want {
 			t.Fatalf("after %d h presses: activeTab = %d, want %d", i, m.activeTab, want)
 		}

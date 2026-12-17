@@ -94,11 +94,11 @@ func (nilObserve) FactsJSON() ([]byte, error) {
 	return []byte(`{"ok":true,"note":"local facts unavailable without snapshot","surface":"a2a-task"}`), nil
 }
 func (nilObserve) PlaceJSON(description string) ([]byte, error) {
-	return []byte(fmt.Sprintf(`{"ok":true,"note":"placement advisory unavailable without snapshot","description":%q,"surface":"a2a-task"}`, description)), nil
+	return fmt.Appendf(nil, `{"ok":true,"note":"placement advisory unavailable without snapshot","description":%q,"surface":"a2a-task"}`, description), nil
 }
 func (nilObserve) ReservationsJSON() ([]byte, error) {
 	return []byte(`{"ok":true,"reservations":[],"note":"ledger unavailable","surface":"a2a-task"}`), nil
 }
 func (nilObserve) WorkspaceReadJSON(query string) ([]byte, error) {
-	return []byte(fmt.Sprintf(`{"ok":true,"note":"workspace-read observe facade (no shell)","query":%q,"surface":"a2a-task"}`, query)), nil
+	return fmt.Appendf(nil, `{"ok":true,"note":"workspace-read observe facade (no shell)","query":%q,"surface":"a2a-task"}`, query), nil
 }

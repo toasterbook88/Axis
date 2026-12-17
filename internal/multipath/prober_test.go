@@ -275,7 +275,7 @@ func TestProbeReportsFailures(t *testing.T) {
 
 func TestSuccessfulPathCacheIsBounded(t *testing.T) {
 	resetSuccessfulPaths(t)
-	for i := 0; i < maxSuccessCacheSize+20; i++ {
+	for i := range maxSuccessCacheSize + 20 {
 		storeSuccessfulPath("key-"+strconv.Itoa(i), "192.0.2.1")
 	}
 	successfulPaths.Lock()

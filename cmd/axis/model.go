@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1003,13 +1004,7 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 			continue
 		}
 		if gpuIndex >= 0 {
-			matchesGPU := false
-			for _, g := range inst.GPUIndices {
-				if g == gpuIndex {
-					matchesGPU = true
-					break
-				}
-			}
+			matchesGPU := slices.Contains(inst.GPUIndices, gpuIndex)
 			if !matchesGPU {
 				continue
 			}
@@ -1506,7 +1501,7 @@ func (liveModelRunner) Stop(ctx context.Context, node models.NodeFacts, cfgNode 
 func (liveModelRunner) Probe(ctx context.Context, node models.NodeFacts, cfgNode *config.NodeConfig, port int) error {
 	script := shellProbe(port)
 	var last error
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		if err := runOnNode(ctx, node, cfgNode, script); err == nil {
 			return nil
 		} else {
@@ -1591,7 +1586,7 @@ func shellQuery(port int, req modellife.QueryRequest) (string, error) {
 		"role":    "user",
 		"content": req.Prompt,
 	})
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"model":    req.Model,
 		"messages": messages,
 		"stream":   false,
@@ -1751,7 +1746,7 @@ func shellLlamaServerSample(port int, deviceIndex *int) string {
 }
 
 func parseLlamaServerSample(out string) (ram int64, ramOK bool, vram int64, vramOK bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, llamaSampleRAMPrefix):
@@ -1963,7 +1958,7 @@ func mlxImportObserved(ctx context.Context, node models.NodeFacts, cfgNode *conf
 func probeMLXServer(ctx context.Context, node models.NodeFacts, cfgNode *config.NodeConfig, port int) error {
 	script := shellMLXProbe(port)
 	var last error
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		if _, err := runNodeScript(ctx, node, cfgNode, script); err == nil {
 			return nil
 		} else {

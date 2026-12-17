@@ -13,7 +13,7 @@ func TestTruncateOldestToolResult(t *testing.T) {
 	c.Append(Message{Role: RoleSystem, Content: "s"})
 	c.Append(Message{Role: RoleTool, ToolCallID: "a", Content: long})
 	c.Append(Message{Role: RoleTool, ToolCallID: "b", Content: long})
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		c.Append(Message{Role: RoleTool, ToolCallID: "new", Content: long})
 	}
 

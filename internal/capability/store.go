@@ -496,7 +496,7 @@ func (s *Store) checkTransitions(want []Transition) string {
 		return fmt.Sprintf("%s cannot be read: %v", transitionsFile, err)
 	}
 	var got []Transition
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if line == "" {
 			continue
 		}

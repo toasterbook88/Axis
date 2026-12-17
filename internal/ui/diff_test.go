@@ -49,7 +49,7 @@ func TestFormatDiff(t *testing.T) {
 func TestDiffTruncate(t *testing.T) {
 	var oldLines []string
 	var newLines []string
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		oldLines = append(oldLines, "line")
 		newLines = append(newLines, "line")
 	}

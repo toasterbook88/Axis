@@ -380,10 +380,8 @@ func ParseTLSCertFingerprint(raw string) ([32]byte, error) {
 	}
 	if strings.Contains(s, ":") {
 		parts := strings.Split(s, ":")
-		for _, p := range parts {
-			if p == "" {
-				return zero, fmt.Errorf("tls_cert_fingerprint has malformed colon separators")
-			}
+		if slices.Contains(parts, "") {
+			return zero, fmt.Errorf("tls_cert_fingerprint has malformed colon separators")
 		}
 		s = strings.Join(parts, "")
 	}

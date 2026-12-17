@@ -32,7 +32,7 @@ func localBatteryDarwin(ctx context.Context) (int, bool) {
 }
 
 func parsePmsetBattery(out string) (int, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if idx := strings.Index(line, "%"); idx > 0 {
 			// Walk backward to find the number before %
 			start := idx - 1
@@ -51,7 +51,7 @@ func parsePmsetBattery(out string) (int, bool) {
 }
 
 func parsePmsetPowerSource(out string) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		lower := strings.ToLower(line)
 		if strings.Contains(lower, "ac power") {
 			return "ac"
@@ -128,7 +128,7 @@ func localThermalDarwin(ctx context.Context) string {
 // pmset -g therm outputs a CPU_Speed_Limit line (100 = nominal, < 100 = throttled).
 
 func parsePmsetThermal(out string) string {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.Contains(line, "CPU_Speed_Limit") {
 			fields := strings.Fields(line)
 			if len(fields) >= 3 {
@@ -256,10 +256,10 @@ func darwinThermalZones(ctx context.Context) []models.ThermalZone {
 }
 
 func parseCPUThermalLimit(out string) int {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.Contains(line, "CPU_Speed_Limit") {
-			fields := strings.Fields(line)
-			for _, f := range fields {
+			fields := strings.FieldsSeq(line)
+			for f := range fields {
 				if n, err := strconv.Atoi(f); err == nil {
 					return n
 				}

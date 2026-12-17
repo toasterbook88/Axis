@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,9 +55,9 @@ func TestParallelToolDispatchRunsConcurrently(t *testing.T) {
 	// in-flight is deterministic (no sleep/timing flake). Also CAS the max
 	// counter — a plain Load/Store can overwrite a higher value under race.
 	const n = 3
-	var inFlight int32
+	var inFlight atomic.Int32
 	var maxInFlight int32
-	var arrived int32
+	var arrived atomic.Int32
 	release := make(chan struct{})
 
 	a := New(Config{
@@ -79,23 +80,23 @@ func TestParallelToolDispatchRunsConcurrently(t *testing.T) {
 		"A test tool that barriers until all peers have started.",
 		json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
-			cur := atomic.AddInt32(&inFlight, 1)
+			cur := inFlight.Add(1)
 			for {
 				old := atomic.LoadInt32(&maxInFlight)
 				if cur <= old || atomic.CompareAndSwapInt32(&maxInFlight, old, cur) {
 					break
 				}
 			}
-			if atomic.AddInt32(&arrived, 1) == n {
+			if arrived.Add(1) == n {
 				close(release)
 			}
 			select {
 			case <-release:
 			case <-ctx.Done():
-				atomic.AddInt32(&inFlight, -1)
+				inFlight.Add(-1)
 				return "", ctx.Err()
 			}
-			atomic.AddInt32(&inFlight, -1)
+			inFlight.Add(-1)
 			return "ok", nil
 		},
 	)
@@ -106,7 +107,7 @@ func TestParallelToolDispatchRunsConcurrently(t *testing.T) {
 	if maxInFlight < 2 {
 		t.Fatalf("expected at least 2 concurrent tool executions, max in-flight was %d", maxInFlight)
 	}
-	if got := atomic.LoadInt32(&arrived); got != n {
+	if got := arrived.Load(); got != n {
 		t.Fatalf("expected %d tools to arrive at barrier, got %d", n, got)
 	}
 	// Results must be appended in original tool-call order.
@@ -222,7 +223,7 @@ func TestCompactContextSummarizesOldTurns(t *testing.T) {
 	// Pre-populate the conversation with large tool-result messages that exceed
 	// the budget, leaving the system prompt + recent context protected.
 	big := strings.Repeat("tool output content ", 40) // ~760 chars per message
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "do thing " + string(rune('a'+i))})
 		a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "ok"})
 		a.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "c", Content: big})
@@ -255,13 +256,7 @@ func TestCompactContextSummarizesOldTurns(t *testing.T) {
 		t.Fatalf("compacted summary message (user role) not found in conversation")
 	}
 	// A summarization backend call must have been made (nil tools).
-	sawSummarizeCall := false
-	for _, n := range bk.toolsSeen {
-		if n == 0 {
-			sawSummarizeCall = true
-			break
-		}
-	}
+	sawSummarizeCall := slices.Contains(bk.toolsSeen, 0)
 	if !sawSummarizeCall {
 		t.Fatalf("expected a summarization call (nil tools), toolsSeen=%v", bk.toolsSeen)
 	}
@@ -307,7 +302,7 @@ func TestCompactContextKeepsUserMessageOnWire(t *testing.T) {
 	a.conv.Append(chat.Message{Role: chat.RoleSystem, Content: "sys prompt"})
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "initial query"})
 	big := strings.Repeat("tool output content ", 40) // ~760 chars per message
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		a.conv.Append(chat.Message{Role: chat.RoleAssistant, Content: "ok"})
 		a.conv.Append(chat.Message{Role: chat.RoleTool, ToolCallID: "c", Content: big})
 	}

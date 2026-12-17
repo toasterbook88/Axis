@@ -189,10 +189,7 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 	finalNodes := orderedNodes(discovered)
 	mu.Unlock()
 	if result.Freshness != nil {
-		additive := len(finalNodes) - seededCount
-		if additive < 0 {
-			additive = 0
-		}
+		additive := max(len(finalNodes)-seededCount, 0)
 		result.Freshness.BeaconNodeCount = additive
 	}
 

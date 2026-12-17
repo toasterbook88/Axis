@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"unicode"
@@ -226,7 +227,7 @@ func (r *ToolRegistry) execToolSearchSelect(rawList string, maxResults, page int
 	var truncated []string
 	seen := make(map[string]bool)
 
-	for _, part := range strings.Split(rawList, ",") {
+	for part := range strings.SplitSeq(rawList, ",") {
 		req := stripMatchingQuotes(strings.TrimSpace(part))
 		if req == "" {
 			continue
@@ -624,9 +625,7 @@ func trySplitToolSchemaProperties(entry ToolCatalogEntry, server string, page in
 
 	marshalBatch := func(batchKeys []string, p, total int) (string, bool) {
 		cloned := make(map[string]any, len(rawSchema))
-		for k, v := range rawSchema {
-			cloned[k] = v
-		}
+		maps.Copy(cloned, rawSchema)
 		batchProps := make(map[string]any, len(batchKeys))
 		batchSet := make(map[string]bool, len(batchKeys))
 		for _, k := range batchKeys {
@@ -757,7 +756,7 @@ func stripMatchingQuotes(s string) string {
 }
 
 func tokenizeToolSearchQuery(query string) (required, terms []string) {
-	for _, tok := range strings.Fields(strings.ToLower(query)) {
+	for tok := range strings.FieldsSeq(strings.ToLower(query)) {
 		req := strings.HasPrefix(tok, "+")
 		if req {
 			tok = tok[1:]

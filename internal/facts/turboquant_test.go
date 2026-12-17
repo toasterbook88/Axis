@@ -3,6 +3,7 @@ package facts
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,10 +154,5 @@ func TestInferTurboQuantSupport_None(t *testing.T) {
 }
 
 func containsProbeCapability(caps []string, want string) bool {
-	for _, cap := range caps {
-		if cap == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(caps, want)
 }

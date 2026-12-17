@@ -656,7 +656,7 @@ func TestToolGrepSearchLimitsMatches(t *testing.T) {
 	r := NewToolRegistry(tc)
 
 	// Create enough files to exceed the 50 match limit with a single line each.
-	for i := 0; i < 55; i++ {
+	for i := range 55 {
 		name := filepath.Join(tmpDir, fmt.Sprintf("file%03d.txt", i))
 		if err := os.WriteFile(name, []byte("match token\n"), 0644); err != nil {
 			t.Fatalf("failed to write test file: %v", err)
@@ -971,7 +971,7 @@ func TestToolRecursiveReadToolsConfineSymlinksAndHiddenEntries(t *testing.T) {
 
 func TestToolGrepSearchCapsRequestedMatches(t *testing.T) {
 	tmpDir := t.TempDir()
-	for i := 0; i < 205; i++ {
+	for i := range 205 {
 		name := filepath.Join(tmpDir, fmt.Sprintf("match-%03d.txt", i))
 		if err := os.WriteFile(name, []byte("cap-token\n"), 0644); err != nil {
 			t.Fatalf("write match file: %v", err)
@@ -1699,7 +1699,7 @@ func TestAgentModelConcurrentAccess(t *testing.T) {
 	// statusline footer: must be race-free under -race.
 	go func() {
 		defer close(done)
-		for i := 0; i < 2000; i++ {
+		for i := range 2000 {
 			a.SetBackend(a.Backend(), BackendLocal, 0, fmt.Sprintf("model-%d", i%7))
 		}
 	}()

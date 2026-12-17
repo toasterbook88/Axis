@@ -91,7 +91,7 @@ func TestEmbeddedTranscriptLinesCarryBars(t *testing.T) {
 
 func TestEmbeddedLineScroll(t *testing.T) {
 	m := embeddedModel(t, 60, 6)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), "n")})
 	}
 	m = feed(t, m, tea.KeyMsg{Type: tea.KeyShiftUp}, tea.KeyMsg{Type: tea.KeyShiftUp})
@@ -129,13 +129,13 @@ func TestEmbeddedFrameShorterThanLiveRegion(t *testing.T) {
 // read; the "below" count grows instead.
 func TestEmbeddedScrollStaysAnchoredWhileOutputArrives(t *testing.T) {
 	m := embeddedModel(t, 60, 8)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), fmt.Sprintf("old-%02d", i))})
 	}
 	m = feed(t, m, tea.KeyMsg{Type: tea.KeyPgUp}, tea.KeyMsg{Type: tea.KeyPgUp})
 	before := m.View()
 	beforeScroll := m.log.scroll
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		m = feed(t, m, EntryMsg{Entry: NewNoticeEntry(m.now(), fmt.Sprintf("new-%02d", i))})
 	}
 	after := m.View()
@@ -160,7 +160,7 @@ func firstLine(s string) string { return strings.SplitN(s, "\n", 2)[0] }
 func TestEmbeddedNarrowPaneRowsFit(t *testing.T) {
 	for _, w := range []int{8, 12, 20, 24} {
 		m := embeddedModel(t, w, 6)
-		for i := 0; i < 12; i++ {
+		for range 12 {
 			m = feed(t, m, EntryMsg{Entry: NewUserEntry(m.now(), "a prompt long enough to wrap several times over")})
 		}
 		for _, scrolled := range []bool{false, true} {

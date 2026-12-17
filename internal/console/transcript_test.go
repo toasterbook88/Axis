@@ -15,7 +15,7 @@ func TestToolCellCollapsesLongOutput(t *testing.T) {
 	e.Elapsed = 4 * time.Millisecond
 	e.Badge = "cached"
 	var lines []string
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		lines = append(lines, "row")
 	}
 	e.Result = strings.Join(lines, "\n")
@@ -93,7 +93,7 @@ func TestQuestionMarkCommitsKeymap(t *testing.T) {
 func TestEnterAndLastExpandCollapsedTool(t *testing.T) {
 	m := NewModel(Options{Now: func() time.Time { return time.Unix(0, 0) }})
 	var lines []string
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		lines = append(lines, "row")
 	}
 	e := NewToolEntry(time.Unix(0, 0), "1", "axis_status", "cluster")

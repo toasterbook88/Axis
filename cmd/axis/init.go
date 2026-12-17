@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -821,9 +822,7 @@ func cloneConfig(source *config.Config) *config.Config {
 			}
 			if v.Headers != nil {
 				headersClone := make(map[string]string, len(v.Headers))
-				for hk, hv := range v.Headers {
-					headersClone[hk] = hv
-				}
+				maps.Copy(headersClone, v.Headers)
 				v.Headers = headersClone
 			}
 			clone.MCPServers[k] = v

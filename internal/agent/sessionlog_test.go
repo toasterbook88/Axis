@@ -316,7 +316,7 @@ func newSessionLogAgent(t *testing.T, log *DailySessionLog, obs Observer, backen
 func allSessionRecords(t *testing.T, raw []byte) []sessionRecord {
 	t.Helper()
 	var out []sessionRecord
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		if line == "" {
 			continue
 		}

@@ -166,8 +166,7 @@ func TestReplacementMigrationRejectsDamagedActivePair(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for range 2 {
-		wg.Add(1)
-		go func() { defer wg.Done(); errs <- p.MigrateReplacementStores(t.Context(), h.path, owner) }()
+		wg.Go(func() { ; errs <- p.MigrateReplacementStores(t.Context(), h.path, owner) })
 	}
 	wg.Wait()
 	close(errs)

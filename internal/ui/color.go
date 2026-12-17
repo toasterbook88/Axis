@@ -58,15 +58,15 @@ var (
 	DimColor    = color.New(color.FgHiBlack)
 )
 
-func Bold(a ...interface{}) string   { return bold.Sprint(a...) }
-func Green(a ...interface{}) string  { return green.Sprint(a...) }
-func Yellow(a ...interface{}) string { return yellow.Sprint(a...) }
-func Red(a ...interface{}) string    { return red.Sprint(a...) }
-func Cyan(a ...interface{}) string   { return cyan.Sprint(a...) }
-func Dim(a ...interface{}) string    { return dim.Sprint(a...) }
+func Bold(a ...any) string   { return bold.Sprint(a...) }
+func Green(a ...any) string  { return green.Sprint(a...) }
+func Yellow(a ...any) string { return yellow.Sprint(a...) }
+func Red(a ...any) string    { return red.Sprint(a...) }
+func Cyan(a ...any) string   { return cyan.Sprint(a...) }
+func Dim(a ...any) string    { return dim.Sprint(a...) }
 
 // Boldf returns a bold-formatted string.
-func Boldf(format string, a ...interface{}) string { return bold.Sprintf(format, a...) }
+func Boldf(format string, a ...any) string { return bold.Sprintf(format, a...) }
 
 // StatusIcon returns a colored status symbol.
 func StatusIcon(ok bool) string {
@@ -77,4 +77,4 @@ func StatusIcon(ok bool) string {
 }
 
 // FprintBold writes bold text to w.
-func FprintBold(w io.Writer, a ...interface{}) { bold.Fprint(w, a...) }
+func FprintBold(w io.Writer, a ...any) { bold.Fprint(w, a...) }

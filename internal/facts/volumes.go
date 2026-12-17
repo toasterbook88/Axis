@@ -132,7 +132,7 @@ func classifyVolume(v *models.Volume) {
 // CIFS/NFS/SMB rows with sizes left at 0 (no df stat of remote servers).
 func ParseMountNetworkVolumes(out string) []models.Volume {
 	var vols []models.Volume
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if v, ok := parseMountNetworkLine(line); ok {
 			vols = append(vols, v)
 		}
@@ -148,13 +148,13 @@ func parseMountNetworkLine(line string) (models.Volume, bool) {
 	const onTok = " on "
 	if i := strings.Index(line, onTok); i > 0 {
 		rest := line[i+len(onTok):]
-		j := strings.Index(rest, " (")
-		if j < 0 {
+		before, after, ok := strings.Cut(rest, " (")
+		if !ok {
 			return models.Volume{}, false
 		}
 		device := unescapeMountField(line[:i])
-		mount := unescapeMountField(rest[:j])
-		typ := strings.TrimSpace(strings.Split(rest[j+2:], ",")[0])
+		mount := unescapeMountField(before)
+		typ := strings.TrimSpace(strings.Split(after, ",")[0])
 		typ = strings.TrimSuffix(typ, ")")
 		if skipDFFilesystem(device, mount) {
 			return models.Volume{}, false

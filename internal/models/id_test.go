@@ -21,7 +21,7 @@ func TestGenerateID(t *testing.T) {
 
 func TestGenerateIDUnique(t *testing.T) {
 	seen := make(map[string]struct{}, 100)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		id := GenerateID("x")
 		if _, ok := seen[id]; ok {
 			t.Fatalf("duplicate ID generated: %q", id)

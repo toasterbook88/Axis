@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -62,12 +63,7 @@ var bgTaskTransitions = map[bgTaskState][]bgTaskState{
 
 // canTransition reports whether from -> to is a legal lifecycle change.
 func (s bgTaskState) canTransition(to bgTaskState) bool {
-	for _, next := range bgTaskTransitions[s] {
-		if next == to {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(bgTaskTransitions[s], to)
 }
 
 // checkLabel is the state word check_task reports. The wording is an

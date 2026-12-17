@@ -67,13 +67,13 @@ func TestReadTokenFileNeverWrites(t *testing.T) {
 		want    string
 		wantErr error
 	}{
-		{name: "valid", content: strPtr(tokA + "\n"), want: tokA},
+		{name: "valid", content: new(tokA + "\n"), want: tokA},
 		{name: "missing", content: nil, wantErr: ErrTokenFileMissing},
-		{name: "empty", content: strPtr(""), wantErr: ErrTokenFileEmpty},
-		{name: "whitespace", content: strPtr("  \n\t"), wantErr: ErrTokenFileEmpty},
-		{name: "short", content: strPtr(tokA[:63]), wantErr: ErrTokenFileInvalid},
-		{name: "long", content: strPtr(tokA + "a"), wantErr: ErrTokenFileInvalid},
-		{name: "nonhex", content: strPtr(strings.Repeat("z", 64)), wantErr: ErrTokenFileInvalid},
+		{name: "empty", content: new(""), wantErr: ErrTokenFileEmpty},
+		{name: "whitespace", content: new("  \n\t"), wantErr: ErrTokenFileEmpty},
+		{name: "short", content: new(tokA[:63]), wantErr: ErrTokenFileInvalid},
+		{name: "long", content: new(tokA + "a"), wantErr: ErrTokenFileInvalid},
+		{name: "nonhex", content: new(strings.Repeat("z", 64)), wantErr: ErrTokenFileInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,8 +112,6 @@ func TestReadTokenFileNeverWrites(t *testing.T) {
 		})
 	}
 }
-
-func strPtr(s string) *string { return &s }
 
 func TestNewFileTokenRefusesEmptyInitial(t *testing.T) {
 	if _, err := NewFileToken(filepath.Join(t.TempDir(), "token"), ""); err == nil {
@@ -188,7 +186,7 @@ func TestFileTokenKeepsLastGoodAndNeverWrites(t *testing.T) {
 			ft.poll()
 			tc.mutate(t, path)
 			before, _ := os.ReadFile(path)
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				ft.poll()
 			}
 			if got := ft.Current(); got != tokA {
@@ -221,11 +219,11 @@ func TestFileTokenLogsOncePerDistinctBadStateAndRecovers(t *testing.T) {
 	ft.poll()
 
 	writeTokenFile(t, path, "garbage-1")
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		ft.poll()
 	}
 	writeTokenFile(t, path, "garbage-2")
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		ft.poll()
 	}
 	if n := strings.Count(logs.String(), "api token file unusable"); n != 2 {
@@ -307,10 +305,8 @@ func TestFileTokenConcurrentReadsDuringRotation(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 32 {
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -322,9 +318,9 @@ func TestFileTokenConcurrentReadsDuringRotation(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if i%2 == 0 {
 			writeTokenFile(t, path, tokB)
 		} else {

@@ -30,7 +30,7 @@ func makeBenchNodes(count int) []models.NodeFacts {
 	pressures := []string{"none", "low", "medium", "high"}
 	statuses := []models.NodeStatus{models.StatusComplete, models.StatusComplete, models.StatusComplete, models.StatusPartial, models.StatusUnreachable}
 	nodes := make([]models.NodeFacts, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		name := fmt.Sprintf("node-%03d", i)
 		totalRAM := int64(8192 + (i%8)*2048)
 		freeRAM := totalRAM / 4

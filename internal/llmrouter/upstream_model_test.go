@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,9 +63,7 @@ func namedHub(t *testing.T, names []string, entries ...map[string]any) *httptest
 // entry is one /model/info deployment; extra adds litellm_params fields.
 func entry(name, model, apiBase string, extra map[string]any) map[string]any {
 	params := map[string]any{"model": model, "api_base": apiBase}
-	for k, v := range extra {
-		params[k] = v
-	}
+	maps.Copy(params, extra)
 	return map[string]any{"model_name": name, "litellm_params": params}
 }
 

@@ -132,7 +132,7 @@ backends:
 	}
 	out := stdout.String()
 	localities := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 {
 			localities[fields[0]] = fields[1]

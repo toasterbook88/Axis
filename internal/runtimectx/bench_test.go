@@ -93,7 +93,7 @@ func TestLoadCachedWarmLatencyUnder10ms(t *testing.T) {
 
 	const iters = 20
 	start := time.Now()
-	for i := 0; i < iters; i++ {
+	for range iters {
 		rt, err := LoadCached(ctx)
 		if err != nil || rt == nil {
 			t.Fatalf("LoadCached: %v", err)

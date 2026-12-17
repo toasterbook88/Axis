@@ -323,7 +323,7 @@ func TestSelectTTYKeysAndPaging(t *testing.T) {
 	// 2. Test Down wrapping and selecting
 	// Write Down key 15 times, then Enter
 	var keys []byte
-	for i := 0; i < 15; i++ {
+	for range 15 {
 		keys = append(keys, 27, '[', 'B')
 	}
 	keys = append(keys, 13) // Enter

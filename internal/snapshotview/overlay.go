@@ -14,9 +14,7 @@ func cloneStringMap(in map[string]string) map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
@@ -195,10 +193,7 @@ func ApplyReservationEntries(snap *models.ClusterSnapshot, st *state.ClusterStat
 		reservable := models.ReservableRAMMBWithConfig(node.Resources.RAMTotalMB, node.Resources.RAMFreeMB, node.SystemReserveMB)
 		node.RAMReservedMB = reserved
 
-		allocatable := reservable - reserved
-		if allocatable < 0 {
-			allocatable = 0
-		}
+		allocatable := max(reservable-reserved, 0)
 		node.RAMAllocatableMB = allocatable
 
 		totalReservable += reservable

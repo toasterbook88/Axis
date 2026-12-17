@@ -133,10 +133,8 @@ func TestConversationConcurrentAccess(t *testing.T) {
 	stop := make(chan struct{})
 
 	// Concurrently read tokens and messages
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 4 {
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -147,11 +145,11 @@ func TestConversationConcurrentAccess(t *testing.T) {
 					_ = c.Len()
 				}
 			}
-		}()
+		})
 	}
 
 	// Concurrently append messages
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		c.Append(Message{Role: RoleUser, Content: fmt.Sprintf("message %d", i)})
 	}
 	close(stop)

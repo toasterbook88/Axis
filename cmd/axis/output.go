@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,11 +104,9 @@ func machineWarningsFromSnapshot(snap *models.ClusterSnapshot) []machineWarning 
 func validateOutputFormat(format *string, allowed ...string) func(*cobra.Command, []string) error {
 	return func(_ *cobra.Command, _ []string) error {
 		normalized := strings.ToLower(strings.TrimSpace(*format))
-		for _, candidate := range allowed {
-			if normalized == candidate {
-				*format = normalized
-				return nil
-			}
+		if slices.Contains(allowed, normalized) {
+			*format = normalized
+			return nil
 		}
 		return fmt.Errorf("invalid --format %q (expected one of: %s)", *format, strings.Join(allowed, ", "))
 	}

@@ -217,7 +217,7 @@ func TestStreamedAnswerStopsBeforeTheEdge(t *testing.T) {
 	m = apply(m, StreamChunkMsg{Turn: 1, Text: strings.Repeat("alpha ", 30)})
 
 	sawAnswer := false
-	for _, line := range strings.Split(stripANSI(m.View()), "\n") {
+	for line := range strings.SplitSeq(stripANSI(m.View()), "\n") {
 		if got := visibleWidth(line); got > m.ephemeralBudget() {
 			t.Fatalf("line width %d > budget %d: %q", got, m.ephemeralBudget(), line)
 		}

@@ -134,8 +134,7 @@ func TestConnectRefusalSurvivesALaterDialFailure(t *testing.T) {
 	exec := NewSSHExecutorFromDial("jumped", server.Port(), "axis", 2, []string{"dead"})
 	err := exec.Connect(context.Background())
 	wantDirectiveError(t, err, "jumped", "ProxyJump")
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
+	if _, ok := errors.AsType[*net.OpError](err); !ok {
 		t.Fatalf("Connect error = %v, want the fallback's dial error too", err)
 	}
 	if strings.Index(err.Error(), "ssh dial") > strings.Index(err.Error(), "ProxyJump") {
@@ -176,8 +175,7 @@ func TestConnectDialFailureSurvivesALaterRefusal(t *testing.T) {
 	exec := NewSSHExecutorFromDial("dead", server.Port(), "axis", 2, []string{"jumped"})
 	err := exec.Connect(context.Background())
 	wantDirectiveError(t, err, "jumped", "ProxyJump")
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
+	if _, ok := errors.AsType[*net.OpError](err); !ok {
 		t.Fatalf("Connect error = %v, want the primary's dial error too", err)
 	}
 	if strings.Index(err.Error(), "ssh dial") > strings.Index(err.Error(), "ProxyJump") {

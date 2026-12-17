@@ -43,7 +43,7 @@ func parseDarwinAvailableRAMMB(out string) (int64, error) {
 		pages    int64
 	)
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.Contains(trimmed, "page size of ") && strings.Contains(trimmed, " bytes"):
@@ -90,7 +90,7 @@ func parseVMStatPageCount(line string) (int64, error) {
 }
 
 func parseLinuxAvailableRAMMB(out string) (int64, error) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(line, "MemAvailable:") {
 			continue
 		}

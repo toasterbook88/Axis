@@ -89,7 +89,7 @@ func verifySystemUnitCredentials(status []byte, target Target) error {
 }
 
 func processStatusValue(status []byte, field string) (string, bool) {
-	for _, line := range strings.Split(string(status), "\n") {
+	for line := range strings.SplitSeq(string(status), "\n") {
 		if value, ok := strings.CutPrefix(line, field); ok {
 			return strings.TrimSpace(value), true
 		}

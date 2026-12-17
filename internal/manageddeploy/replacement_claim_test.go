@@ -103,12 +103,10 @@ func TestFirstReplacementClaimSerializesAndSurvivesRestart(t *testing.T) {
 	ready := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range raw {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-ready
 			receipts[i], errs[i] = p.ClaimFirstReplacement(ctx, h.path, raw[i], sig[i])
-		}()
+		})
 	}
 	close(ready)
 	wg.Wait()

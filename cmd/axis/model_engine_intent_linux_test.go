@@ -72,7 +72,7 @@ func TestEngineIntentProcessUsesOnlyUnixPublication(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range strings.Split(string(trace), "\n") {
+		for line := range strings.SplitSeq(string(trace), "\n") {
 			if strings.Contains(line, "nodes.yaml") || strings.Contains(line, "state.json") ||
 				strings.Contains(line, "cortex.token") || strings.Contains(line, "sendto(") ||
 				(strings.Contains(line, "connect(") && !strings.Contains(line, root+"/axis.sock")) {

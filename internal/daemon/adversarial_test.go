@@ -114,9 +114,9 @@ func TestSIGKILLDuringHeartbeat(t *testing.T) {
 }
 
 func TestMeshPartitionCoalescing(t *testing.T) {
-	var callCount int32
+	var callCount atomic.Int32
 	collector := func(context.Context) (*models.ClusterSnapshot, error) {
-		atomic.AddInt32(&callCount, 1)
+		callCount.Add(1)
 		time.Sleep(50 * time.Millisecond) // Simulate slow probe
 		return &models.ClusterSnapshot{}, nil
 	}
@@ -124,7 +124,7 @@ func TestMeshPartitionCoalescing(t *testing.T) {
 	d := daemon.New(time.Hour, collector) // prevent automatic interval refresh
 
 	// Fire 10 simultaneous refresh triggers
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		go d.RefreshWithTrigger(context.Background(), daemon.RefreshTriggerDiscovery)
 	}
 
@@ -132,7 +132,7 @@ func TestMeshPartitionCoalescing(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	// Due to coalescing (1 active + 1 pending), call count should be exactly 2
-	finalCount := atomic.LoadInt32(&callCount)
+	finalCount := callCount.Load()
 	if finalCount != 2 {
 		t.Errorf("expected coalescing to result in exactly 2 refreshes, got %d", finalCount)
 	}

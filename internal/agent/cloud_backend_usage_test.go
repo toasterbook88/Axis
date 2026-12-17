@@ -74,7 +74,7 @@ func TestCloudBackendRequestsStreamUsage(t *testing.T) {
 func TestCloudBackendFallsBackWhenStreamOptionsRejected(t *testing.T) {
 	srv := &usageServer{rejectOptions: true}
 	b := newUsageBackend(t, srv)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		resp, err := b.ChatStream(context.Background(), []chat.Message{{Role: chat.RoleUser, Content: "hi"}}, nil, io.Discard)
 		if err != nil {
 			t.Fatalf("ChatStream %d: %v", i, err)

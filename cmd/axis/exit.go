@@ -41,8 +41,7 @@ func ExitCode(err error) int {
 	if err == nil {
 		return ExitOK
 	}
-	var codeErr ExitCodeError
-	if errors.As(err, &codeErr) {
+	if codeErr, ok := errors.AsType[ExitCodeError](err); ok {
 		return codeErr.Code
 	}
 	return ExitErrGeneric

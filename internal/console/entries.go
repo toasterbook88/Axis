@@ -269,10 +269,7 @@ func layout(b base, width int, body string, style Style, lead bool) []Line {
 	width = effectiveWidth(width)
 	indent := b.indent()
 
-	avail := width - visibleWidth(indent)
-	if avail < 1 {
-		avail = 1
-	}
+	avail := max(width-visibleWidth(indent), 1)
 
 	var out []Line
 	for i, text := range wrap(body, avail) {
@@ -293,7 +290,7 @@ func wrap(text string, width int) []string {
 		width = 1
 	}
 	var out []string
-	for _, para := range strings.Split(text, "\n") {
+	for para := range strings.SplitSeq(text, "\n") {
 		if strings.TrimSpace(para) == "" {
 			out = append(out, "")
 			continue
@@ -312,7 +309,7 @@ func wrapLine(line string, width int) []string {
 		out = append(out, current)
 		current = ""
 	}
-	for _, word := range strings.Fields(line) {
+	for word := range strings.FieldsSeq(line) {
 		switch {
 		case current == "" && visibleWidth(word) <= width:
 			current = word

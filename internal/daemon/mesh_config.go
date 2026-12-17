@@ -92,9 +92,7 @@ func (d *Daemon) setMeshRestartRequired(err error) {
 }
 
 func (d *Daemon) watchMeshConfig(ctx context.Context, path string) {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		var observed, applied, reported configFingerprint
 		var observedSet, appliedSet, reportedSet, unreadable bool
 		ticker := time.NewTicker(watchConfigPollInterval)
@@ -146,5 +144,5 @@ func (d *Daemon) watchMeshConfig(ctx context.Context, path string) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }

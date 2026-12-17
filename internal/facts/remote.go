@@ -408,7 +408,7 @@ func (c *RemoteCollector) remoteAddresses(ctx context.Context) []models.NetworkA
 		return addrs
 	}
 
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -491,7 +491,7 @@ func (c *RemoteCollector) remoteThermalState(ctx context.Context, osName string)
 			return ""
 		}
 		var maxTemp int
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 			if temp, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && temp > maxTemp {
 				maxTemp = temp
 			}
@@ -745,7 +745,7 @@ func (c *RemoteCollector) remoteLinuxBlockDeviceSlaves(ctx context.Context, info
 	}
 
 	var parents []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		name := filepath.Base(strings.TrimSpace(line))
 		if name == "" {
 			continue

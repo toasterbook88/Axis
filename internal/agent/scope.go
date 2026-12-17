@@ -1,5 +1,7 @@
 package agent
 
+import "slices"
+
 import "strings"
 
 // ToolScope is the set of tools the model may see and call.
@@ -244,12 +246,7 @@ func visibleToolPrompt(names []string, currScope ToolScope, child bool) string {
 }
 
 func offeredTool(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, want)
 }
 
 // childScopeLine is the scope line of a sub-agent's tool list. The child

@@ -123,7 +123,7 @@ func TestMCPSessionApprovalIsPerToolInFullMode(t *testing.T) {
 		Confirm:     op.confirm,
 		Autonomy:    AutonomyFull,
 	})
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := dispatchByName(t, a, "mcp_gadget_forget_memory"); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}

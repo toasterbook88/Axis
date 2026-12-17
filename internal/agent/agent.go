@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -446,8 +447,8 @@ func (a *Agent) dropLatestPrompt(prompt string) {
 		return
 	}
 	msgs := a.conv.Messages()
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == chat.RoleUser && msgs[i].Content == prompt {
+	for i, msg := range slices.Backward(msgs) {
+		if msg.Role == chat.RoleUser && msg.Content == prompt {
 			a.conv.ReplaceRange(i, i+1, nil)
 			return
 		}
@@ -496,7 +497,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 		}
 		a.setRunOutcome(RunOutcome{Stop: decided, Turns: rounds, MaxTurns: a.maxTurns})
 		if a.sessionLog != nil {
-			a.sessionLog.finishTurn(a, userPrompt, err, ctxErr, decided, startIn, startOut, startUsageTurns)
+			a.sessionLog.finishTurn(a, err, ctxErr, decided, startIn, startOut, startUsageTurns)
 		}
 	}()
 
@@ -580,10 +581,7 @@ func (a *Agent) runLocked(ctx context.Context, userPrompt string) (err error) {
 			results := make([]toolResult, len(liveCalls))
 			var outMu sync.Mutex
 			var wg sync.WaitGroup
-			concurrency := len(liveCalls)
-			if concurrency > maxParallelTools {
-				concurrency = maxParallelTools
-			}
+			concurrency := min(len(liveCalls), maxParallelTools)
 			sem := make(chan struct{}, concurrency)
 			for i, tc := range liveCalls {
 				wg.Add(1)

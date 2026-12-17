@@ -52,18 +52,18 @@ func splitThoughtSpans(s string) (thoughts []string, answer string, inThought, f
 		found = true
 		answerBuf.WriteString(rest[:startIdx])
 		afterStart := rest[startIdx+len("<think>"):]
-		endRel := strings.Index(afterStart, "</think>")
-		if endRel == -1 {
+		before, after, ok := strings.Cut(afterStart, "</think>")
+		if !ok {
 			if t := strings.TrimSpace(afterStart); t != "" {
 				thoughts = append(thoughts, t)
 			}
 			inThought = true
 			break
 		}
-		if t := strings.TrimSpace(afterStart[:endRel]); t != "" {
+		if t := strings.TrimSpace(before); t != "" {
 			thoughts = append(thoughts, t)
 		}
-		rest = afterStart[endRel+len("</think>"):]
+		rest = after
 	}
 	return thoughts, answerBuf.String(), inThought, found
 }

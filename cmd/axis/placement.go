@@ -177,8 +177,8 @@ func printPlacementExplanationText(destination io.Writer, explanation models.Pla
 	// reasoning. Surface each once so a live fallback is not silent.
 	for _, reason := range explanation.Decision.Reasoning {
 		const prefix = "warning: "
-		if strings.HasPrefix(reason, prefix) {
-			ui.FprintWarning(out, strings.TrimPrefix(reason, prefix))
+		if after, ok := strings.CutPrefix(reason, prefix); ok {
+			ui.FprintWarning(out, after)
 		}
 	}
 
