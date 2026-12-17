@@ -114,6 +114,13 @@ type LeaseObservation struct {
 // Start is the only initial grant path. Reusing the caller reference cannot
 // issue another prepare or grant, even if the first reply was lost.
 func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObservation, error) {
+	return c.start(ctx, r, grantPilot{})
+}
+
+// Only an explicit local trial can pass a pilot. It belongs to this invocation,
+// never to the client, intent or recovery path.
+func (c *LocalLeaseClient) start(ctx context.Context, r LeaseTerms, p grantPilot) (LeaseObservation, error) {
+	armed := p.allowed()
 	i, err := c.prepare(ctx, r)
 	if err != nil {
 		return LeaseObservation{}, err
@@ -128,12 +135,23 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 	// Admission can wait for a writer after delivery. Bound that wait by
 	// our own monotonic deadline and retain the parent for reconciliation.
 	grantCtx, cancel := context.WithDeadline(ctx, window.until)
-	code, body := c.post(grantCtx, i.action("grant"))
+	var code int
+	var body []byte
+	var outcome error
+	if p.send == nil {
+		code, body = c.post(grantCtx, i.action("grant"))
+	} else {
+		code, body, outcome = p.send(grantCtx, i.action("grant"))
+	}
+	live := grantCtx.Err() == nil && window.open()
 	cancel()
+	if armed && live && outcome == errGrantLost && code == 0 && len(body) == 0 {
+		return c.resolveLoss(ctx, i, window, p)
+	}
 	var entry reservation.Entry
 	// A delayed 201 describes creation, not necessarily current liveness.
 	// Bound the fast path by monotonic elapsed time since before prepare.
-	if code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
+	if outcome == nil && code == http.StatusCreated && persist.DecodeStrictJSON(body, &entry) == nil && i.matches(&entry) {
 		now := time.Now()
 		withinTTL := r.TTLSeconds == 0 || now.Sub(i.Started) < time.Duration(r.TTLSeconds)*time.Second
 		if withinTTL && now.Before(window.until) && ctx.Err() == nil && !now.Before(entry.LastHeartbeat) &&
@@ -142,5 +160,9 @@ func (c *LocalLeaseClient) Start(ctx context.Context, r LeaseTerms) (LeaseObserv
 		}
 	}
 	// A conflict or error can follow a committed write. Query only this pair.
+	// Preserve the one-shot trial's dropped-message shadow for legacy callers.
+	if code != 0 || len(body) != 0 || outcome != nil || p.send != nil {
+		window.reason = "grant_unconfirmed"
+	}
 	return c.observe(ctx, i, window)
 }

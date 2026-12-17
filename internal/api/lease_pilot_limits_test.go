@@ -1,0 +1,147 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/persist"
+)
+
+func TestGrantPilotLimits(t *testing.T) {
+	t.Run("caller", func(t *testing.T) { checkRetryDeadline(t, true) })
+	t.Run("admission", func(t *testing.T) { checkRetryDeadline(t, false) })
+	t.Run("other-owner", checkRetryOwners)
+}
+
+func checkRetryDeadline(t *testing.T, caller bool) {
+	synctest.Test(t, func(t *testing.T) {
+		b := replayStore(t)
+		_, l := replayIssuer(t, b)
+		c := trialClient(t, l, "")
+		before := trialImage(t, b)
+		events := countTrialGrants(t)
+		ctx := t.Context()
+		until := time.Now().Add(admissionLimit)
+		if caller {
+			until = time.Now().Add(time.Second)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, until)
+			defer cancel()
+		}
+		// Keep the issuer deadline later than both client limits.
+		post := c.post
+		c.post = func(ctx context.Context, data []byte) (int, []byte) {
+			time.Sleep(300 * time.Millisecond)
+			c.post = post
+			return post(ctx, data)
+		}
+		attempts := 0
+		send := func(ctx context.Context, data []byte) (int, []byte, error) {
+			attempts++
+			if attempts == 1 {
+				time.Sleep(time.Until(until) - 100*time.Millisecond)
+				return 0, nil, errGrantLost
+			}
+			if d, ok := ctx.Deadline(); !ok || !d.Equal(until) {
+				t.Fatalf("retry deadline %v, want %v", d, until)
+			}
+			i, err := c.load(trialTerms().ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := os.OpenFile(filepath.Join(b.Directory, "ledger.json.lock"), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			if err := persist.LockOpenedFileContext(ctx, lock); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan int, 1)
+			go func() { code, _ := post(ctx, data); done <- code }()
+			synctest.Wait()
+			s, err := l.LeaseStatus(ctx, i.Pair.OperationID, i.Pair.LeaseID)
+			if err != nil || s.State != "in_progress" {
+				t.Fatalf("retry did not reach writer: %+v %v", s, err)
+			}
+			time.Sleep(150 * time.Millisecond)
+			if err := lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if code := <-done; code == 201 || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("late retry HTTP %d, context %v", code, ctx.Err())
+			}
+			return 0, nil, errGrantLost
+		}
+		got, err := c.start(ctx, trialTerms(), grantPilot{optIn: true, enabled: func() bool { return true }, send: send})
+		if attempts != 2 || err == nil || got.WouldResend || events.Load() != 0 || len(l.Entries()) != 0 || !bytes.Equal(before, trialImage(t, b)) {
+			t.Fatalf("late retry: attempts=%d got=%+v err=%v", attempts, got, err)
+		}
+	})
+}
+
+func checkRetryOwners(t *testing.T) {
+	b := replayStore(t)
+	_, l := replayIssuer(t, b)
+	c := trialClient(t, l, "")
+	other := trialClient(t, l, c.dir)
+	events := countTrialGrants(t)
+	r := trialTerms()
+	var queued []byte
+	attempts := 0
+	send := func(ctx context.Context, data []byte) (int, []byte, error) {
+		attempts++
+		if attempts == 1 {
+			queued = bytes.Clone(data)
+			i, err := c.load(r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The original is still in flight. The competing owner may
+			// observe the pair but cannot claim it or write to the issuer.
+			post := other.post
+			other.post = func(ctx context.Context, data []byte) (int, []byte) {
+				if !bytes.Equal(data, i.action("status")) {
+					t.Error("competing owner issued a mutation")
+					return 0, nil
+				}
+				return post(ctx, data)
+			}
+			failed := make(chan error, 1)
+			go func() {
+				_, err := other.Start(t.Context(), r)
+				failed <- err
+			}()
+			got, err := other.Recover(t.Context(), r.ID, trustedTrial())
+			if <-failed == nil || err != nil || got.State != "prepared" || len(l.Entries()) != 0 {
+				t.Fatalf("competing owner: %+v %v", got, err)
+			}
+			return 0, nil, errGrantLost
+		}
+		if !bytes.Equal(data, queued) {
+			t.Fatal("changed pair")
+		}
+		// Complete the original after final verification but before
+		// delivering the retry. The retry must reconcile the winner.
+		if code, _ := c.post(ctx, queued); code != 201 {
+			t.Fatalf("original HTTP %d", code)
+		}
+		before := trialImage(t, b)
+		code, body := c.post(ctx, data)
+		if code != 409 || !bytes.Equal(before, trialImage(t, b)) {
+			t.Fatalf("competing retry HTTP %d", code)
+		}
+		return code, body, nil
+	}
+	got, err := c.start(t.Context(), r, grantPilot{optIn: true, enabled: func() bool { return true }, send: send})
+	if err != nil || attempts != 2 || got.State != "active" || got.Polls != 2 || got.WouldResend ||
+		len(l.Entries()) != 1 || events.Load() != 1 || l.Summary().TotalReservedMB != r.RAMMB {
+		t.Fatalf("original won: attempts=%d got=%+v err=%v", attempts, got, err)
+	}
+}

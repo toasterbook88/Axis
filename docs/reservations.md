@@ -71,6 +71,16 @@ read-only lookup from a new client. The example creates and discards its own
 isolated store and journal. It accepts no endpoint, opens no listener and
 does not use the daemon. Automatic grant retries are disabled.
 
+Only package tests can opt an individual call into the local retry pilot.
+The pilot requires a live enable check, an explicit transport loss with no
+response, and a fresh qualified preparation for the same pair. The original
+can still arrive. A bare zero status or HTTP error cannot authorize another
+send. The pilot exclusively creates `retry/` inside the intent and durably
+writes `spend.sha256` there before handing off the identical grant once.
+An incomplete record consumes the allowance. Preserve it with the journal.
+After that attempt only bounded status queries may follow. Neither a shadow
+decision nor a restart can initiate a grant.
+
 The trial client needs a dedicated, persistent, owner-only journal directory
 and one stable caller reference per intent. Keep that directory across
 restarts. A claim is permanent even if preparation fails. The client writes
@@ -84,7 +94,7 @@ Never clear a claim or
 create a replacement to work around a missing reply.
 
 After an ambiguous grant the client asks for the original pair's status.
-It can poll up to four times within one second on lost status messages or
+Each observation can poll up to four times within one second on lost status messages or
 `in_progress`. A grant conflict can still lead to a visible charge. A status
 of `reconciliation_required` stops recovery on both HTTP 200 and HTTP 409.
 An active charge is not proof of execution or historical attribution.

@@ -86,7 +86,8 @@ Head: 1fb6baa3c8d27dcc492ce898c979891d8d899c19
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Added paired enabled loss tests including mixed response evidence.
-2. Clarified that the original can arrive after typed loss.
+1. Require paired enabled loss tests including mixed response evidence. Fixed in 4ea66a84.
+2. Clarify that the original can arrive after typed loss. Fixed in 4ea66a84.
 
-Question resolved. Each observation uses its own bounded polling budget.
+Questions:
+- How is polling bounded? Became an explicit per-phase requirement in 4ea66a84.
