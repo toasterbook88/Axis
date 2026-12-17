@@ -87,3 +87,33 @@ Verdict: approve-with-changes
    with executor cancellation points and direct and deferred feedback tests.
 
 Note: A separate clone reproduced the 13,940-byte result and over-budget follow-up.
+
+Kind: diff
+Reviewer: fresh-context Codex subagent A
+Model: OpenAI GPT
+Base: 16ff13daa820921b52abff28ef2c8a8604876487
+Head: e331e1c2dff010dc01d8b3337ca174542f75cc74
+Date: 2026-12-16
+Verdict: approve-with-changes
+
+1. A complete file starting with the label prefix appeared to be an excerpt.
+   Fixed in 421706e5 with a neutral byte count and direct and deferred regression tests.
+
+Note: Checked all ten files, agent race tests, two parallel calls, file feedback and
+local repository gates in a separate clone. Publication checking was unavailable in
+this review.
+
+Kind: diff
+Reviewer: fresh-context Codex subagent B
+Model: OpenAI GPT
+Base: 16ff13daa820921b52abff28ef2c8a8604876487
+Head: e331e1c2dff010dc01d8b3337ca174542f75cc74
+Date: 2026-12-16
+Verdict: approve-with-changes
+
+1. A continuation label could displace an entire suffix that fits with the shorter
+   EOF label. Fixed in 421706e5 by testing the complete suffix first and adding
+   regression cases at 128, 2,048 and 32,000 bytes.
+
+Note: Checked all ten files, agent race tests, request estimates, repository gates
+and exact-fit suffixes in a separate clone.
