@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +35,9 @@ func makeDualGPUSnapshot() *models.ClusterSnapshot {
 		Timestamp: now,
 		Nodes: []models.NodeFacts{
 			{
-				Name:   "lab-1",
-				Status: models.StatusComplete,
+				Name:     "lab-1",
+				Hostname: "localhost",
+				Status:   models.StatusComplete,
 				ResidentModels: []models.ResidentModel{
 					{
 						Name:           "llama-27b",
@@ -228,6 +230,144 @@ func TestModelEvictByGPUIndex(t *testing.T) {
 	}
 	if runner.evictedTargets[0].Model != "llama-7b" {
 		t.Errorf("expected llama-7b for GPU 1, got %q", runner.evictedTargets[0].Model)
+	}
+}
+
+func TestModelEvictTargetAndGPUSelection(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		want     []string
+		wantMiss bool
+	}{
+		{"port_on_gpu", []string{"8082", "--gpu", "0"}, []string{"llama-27b"}, false},
+		{"port_off_gpu", []string{"8081", "--gpu", "0"}, nil, true},
+		{"unit_on_gpu", []string{"llama-3b.service", "--gpu", "0"}, []string{"llama-3b"}, false},
+		{"unit_off_gpu", []string{"llama-7b.service", "--gpu", "0"}, nil, true},
+		{"missing_name", []string{"absent", "--gpu", "0"}, nil, true},
+		{"case_insensitive", []string{"LLAMA-27B", "--gpu", "0"}, []string{"llama-27b"}, false},
+		{"named_target_on_gpu", []string{"llama-27b", "--gpu", "0"}, []string{"llama-27b"}, false},
+		{"gpu_only", []string{"--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
+		{"all_on_gpu", []string{"--all", "--gpu", "0"}, []string{"llama-27b", "llama-3b"}, false},
+		{"named_target_on_wrong_gpu", []string{"llama-27b", "--gpu", "1"}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snap := makeDualGPUSnapshot()
+			snap.Nodes[0].ResidentModels = append(snap.Nodes[0].ResidentModels, models.ResidentModel{
+				Name:           "llama-3b",
+				Runtime:        "llama.cpp",
+				Port:           8083,
+				PID:            10103,
+				SupervisorType: "systemd-user",
+				SupervisorUnit: "llama-3b.service",
+				GPUIndices:     []int{0},
+			})
+			stubModelSnapshot(t, snap)
+			stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "lab-1"}}})
+			drainModelEventsBeforeTempCleanup(t)
+
+			runner := &fakeModelRunner{}
+			prevRunner := defaultModelRunner
+			defaultModelRunner = runner
+			t.Cleanup(func() { defaultModelRunner = prevRunner })
+
+			cmd := modelEvictCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(tt.args)
+			err := cmd.Execute()
+			if tt.wantMiss {
+				if err == nil || !strings.Contains(err.Error(), "no resident model instances matched evict criteria") {
+					t.Errorf("model evict error = %v, want no matching residents", err)
+				}
+			} else if err != nil {
+				t.Fatalf("model evict failed: %v\n%s", err, buf.String())
+			}
+
+			var got []string
+			for _, target := range runner.evictedTargets {
+				got = append(got, target.Model)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("evicted models = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestModelEvictNodeScope(t *testing.T) {
+	// Both nodes have a resident on GPU 0. Only the peer hosts "other".
+	for _, tc := range []struct {
+		name                          string
+		args                          []string
+		localHost, peerHost, peerName string
+		sshTarget, observedID         string
+		wantModel, wantErr            string
+	}{
+		{name: "peer only", args: []string{"other", "--gpu", "0"}, wantErr: "no resident model instances matched"},
+		{name: "peer only cached", args: []string{"other", "--gpu", "0", "--live=false"}, wantErr: "no resident model instances matched"},
+		{name: "explicit peer", args: []string{"other", "--gpu", "0", "--node", "lab-2"}, wantModel: "other"},
+		{name: "implicit local", args: []string{"llama-27b", "--gpu", "0"}, wantModel: "llama-27b"},
+		{name: "gpu only", args: []string{"--gpu", "0"}, wantModel: "llama-27b"},
+		{name: "all on gpu", args: []string{"--all", "--gpu", "0"}, wantModel: "llama-27b"},
+		{name: "no local node", localHost: "first.example.org", args: []string{"other"}, wantErr: "--node"},
+		{name: "two local nodes", peerHost: "localhost", args: []string{"other"}, wantErr: "--node"},
+		{name: "ambiguous name", peerName: "LAB-1", args: []string{"other"}, wantErr: "--node"},
+		{name: "remote reports localhost", sshTarget: "seed.example.org", args: []string{"--gpu", "0"}, wantErr: "conflicting local identity"},
+		{name: "cached remote reports localhost", sshTarget: "seed.example.org", observedID: "fixture-peer", args: []string{"--gpu", "0", "--live=false"}, wantErr: "conflicting local identity"},
+		{name: "explicit node conflicts with local executor", sshTarget: "seed.example.org", args: []string{"--gpu", "0", "--node", "lab-1"}, wantErr: "conflicting local identity"},
+		{name: "different machine ID", observedID: "fixture-peer", args: []string{"--gpu", "0"}, wantErr: "conflicting local identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := makeDualGPUSnapshot()
+			if tc.observedID != "" && tc.sshTarget == "" && models.CurrentLocalStableID() == "" {
+				t.Skip("no machine ID available for comparison")
+			}
+			snap.Nodes[0].SSHTarget = tc.sshTarget
+			snap.Nodes[0].Identity = models.NewNodeIdentity(tc.observedID, "fixture")
+			if tc.localHost != "" {
+				snap.Nodes[0].Hostname = tc.localHost
+			}
+			peer := models.NodeFacts{
+				Name: "lab-2", Hostname: "peer.example.org", Status: models.StatusComplete,
+				ResidentModels: []models.ResidentModel{{
+					Name: "other", Runtime: "llama.cpp", Port: 8083, PID: 10103, GPUIndices: []int{0},
+				}},
+			}
+			if tc.peerHost != "" {
+				peer.Hostname = tc.peerHost
+			}
+			if tc.peerName != "" {
+				peer.Name = tc.peerName
+			}
+			snap.Nodes = append(snap.Nodes, peer)
+			stubModelSnapshot(t, snap)
+			stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "lab-1"}, {Name: peer.Name}}})
+			drainModelEventsBeforeTempCleanup(t)
+
+			runner := &fakeModelRunner{}
+			prev := defaultModelRunner
+			defaultModelRunner = runner
+			t.Cleanup(func() { defaultModelRunner = prev })
+			cmd := modelEvictCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || len(runner.evictedTargets) != 0 {
+					t.Fatalf("want %q without eviction, got err=%v targets=%v", tc.wantErr, err, runner.evictedTargets)
+				}
+				return
+			}
+			if err != nil || len(runner.evictedTargets) != 1 || runner.evictedTargets[0].Model != tc.wantModel {
+				t.Fatalf("want only %q, got err=%v targets=%v", tc.wantModel, err, runner.evictedTargets)
+			}
+		})
 	}
 }
 

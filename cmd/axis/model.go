@@ -967,6 +967,47 @@ func runModelStopGeneration(ctx context.Context, cmd *cobra.Command, generationI
 	}
 }
 
+// An omitted --node means this machine, even if a selector matches only a
+// peer. Resolve it before filtering residents. A name must also identify a
+// single snapshot entry under the selector's case-insensitive comparison.
+func localEvictionNode(nodes []models.NodeFacts) (string, bool) {
+	local := -1
+	for i, node := range nodes {
+		if !models.IsLocalNode(node) {
+			continue
+		}
+		if local != -1 || strings.TrimSpace(node.Name) == "" {
+			return "", false
+		}
+		local = i
+	}
+	if local == -1 {
+		return "", false
+	}
+	name := nodes[local].Name
+	for i, node := range nodes {
+		if i != local && strings.EqualFold(node.Name, name) {
+			return "", false
+		}
+	}
+	return name, true
+}
+
+// The executor treats a matching hostname or address as local. A peer can
+// report localhost, so check stronger evidence before using its PIDs locally.
+func conflictingLocalEviction(node models.NodeFacts) bool {
+	if !models.IsLocalNode(node) {
+		return false
+	}
+	if node.Identity != nil {
+		observed := models.NormalizeStableID(node.Identity.StableID)
+		if local := models.CurrentLocalStableID(); local != "" && observed != "" {
+			return local != observed
+		}
+	}
+	return node.SSHTarget != "" && !models.IsLocalHost(node.SSHTarget)
+}
+
 func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName string, gpuIndex int, all bool, modeStr string, live bool, cacheAddr, format string, runner modelProcessRunner) error {
 	startedAt := time.Now().UTC()
 	mode := modellife.EvictMode(strings.TrimSpace(modeStr))
@@ -986,10 +1027,20 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 			Message: "no resident model instances found",
 		}
 	}
+	if nodeName == "" {
+		var ok bool
+		nodeName, ok = localEvictionNode(snap.Nodes)
+		if !ok {
+			return ExitCodeError{
+				Code:    ExitErrCommandFail,
+				Message: "cannot identify a unique local node for eviction. Specify --node explicitly",
+			}
+		}
+	}
 
 	var candidates []models.ModelInstance
 	for _, inst := range inventory.Instances {
-		if nodeName != "" && !strings.EqualFold(inst.Node, nodeName) {
+		if !strings.EqualFold(inst.Node, nodeName) {
 			continue
 		}
 		matchesTarget := targetSpec != "" && (strings.EqualFold(inst.ID, targetSpec) ||
@@ -1000,7 +1051,7 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 		// --gpu is a filter on whatever target or --all selected. It also
 		// selects on its own. An index match is required whenever it is set,
 		// including when --all would otherwise keep every resident.
-		if !matchesTarget && !all && gpuIndex < 0 {
+		if !matchesTarget && !all && (targetSpec != "" || gpuIndex < 0) {
 			continue
 		}
 		if gpuIndex >= 0 {
@@ -1032,6 +1083,12 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 	nf, cfgNode, err := resolveModelNodeFromSnapshot(snap, targetNodeName)
 	if err != nil {
 		return err
+	}
+	if conflictingLocalEviction(nf) {
+		return ExitCodeError{
+			Code:    ExitErrCommandFail,
+			Message: fmt.Sprintf("cannot evict on node %q: conflicting local identity", nf.Name),
+		}
 	}
 
 	var targets []modellife.EvictTarget
