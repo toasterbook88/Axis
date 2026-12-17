@@ -4,7 +4,8 @@
 
 The recovery trial can observe a prepared pair before any grant, after a denial,
 or while an original is delayed. A shadow file can survive failed final checks.
-Only the original caller can distinguish a lost delivery from these cases.
+Only the original invocation has the first attempt's transport outcome.
+Typed loss means no response was observed. The original can still arrive.
 
 ## Design
 
@@ -70,5 +71,22 @@ two owners, lost second request and reply, deadline under writer contention,
 disable and cancellation after spend, issuer and intent changes, persistence
 failures and process death before and after spend and second delivery. Assert
 exact requests, no third grant, no replacement and status-only recovery.
+With both gates on and identical prepared status, require one attempt and
+no spend on bare zero or loss mixed with response evidence. Require a spend
+and two identical attempts on typed loss alone. Each observation phase gets
+at most four polls in one second, eight total only if a second send occurred.
 
 ## Review
+
+Kind: spec
+Reviewer: Fresh-context local reviewer
+Model: OpenAI GPT
+Base: 818eef7a882e183d17ea0a214bf4439617b61458
+Head: 1fb6baa3c8d27dcc492ce898c979891d8d899c19
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Added paired enabled loss tests including mixed response evidence.
+2. Clarified that the original can arrive after typed loss.
+
+Question resolved. Each observation uses its own bounded polling budget.
