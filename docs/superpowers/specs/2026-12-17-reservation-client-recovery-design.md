@@ -29,7 +29,7 @@ retry switch or new dependency. Opt-in retries require a separate decision.
    only, including after an uncertain sync. A terminal result conveys no execution authority.
 3. Only a fresh, valid HTTP 200 prepared response for that pair on the same issuer can suggest
    one same-pair resend while still authorized. Recheck cancellation and deadlines. Stop on
-   reconciliation_required with 200 or 409, stale, expired, invalid, unavailable, mismatched or
+   a status response of reconciliation_required with 200 or 409, stale, expired, invalid, unavailable, mismatched or
    unknown evidence. Bound in_progress and transient lost status polls by a small attempt limit,
    exponential delay with jitter, caller cancellation and a short monotonic timeout. Anchor
    the 30-second admission limit to monotonic time before preparation. On restart, require
@@ -62,7 +62,8 @@ assumptions.
 ## Verification
 
 1. Lose the original request before delivery.
-2. Lose the committed grant response.
+2. Lose the committed grant response. Also return grant conflict followed by active status.
+   Report the visible charge and make no suggestion.
 3. Drop a consumed refusal.
 4. Lose status requests and responses.
 5. Restart the client from durable intent, including the pre-send crash window.
@@ -74,7 +75,9 @@ assumptions.
 9. Race cancellation with delivery and suppress canceled suggestions.
 10. Expire admission while waiting for the writer.
 11. Change issuer identity, reverse time and withhold trusted clock evidence.
-12. Fail persistence and exhaust the polling or suggestion budget.
+12. Fail persistence and exhaust both budgets. After dropping an authorized initial request,
+    race two recovering owners on the fresh prepared pair. Require exactly one durable suggestion,
+    none on reopen and no additional grant requests.
 
 Check exact request counts, no replacement preparation, no unintended execution, no duplicate
 charges or events, no expiry extension, and terminal handling of both reconciliation statuses.
