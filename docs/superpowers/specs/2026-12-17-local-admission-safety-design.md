@@ -127,3 +127,81 @@ Date: 2026-12-17
 Verdict: approve
 
 Note: The reviewer checked all three changes and the added test requirements against the original findings. No open questions.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: c6c53e4655a86370c4e8960d28c8ca8bc454abb3
+Date: 2026-12-17
+Verdict: revise
+
+1. A cached runtime replaced isolated charges with an ordinary writer. Fixed in 6e0b65bc.
+2. A failed release could drop a charge on reload. Fixed in 6e0b65bc.
+3. A successor could accept a predecessor's observation. Fixed in 6e0b65bc.
+4. A model-name launch could dispatch after expiry. Fixed in 6e0b65bc.
+5. Canceling the newest watcher discarded an independent request. Fixed in 6e0b65bc.
+6. The transaction wait exceeded the source deadline. Fixed in 6e0b65bc.
+7. Published model plans accepted undated inputs. Fixed in 6e0b65bc.
+8. Missing runtime coverage removed capabilities silently. Fixed in 6e0b65bc.
+
+Note: The reviewer read the full change, ran focused race checks and reproduced all eight cases in a disposable checkout.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: c6c53e4655a86370c4e8960d28c8ca8bc454abb3
+Date: 2026-12-17
+Verdict: revise
+
+1. The default cache lost a serialized trial charge and admitted a second grant. Fixed in 6e0b65bc.
+2. Failed release durability allowed reassignment after reload. Fixed in 6e0b65bc.
+3. A pending trigger retained only the most recent owner. Fixed in 6e0b65bc.
+4. Background and HTTP refresh hints could cancel themselves on enqueue. Fixed in 6e0b65bc.
+
+Note: The reviewer inspected the change and reproduced the cache, release and two queue failures under the race detector.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: 6e0b65bcd6287a0c158b727332dbd48078b2f2c9
+Date: 2026-12-17
+Verdict: revise
+
+1. Shutdown could prevent restoration after the last release sync failed. Fixed in c4b57baf.
+
+Note: The eight earlier probes passed. The combined shutdown and sync failure reproduced three times.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: 6e0b65bcd6287a0c158b727332dbd48078b2f2c9
+Date: 2026-12-17
+Verdict: revise
+
+1. A sealed issuer could lose the original charge at takeover after a cleanup sync error. Fixed in c4b57baf.
+
+Note: The four earlier cases passed. The reviewer independently injected shutdown at the final sync and confirmed the new failure under the race detector.
+
+Kind: diff
+Reviewer: independent subagent A
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: c4b57baf570e0e1ba78e608fbdf1a7f3074d154e
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer checked the full diff and corrections, replayed nine probes and tested recovery under the race detector. A second sync failure retained both charges and blocked two successive takeover attempts with and without shutdown. Physical power loss and failure to write the recovery marker were outside this check. No open findings or questions.
+
+Kind: diff
+Reviewer: independent subagent B
+Model: OpenAI GPT
+Base: 8d977e1c54d28178852984799436ecb1861fd453
+Head: c4b57baf570e0e1ba78e608fbdf1a7f3074d154e
+Date: 2026-12-17
+Verdict: approve
+
+Note: The reviewer checked the diff and replayed all earlier cases under the race detector. A successor retained the charge after shutdown. Separate failures of the recovery sync and the writer binding blocked takeover even when the binding returned. The marker depends on a writable, durable owner descriptor. No open findings or questions.
