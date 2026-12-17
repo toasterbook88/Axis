@@ -45,9 +45,8 @@ func (c *LocalLeaseClient) resolveLoss(ctx context.Context, i leaseIntent, w lea
 }
 
 func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leaseWindow, p grantPilot) (LeaseObservation, bool, error) {
-	admission, stop := context.WithDeadline(parent, w.until)
-	defer stop()
-	ctx, cancel := context.WithTimeout(admission, pollTimeout)
+	// A charge remains observable after the right to send has expired.
+	ctx, cancel := context.WithTimeout(parent, pollTimeout)
 	defer cancel()
 	dir := c.path(i.Terms.ID)
 	release, err := persist.LockFileContext(ctx, filepath.Join(dir, "decision"))
@@ -64,9 +63,12 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 		return got, false, errors.Join(reservation.ErrReconcile, err, ctx.Err())
 	}
 	// A timer can fire before its context cancellation is observable.
-	// This deadline includes the caller, admission and preflight bounds.
+	// Check the admission window independently of the observation deadline.
 	deadline, _ := ctx.Deadline()
-	if !p.allowed() || ctx.Err() != nil || !time.Now().Before(deadline) {
+	ready := func() bool {
+		return p.allowed() && ctx.Err() == nil && time.Now().Before(deadline) && w.open()
+	}
+	if !ready() {
 		return blocked("retry_disabled", nil)
 	}
 	if err := c.spendRetry(i); err != nil {
@@ -79,7 +81,9 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 		return blocked("issuer_unqualified", err)
 	}
 	data := i.action("grant")
-	if !p.allowed() || ctx.Err() != nil || !time.Now().Before(deadline) {
+	admission, stop := context.WithDeadline(parent, w.until)
+	defer stop()
+	if !ready() {
 		return blocked("retry_disabled", nil)
 	}
 	// Hold the decision lock through handoff. The writer is constrained by

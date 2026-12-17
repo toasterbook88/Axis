@@ -14,9 +14,58 @@ import (
 )
 
 func TestGrantPilotLimits(t *testing.T) {
+	t.Run("late-status", checkLatePilotStatus)
 	t.Run("caller", func(t *testing.T) { checkRetryDeadline(t, true) })
 	t.Run("admission", func(t *testing.T) { checkRetryDeadline(t, false) })
 	t.Run("other-owner", checkRetryOwners)
+}
+
+// A delayed reply can leave less time for admission than for inspection.
+// Preserve the real status in both cases without extending write authority.
+func checkLatePilotStatus(t *testing.T) {
+	for _, committed := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			_, l := replayIssuer(t, replayStore(t))
+			c := trialClient(t, l, "")
+			post := c.post
+			until := time.Now().Add(admissionLimit)
+			requests, grants := 0, 0
+			c.post = func(ctx context.Context, data []byte) (int, []byte) {
+				requests++
+				// Leave the issuer preparation valid past the client deadline.
+				time.Sleep(100 * time.Millisecond)
+				return post(ctx, data)
+			}
+			send := func(ctx context.Context, data []byte) (int, []byte, error) {
+				grants++
+				if grants != 1 {
+					t.Fatal("late grant")
+				}
+				if committed {
+					if code, _ := post(ctx, data); code != 201 {
+						t.Fatal(code)
+					}
+				}
+				time.Sleep(time.Until(until) - 50*time.Millisecond)
+				return 0, nil, errGrantLost
+			}
+			r := trialTerms()
+			got, err := c.start(t.Context(), r, grantPilot{optIn: true, enabled: func() bool { return true }, send: send})
+			if requests != 2 || grants != 1 || got.Polls != 1 || got.WouldResend {
+				t.Fatalf("requests=%d grants=%d got=%+v", requests, grants, got)
+			}
+			if committed {
+				if err != nil || got.State != "active" || len(l.Entries()) != 1 {
+					t.Fatalf("hidden charge: %+v %v", got, err)
+				}
+			} else if err == nil || got.State != "prepared" || len(l.Entries()) != 0 {
+				t.Fatalf("late pending pair: %+v %v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(c.path(r.ID), "retry")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("late spend")
+			}
+		})
+	}
 }
 
 func checkRetryDeadline(t *testing.T, caller bool) {
