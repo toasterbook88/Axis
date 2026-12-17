@@ -219,6 +219,37 @@ func TestLeaseRecoveryBackoff(t *testing.T) {
 	})
 }
 
+func TestLeaseRecoveryInterruptedShadow(t *testing.T) {
+	for _, fault := range []string{"sync", "cancel"} {
+		_, l := replayIssuer(t, replayStore(t))
+		c := trialClient(t, l, "")
+		i, err := c.prepare(t.Context(), trialTerms())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		c.write = func(path string, data []byte) error {
+			if err := writeDurable(path, data); err != nil {
+				return err
+			}
+			if fault == "sync" {
+				return errors.New("uncertain directory sync")
+			}
+			cancel()
+			return nil
+		}
+		got, err := c.Recover(ctx, i.Terms.ID, trustedTrial())
+		cancel()
+		if err == nil || got.WouldResend {
+			t.Fatalf("%s: %+v %v", fault, got, err)
+		}
+		got, err = trialClient(t, l, c.dir).Recover(t.Context(), i.Terms.ID, trustedTrial())
+		if err != nil || got.WouldResend || got.Reason != "suggestion_spent" || len(l.Entries()) != 0 {
+			t.Fatalf("reopen after %s: %+v %v", fault, got, err)
+		}
+	}
+}
+
 func TestLeaseRecoveryInactive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, state := range []string{"expired", "stale", "reconciliation_required"} {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -292,6 +293,7 @@ func checkEvidence(t *testing.T) {
 
 func checkBudgets(t *testing.T) {
 	checkFailedIntent(t)
+	checkShadowOwners(t)
 	_, l := replayIssuer(t, replayStore(t))
 	c := trialClient(t, l, "")
 	i, err := c.prepare(t.Context(), trialTerms())
@@ -309,5 +311,80 @@ func checkBudgets(t *testing.T) {
 	got, err := c.Recover(t.Context(), i.Terms.ID, trustedTrial())
 	if !errors.Is(err, reservation.ErrReconcile) || got.WouldResend || got.Reason != "poll_limit" || calls != 4 || len(l.Entries()) != 0 {
 		t.Fatalf("poll budget: %+v %v calls=%d", got, err, calls)
+	}
+}
+
+func checkShadowOwners(t *testing.T) {
+	b := replayStore(t)
+	_, l := replayIssuer(t, b)
+	c := trialClient(t, l, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := trialTerms()
+	calls := 0
+	post := c.post
+	c.post = func(ctx context.Context, data []byte) (int, []byte) {
+		calls++
+		if calls == 2 {
+			i, err := c.load(r.ID)
+			if err != nil || !bytes.Equal(data, i.action("grant")) {
+				t.Fatal("expected one initial grant")
+			}
+			cancel() // interrupt the client before automatic inquiry
+			return 0, nil
+		}
+		return post(ctx, data)
+	}
+	if got, err := c.Start(ctx, r); !errors.Is(err, context.Canceled) || calls != 2 || got.WouldResend {
+		t.Fatalf("lost initial request: %+v %v calls=%d", got, err, calls)
+	}
+	before := trialImage(t, b)
+	i, err := c.load(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var polls atomic.Int32
+	owner := func() *LocalLeaseClient {
+		client := trialClient(t, l, c.dir)
+		send := client.post
+		client.post = func(ctx context.Context, data []byte) (int, []byte) {
+			polls.Add(1)
+			if !bytes.Equal(data, i.action("status")) {
+				t.Error("shadow owner attempted mutation")
+				return 0, nil
+			}
+			return send(ctx, data)
+		}
+		return client
+	}
+	start := make(chan struct{})
+	results := make(chan LeaseObservation, 2)
+	for range 2 {
+		client := owner()
+		go func() {
+			<-start
+			got, err := client.Recover(t.Context(), r.ID, trustedTrial())
+			if err != nil || got.State != "prepared" {
+				t.Errorf("owner: %+v %v", got, err)
+			}
+			results <- got
+		}()
+	}
+	close(start)
+	a, d := <-results, <-results
+	if a.WouldResend == d.WouldResend {
+		t.Fatalf("expected exactly one suggestion: %+v %+v", a, d)
+	}
+	got, err := owner().Recover(t.Context(), r.ID, trustedTrial())
+	if err != nil || got.WouldResend || got.Reason != "suggestion_spent" || polls.Load() != 3 || !bytes.Equal(before, trialImage(t, b)) || len(l.Entries()) != 0 {
+		t.Fatalf("reopened: %+v err=%v polls=%d", got, err, polls.Load())
+	}
+	for _, name := range []string{"suggestion.json", "stop.json"} {
+		path := filepath.Join(c.path(r.ID), name)
+		data, err := os.ReadFile(path)
+		var rec shadowDecision
+		if err != nil || !privatePath(path, false) || persist.DecodeStrictJSON(data, &rec) != nil || rec.WouldResend != (name == "suggestion.json") || rec.State != "prepared" || rec.Polls != 1 || rec.At.IsZero() {
+			t.Fatalf("shadow record %s: %+v err=%v", name, rec, err)
+		}
 	}
 }

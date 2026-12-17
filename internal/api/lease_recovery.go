@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/persist"
@@ -68,19 +70,14 @@ func unknownLease() LeaseObservation {
 func (c *LocalLeaseClient) observe(ctx context.Context, i leaseIntent, w leaseWindow) (LeaseObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
-	got, err := c.poll(ctx, i)
-	if err == nil && got.State == "prepared" {
-		switch {
-		case w.reason != "":
-			got.Reason = w.reason
-		case !w.open():
-			got.Reason = "deadline"
-		default:
-			got.Reason = "same_pair"
-			got.WouldResend = true
-		}
+	release, err := persist.LockFileContext(ctx, filepath.Join(c.path(i.Terms.ID), "decision"))
+	if err != nil {
+		return unknownLease(), err
 	}
-	return got, err
+	defer release()
+	got, pollErr := c.poll(ctx, i)
+	got, writeErr := c.record(ctx, i, w, got)
+	return got, errors.Join(pollErr, writeErr)
 }
 
 func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObservation, error) {
@@ -110,9 +107,9 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 		if c.ledger.IssuerFingerprint() != i.Issuer {
 			return unknown, reservation.ErrReconcile
 		}
-		if code == 0 {
+		if code == 0 { // Lost status request or reply.
 			continue
-		} // lost status request or reply
+		}
 		got, err := i.classify(code, body)
 		if err != nil || (inProgress && got.State == "prepared") {
 			return unknown, reservation.ErrReconcile

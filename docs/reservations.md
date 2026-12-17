@@ -64,6 +64,36 @@ Restart clears that in-memory time bound. A trustworthy clock is required
 across restart. On a clock correction, reconcile outstanding leases before
 resuming work.
 
+### Local recovery trial
+
+Run `go run ./hack/reservation-recovery` to exercise a synthetic grant and a
+read-only lookup from a new client. The example creates and discards its own
+isolated store and journal. It accepts no endpoint, opens no listener and
+does not use the daemon. Automatic grant retries are disabled.
+
+The trial client needs a dedicated, persistent, owner-only journal directory
+and one stable caller reference per intent. Keep that directory across
+restarts. A claim is permanent even if preparation fails. The client writes
+the request, store fingerprint, both handles and timing evidence before
+the initial grant. A failed write stops the grant. Never clear a claim or
+create a replacement to work around a missing reply.
+
+After an ambiguous grant the client asks for the original pair's status.
+It can poll up to four times within one second on lost status messages or
+`in_progress`. A grant conflict can still lead to a visible charge. A status
+of `reconciliation_required` stops recovery on both HTTP 200 and HTTP 409.
+An active charge is not proof of execution or historical attribution.
+
+Only a fresh `prepared` response can produce a shadow suggestion. On reopen,
+the caller must explicitly confirm continued authorization and independently
+bound the relative wall-clock error to two seconds. The client subtracts
+that margin, rejects reversed time and uses monotonic deadlines thereafter.
+Without this evidence, only inspection is available. The journal retains
+at most one `suggestion.json` and the latest `stop.json` per reference.
+Each describes a decision at observation time. Neither triggers a write
+to the issuer. Treat uncertain storage or cancellation as a stop even if
+a previous suggestion exists.
+
 ### Storage requirements
 
 Keep the private ordinary writer lock (`ledger.json.lock`) with its ledger.
