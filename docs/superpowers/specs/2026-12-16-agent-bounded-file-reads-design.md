@@ -99,9 +99,7 @@ Verdict: approve-with-changes
 1. A complete file starting with the label prefix appeared to be an excerpt.
    Fixed in 421706e5 with a neutral byte count and direct and deferred regression tests.
 
-Note: Checked all ten files, agent race tests, two parallel calls, file feedback and
-local repository gates in a separate clone. Publication checking was unavailable in
-this review.
+Note: Checked all ten files, agent races, parallel calls, feedback and local gates in a separate clone. Release publication was unverified in this review.
 
 Kind: diff
 Reviewer: fresh-context Codex subagent B
@@ -115,5 +113,4 @@ Verdict: approve-with-changes
    EOF label. Fixed in 421706e5 by testing the complete suffix first and adding
    regression cases at 128, 2,048 and 32,000 bytes.
 
-Note: Checked all ten files, agent race tests, request estimates, repository gates
-and exact-fit suffixes in a separate clone.
+Note: Checked all ten files, agent races, request estimates, repository gates and exact-fit suffixes in a separate clone.
