@@ -48,7 +48,11 @@
           },
           "ram_allocatable_mb": 8192,
           "status": "complete",
-          "collected_at": "<TIME>"
+          "collected_at": "<TIME>",
+          "runtime_evidence": {
+            "observed_at": "<TIME>",
+            "coverage": "observed"
+          }
         }
       ],
       "summary": {

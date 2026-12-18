@@ -35,9 +35,12 @@ func makeDualGPUSnapshot() *models.ClusterSnapshot {
 		Timestamp: now,
 		Nodes: []models.NodeFacts{
 			{
-				Name:     "lab-1",
-				Hostname: "localhost",
-				Status:   models.StatusComplete,
+				Name:            "lab-1",
+				Hostname:        "localhost",
+				Status:          models.StatusComplete,
+				CollectedAt:     now,
+				RuntimeEvidence: models.RuntimeEvidence{ObservedAt: now, Coverage: models.RuntimeObserved},
+				Resources:       &models.Resources{RAMTotalMB: 32768, RAMFreeMB: 16384},
 				ResidentModels: []models.ResidentModel{
 					{
 						Name:           "llama-27b",
@@ -796,6 +799,25 @@ func TestModelEvictFailsWhenNoMatch(t *testing.T) {
 	}
 	if len(runner.evictedTargets) != 0 {
 		t.Fatalf("unexpected eviction occurred: %+v", runner.evictedTargets)
+	}
+}
+
+func TestModelResumeRejectsExpiredRuntime(t *testing.T) {
+	snap := makeDualGPUSnapshot()
+	snap.Nodes[0].RuntimeEvidence.ObservedAt = snap.Timestamp.Add(-models.RuntimeMaxAge)
+	stubModelSnapshot(t, snap)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "lab-1"}}})
+	runner := &fakeModelRunner{}
+	prevRunner := defaultModelRunner
+	defaultModelRunner = runner
+	defer func() { defaultModelRunner = prevRunner }()
+
+	cmd := modelResumeCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"llama-27b", "--node", "lab-1"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "current core and runtime evidence required") || len(runner.resumedReceipts) != 0 {
+		t.Fatalf("resumed=%v err=%v", runner.resumedReceipts, err)
 	}
 }
 

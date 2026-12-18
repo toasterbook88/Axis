@@ -381,7 +381,8 @@ func registerRoutesSource(mux *http.ServeMux, cache snapshotCache, authn apiAuth
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := refreshCache(cache, r.Context(), trigger); err != nil {
+		// The request ends on 204. A queued hint must survive that cleanup.
+		if err := refreshCache(cache, daemon.WithDaemonQueue(r.Context()), trigger); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -585,7 +586,7 @@ func scheduleCacheRefresh(cache snapshotCache, trigger string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
 		defer cancel()
-		if err := refreshCache(cache, ctx, trigger); err != nil {
+		if err := refreshCache(cache, daemon.WithDaemonQueue(ctx), trigger); err != nil {
 			slog.Error("api: async refresh failed", "trigger", trigger, "error", err)
 		}
 	}()

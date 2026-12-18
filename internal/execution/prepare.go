@@ -20,6 +20,7 @@ import (
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/scripts"
 	"github.com/toasterbook88/axis/internal/skills"
+	"github.com/toasterbook88/axis/internal/snapshotview"
 	"github.com/toasterbook88/axis/internal/state"
 	"github.com/toasterbook88/axis/internal/turboexec"
 )
@@ -231,10 +232,10 @@ func CanReserve(snap *models.ClusterSnapshot, node string, mb int64) bool {
 
 	for _, n := range models.CapacityView(snap.Nodes) {
 		if n.Name == node {
-			return placement.CanReserveRAM(n, mb)
+			return placement.CanReserveRAM(n.ProjectedAt(time.Now()), mb)
 		}
 	}
-	return true
+	return false
 }
 
 func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req GuardedExecutionRequest) (PreparedExecution, error) {
@@ -261,9 +262,6 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 		prepared.Err = err
 		return prepared, err
 	}
-
-	prepared.Result.SnapshotStatus = rt.Snapshot.Status
-	prepared.Result.Summary = &rt.Snapshot.Summary
 
 	skillStore := rt.Skills
 	if skillStore == nil {
@@ -299,16 +297,17 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 	}
 	prepared.Requirements = reqs
 
-	if rt == nil || rt.Snapshot == nil {
-		err := fmt.Errorf("cluster snapshot is not available")
-		prepared.Result.Error = err.Error()
-		prepared.Err = err
-		return prepared, err
-	}
-	nodesToEvaluate := rt.Snapshot.Nodes
+	// Keep the complete observation set through identity and age checks.
+	// Every subsequent choice, including context construction and wrappers,
+	// must use this same restricted view, never the raw row after ranking.
+	snap := snapshotview.Clone(rt.Snapshot)
+	snap.ProjectEvidence(time.Now())
+	prepared.Result.SnapshotStatus = snap.Status
+	prepared.Result.Summary = &snap.Summary
+	nodesToEvaluate := snap.Nodes
 	if req.RequestedNode != "" {
 		var matchedNode *models.NodeFacts
-		for _, n := range models.CapacityView(rt.Snapshot.Nodes) {
+		for _, n := range snap.Nodes {
 			if strings.EqualFold(n.Name, req.RequestedNode) {
 				nodeCopy := n
 				matchedNode = &nodeCopy
@@ -333,7 +332,7 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 	if req.Events != nil {
 		req.Events.PlacementDecided(req.Description, decision.Node, decision.FitScore, decision.OK)
 	}
-	prepared.Result.Reasoning = runtimectx.PrependWarningReasoning(decision.Reasoning, rt.Snapshot.Warnings)
+	prepared.Result.Reasoning = runtimectx.PrependWarningReasoning(decision.Reasoning, snap.Warnings)
 	prepared.Result.Node = decision.Node
 	prepared.Result.Tool = decision.Tool
 	prepared.Result.Workload = decision.Workload
@@ -353,7 +352,7 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 		return prepared, err
 	}
 
-	targetNode, ok := findNodeFacts(rt.Snapshot, decision.Node)
+	targetNode, ok := findNodeFacts(snap, decision.Node)
 	if !ok {
 		err := fmt.Errorf("node %q not found in snapshot", decision.Node)
 		prepared.Result.Error = err.Error()
@@ -379,7 +378,7 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 
 	reservationMB := placement.ReservationMBForRequirements(reqs)
 	prepared.ReservationMB = reservationMB
-	if !CanReserve(rt.Snapshot, decision.Node, reservationMB) {
+	if !CanReserve(snap, decision.Node, reservationMB) {
 		var err error
 		if req.RequestedNode != "" {
 			err = fmt.Errorf("requested node %q rejected by placement: reservation cap exceeded (%d MB request)", req.RequestedNode, reservationMB)
@@ -420,7 +419,7 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 	}
 
 	if req.BuildContextJSON != nil {
-		contextJSON, err := req.BuildContextJSON(rt.Snapshot, rt.State, decision, req.Description, intent.MatchedScript, intent.MatchedSkill)
+		contextJSON, err := req.BuildContextJSON(snap, rt.State, decision, req.Description, intent.MatchedScript, intent.MatchedSkill)
 		if err != nil {
 			prepared.Result.Error = err.Error()
 			prepared.Err = err
@@ -438,6 +437,11 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 	}
 	prepared.Command = commandToRun
 	prepared.ExtraEnv = append(turboPlan.Env, nixPlan.Env...)
+	if err := prepared.checkEvidence(ctx); err != nil {
+		prepared.Result.Error = err.Error()
+		prepared.Err = err
+		return prepared, err
+	}
 	prepared.Result.ExecID = generateExecID(prepared.Result.Node)
 
 	return prepared, nil
@@ -446,6 +450,10 @@ func PrepareGuardedExecution(ctx context.Context, rt *runtimectx.Context, req Gu
 func RunPreparedExecution(ctx context.Context, prepared PreparedExecution) (GuardedExecutionResult, error) {
 	if prepared.Err != nil || prepared.Result.Blocked {
 		return prepared.Result, prepared.Err
+	}
+	if err := prepared.checkEvidence(ctx); err != nil {
+		prepared.Result.Error = err.Error()
+		return prepared.Result, err
 	}
 
 	if prepared.Request.OwnerSurface == OwnerSurfaceTaskRun {
@@ -462,39 +470,14 @@ func RunPreparedExecution(ctx context.Context, prepared PreparedExecution) (Guar
 		prepared.Request.OnReady(prepared.Result)
 	}
 
-	if models.IsLocalNode(prepared.TargetNode) {
-		return runLocal(
-			ctx,
-			prepared.State,
-			prepared.SkillStore,
-			prepared.Owner,
-			prepared.Request,
-			prepared.Requirements,
-			prepared.Result,
-			prepared.ReservationMB,
-			prepared.Command,
-			prepared.ExtraEnv,
-			prepared.ContextJSON,
-			prepared.Ledger,
-		)
+	if err := prepared.checkEvidence(ctx); err != nil {
+		prepared.Result.Error = err.Error()
+		return prepared.Result, err
 	}
-
-	return runRemote(
-		ctx,
-		prepared.State,
-		prepared.SkillStore,
-		prepared.Owner,
-		prepared.Request,
-		prepared.Requirements,
-		prepared.Result,
-		prepared.TargetConfig,
-		prepared.TargetNode.ResolvedDialTarget,
-		prepared.ReservationMB,
-		prepared.Command,
-		prepared.ExtraEnv,
-		prepared.ContextJSON,
-		prepared.Ledger,
-	)
+	if models.IsLocalNode(prepared.TargetNode) {
+		return runLocal(ctx, &prepared)
+	}
+	return runRemote(ctx, &prepared)
 }
 
 func prepareRequirements(description, mode string, intent Intent) models.TaskRequirements {

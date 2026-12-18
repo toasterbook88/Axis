@@ -25,6 +25,102 @@ When you run a task via the CLI, the execution path (`internal/execution/guarded
 ### HTTP API
 `POST /v2/reservations` creates a manual ledger entry after validating its node and positive RAM request. The authenticated API also supports listing reservations, fetching or deleting an entry by ID, and posting heartbeats to `/v2/reservations/{id}/heartbeat`.
 
+### Single-use IDs and lost replies
+
+Keep the original physical ID for release and heartbeat. Each ordinary
+grant spends its ID permanently within that store, across expiry, release,
+reclamation and restart. HTTP and `triangle_request_lease` still accept an
+omitted ID. An identical anonymous request counts as the same intent,
+including its requested duration. A second intentional grant needs a fresh
+explicit ID or a fresh preparation. Never create one just to retry a timeout.
+
+After losing a reply, inspect the original ID or listing first. Standalone
+MCP provides `inspect_reservation` and `list_reservations`. A missing entry
+cannot establish whether an earlier grant committed. Resolve uncertain
+outcomes and outstanding deliveries before authorizing new work.
+
+### Isolated issuer trial
+
+Only a separately provisioned local issuer with an authenticated HTTP
+operator supports the following POST actions on `/v2/reservations`. The
+standard daemon and standalone MCP do not provide prepared grants.
+
+| Action | Request fields besides `action` | Result |
+|---|---|---|
+| `prepare` | `node`, `ram_mb`, optional `id` as a reference, `description`, `ttl_seconds` (0–86400) | Save both `operation_id` and `lease_id` before sending a grant. No charge yet. |
+| `grant` | Both IDs only | One attempt using the prepared terms. A duplicate or unknown operation returns 409. |
+| `cancel` | Both IDs only | Retire an unused preparation. |
+| `status` | `lease_id`, optionally `operation_id` | Read pending work by pair or the current commitment by physical ID, including after restart. |
+
+Preparations expire after 30 seconds and disappear on restart. Each issuer
+holds at most 256 requests of up to 8 KiB each. Omitted or zero lease TTL
+means no hard expiry. The lease clock starts at admission. Status can report
+`prepared`, `in_progress`, `active`, `stale`, `expired` or
+`reconciliation_required`. Inactive isolated charges remain reserved until
+explicitly released. No status authorizes execution or an automatic retry.
+All access is scoped to one trusted operator for the entire store.
+Within one issuer process a reversed clock cannot undo an observed deadline.
+Restart clears that in-memory time bound. A trustworthy clock is required
+across restart. On a clock correction, reconcile outstanding leases before
+resuming work.
+
+### Local recovery trial
+
+Run `go run ./hack/reservation-recovery` to exercise a synthetic grant and a
+read-only lookup from a new client. The example creates and discards its own
+isolated store and journal. It accepts no endpoint, opens no listener and
+does not use the daemon. Automatic grant retries are disabled.
+
+Only package tests can opt an individual call into the local retry pilot.
+The pilot requires a live enable check, an explicit transport loss with no
+response, and a fresh qualified preparation for the same pair. The original
+can still arrive. A bare zero status or HTTP error cannot authorize another
+send. The pilot exclusively creates `retry/` inside the intent and durably
+writes `spend.sha256` there before handing off the identical grant once.
+An incomplete record consumes the allowance. Preserve it with the journal.
+After that attempt only bounded status queries may follow. Neither a shadow
+decision nor a restart can initiate a grant.
+
+The trial client needs a dedicated, persistent, owner-only journal directory
+and one stable caller reference per intent. Keep that directory across
+restarts. A claim is permanent even if preparation fails. The client writes
+the request, store fingerprint, both handles and timing evidence before
+the initial grant. A failed write stops the grant. Even a visible checksum
+is insufficient without the readiness marker created after both files sync.
+Recovery must sync the marker directory again and recheck the entire
+intent before reporting a suggestion. A later successful sync can restore
+inspection of an intact record. It never restarts the original grant.
+Never clear a claim or
+create a replacement to work around a missing reply.
+
+After an ambiguous grant the client asks for the original pair's status.
+Each observation can poll up to four times within one second on lost status messages or
+`in_progress`. A grant conflict can still lead to a visible charge. A status
+of `reconciliation_required` stops recovery on both HTTP 200 and HTTP 409.
+An active charge is not proof of execution or historical attribution.
+
+Only a fresh `prepared` response can produce a shadow suggestion. On reopen,
+the caller must explicitly confirm continued authorization and independently
+bound the relative wall-clock error to two seconds. The client subtracts
+that margin, rejects reversed time and uses monotonic deadlines thereafter.
+Without this evidence, only inspection is available. The journal retains
+at most one `suggestion.json` and the latest `stop.json` per reference.
+Each describes a decision at observation time. Neither triggers a write
+to the issuer. Treat uncertain storage or cancellation as a stop even if
+a previous suggestion exists.
+
+### Storage requirements
+
+Keep the private ordinary writer lock (`ledger.json.lock`) with its ledger.
+It stores checksummed fingerprints of spent IDs. Never truncate, replace or
+recreate it to clear a failure. A crash before the charge commits may still
+consume an ID. The isolated trial stores its history in a v2 ledger and
+refuses v1 stores. No history can be inferred for grants retired before
+adoption. Use current writers only and exclude out-of-band replacements
+or rollback. Each store accepts up to 65,536 fingerprints, one per ordinary
+grant plus one per anonymous grant. At exhaustion or on invalid history,
+new grants stop. Reconcile with the operator before changing stores.
+
 ## 3. How reservations expire
 
 Reservations are liveness-sensitive. Each reservation carries a `LastHeartbeat` timestamp. The runner sends heartbeats every **15 seconds** (`executionHeartbeatInterval` in `internal/execution/guarded.go`).

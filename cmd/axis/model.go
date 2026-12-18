@@ -688,6 +688,22 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 	return models.ModelSpec{}, fmt.Errorf("unable to resolve model spec or weights for %q (not found in local filesystem or cluster disk weights)", input)
 }
 
+// Check again at dispatch. Configuration lookup and engine probes may
+// outlive the evidence that allowed the target to be selected.
+func checkModelLaunchEvidence(node models.NodeFacts, action string) error {
+	if node.CapacityConflict != "" {
+		return fmt.Errorf("cannot %s model on %q: identity conflict: %s", action, node.Name, node.CapacityConflict)
+	}
+	if !node.CapacityEligible() {
+		return fmt.Errorf("cannot %s model on %q: complete resource observation required", action, node.Name)
+	}
+	now := time.Now()
+	if !node.RuntimeEvidence.Current(now) || node.CoreIssue(now) != "" {
+		return fmt.Errorf("cannot %s model on %q: current core and runtime evidence required", action, node.Name)
+	}
+	return nil
+}
+
 func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights string, port int, runner modelProcessRunner) error {
 	startedAt := time.Now().UTC()
 	live, _ := cmd.Flags().GetBool("live")
@@ -715,11 +731,8 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if err != nil {
 		return err
 	}
-	if nf.CapacityConflict != "" {
-		return fmt.Errorf("cannot start model on %q: identity conflict: %s", nf.Name, nf.CapacityConflict)
-	}
-	if !nf.CapacityEligible() {
-		return fmt.Errorf("cannot start model on %q: complete resource observation required", nf.Name)
+	if err := checkModelLaunchEvidence(nf, "start"); err != nil {
+		return err
 	}
 	if profile.Engine == models.EngineOllama {
 		return placeOllamaModel(ctx, cmd, nf, cfgNode, profile, source, snap, startedAt, format)
@@ -752,6 +765,9 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return err
 	}
 
+	if err := checkModelLaunchEvidence(nf, "start"); err != nil {
+		return err
+	}
 	startErr := runner.Start(ctx, nf, cfgNode, plan)
 	if startErr == nil {
 		startErr = runner.Probe(ctx, nf, cfgNode, plan.Port)
@@ -1268,6 +1284,9 @@ func runModelResume(ctx context.Context, cmd *cobra.Command, targetSpec, receipt
 		return err
 	}
 
+	if err := checkModelLaunchEvidence(nf, "resume"); err != nil {
+		return err
+	}
 	resumeErr := runner.Resume(ctx, nf, cfgNode, *receipt)
 	if resumeErr == nil && ctx.Err() != nil {
 		resumeErr = ctx.Err()
@@ -2082,7 +2101,11 @@ func placeMLXModel(ctx context.Context, cmd *cobra.Command, node models.NodeFact
 			receipt.PublicationID = snap.Publication.ID
 		}
 	}
-	if _, startErr := runNodeScript(ctx, node, cfgNode, shellStartLabeled("mlx_lm.server", argv, profile.Port)); startErr != nil {
+	script := shellStartLabeled("mlx_lm.server", argv, profile.Port)
+	if err := checkModelLaunchEvidence(node, "start"); err != nil {
+		return err
+	}
+	if _, startErr := runNodeScript(ctx, node, cfgNode, script); startErr != nil {
 		receipt.Status = models.ModelOperationFailed
 		receipt.Disposition = "failed"
 		receipt.Error = startErr.Error()
@@ -2119,6 +2142,9 @@ func placeOllamaModel(ctx context.Context, cmd *cobra.Command, node models.NodeF
 	}
 	script, err := modellife.OllamaLoadScript(profile.OllamaModel, profile.OllamaKeepAlive, profile.OllamaNumCtx)
 	if err != nil {
+		return err
+	}
+	if err := checkModelLaunchEvidence(node, "start"); err != nil {
 		return err
 	}
 	out, runErr := runNodeScript(ctx, node, cfgNode, script)

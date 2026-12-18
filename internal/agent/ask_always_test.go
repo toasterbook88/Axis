@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/execution"
@@ -83,6 +84,7 @@ func runTaskAgent(rec *askRecorder) (*Agent, *int) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{{
 				Name: "local", Hostname: "localhost", Status: models.StatusComplete,
+				CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 				Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096, Pressure: "low", CPUCores: 8},
 			}},
 			Summary: models.ClusterSummary{TotalNodes: 1, ReachableNodes: 1},

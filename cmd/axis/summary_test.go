@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/toasterbook88/axis/internal/auth"
@@ -144,8 +145,9 @@ func TestSummaryCommandDaemonCache(t *testing.T) {
 		},
 		Nodes: []models.NodeFacts{
 			{
-				Name:   "local",
-				Status: models.StatusComplete,
+				Name:        "local",
+				Status:      models.StatusComplete,
+				CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 				Resources: &models.Resources{
 					RAMTotalMB: 16 * 1024,
 					GPUs: []models.GPUInfo{

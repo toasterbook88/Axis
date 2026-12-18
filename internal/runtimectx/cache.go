@@ -56,6 +56,11 @@ func LoadCachedWithAddr(ctx context.Context, daemonAddr string) (*Context, error
 		snap = bootstrapSkeletonSnapshot(cfg)
 		source = "bootstrap"
 	}
+	// This context attaches an ordinary writable ledger. Never import a
+	// trial publication into it, or fall back to a different authority.
+	if snap.Publication != nil && snap.Publication.Ledger.Isolated {
+		return nil, fmt.Errorf("isolated issuer snapshot cannot initialize the default runtime")
+	}
 
 	st, err := loadState()
 	if err != nil && st == nil {
@@ -109,6 +114,7 @@ func LoadCachedWithAddr(ctx context.Context, daemonAddr string) (*Context, error
 	}
 
 	applyReservationEntries(snap, st, ledgerEntries, ledgerAvailable)
+	snap.ProjectEvidence(time.Now())
 	if err != nil {
 		models.AppendWarningIfMissing(snap, models.Warning{
 			Kind:    "state",
@@ -176,7 +182,7 @@ func badgeCacheRead(snap *models.ClusterSnapshot, source string) {
 	if snap == nil {
 		return
 	}
-	snap.RecheckCapacity()
+	snap.ProjectEvidence(time.Now())
 	var age time.Duration
 	if !snap.Timestamp.IsZero() {
 		age = max(time.Since(snap.Timestamp).Round(time.Second), 0)

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,9 +69,9 @@ func (e Entry) IsStale(now time.Time, window time.Duration) bool {
 	return diff > window
 }
 
-// IsExpired returns true if the entry has a hard expiry that has passed.
+// IsExpired includes the deadline itself.
 func (e Entry) IsExpired(now time.Time) bool {
-	return e.Managed == (ManagedHold{}) && !e.ExpiresAt.IsZero() && now.After(e.ExpiresAt)
+	return e.Managed == (ManagedHold{}) && !e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt)
 }
 
 type LivenessState string
@@ -162,6 +163,11 @@ type Ledger struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
+	// Limit changes must be ordered with the final admission decision and
+	// replacement, but never block revocation behind a wait for the file lock.
+	limitsMu     sync.RWMutex
+	nodeObserved map[string]time.Time
+
 	// nodeRAM maps node name → total RAM in MB (populated from snapshots).
 	nodeRAM map[string]int64
 	// nodeTargets binds names to the physical targets observed at grant time.
@@ -182,7 +188,8 @@ type Ledger struct {
 	// both are needed. Holding it during I/O leaves mu free so concurrent
 	// readers are not blocked while the ledger is written to disk.
 	fileMu   sync.Mutex
-	lockFile *os.File // file lock for cross-process synchronization
+	lockFile *os.File     // file lock for cross-process synchronization
+	issuer   *issuerLease // non-nil only for an isolated ordinary issuer
 
 	// Metrics
 	totalReserved   int64
@@ -210,6 +217,11 @@ func NewLedger(limits Limits, logger *slog.Logger) *Ledger {
 // SetNodeCapacity updates the total RAM capacity for a node.
 // Called when snapshots are refreshed.
 func (l *Ledger) SetNodeCapacity(node string, totalRAMMB int64) {
+	if l.IsIssuer() {
+		return
+	}
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nodeRAM[node] = totalRAMMB
@@ -218,6 +230,11 @@ func (l *Ledger) SetNodeCapacity(node string, totalRAMMB int64) {
 // SetNodeReserve updates the system reserve override for a node.
 // A value <= 0 clears the override and falls back to limits.SystemReserveMB.
 func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
+	if l.IsIssuer() {
+		return
+	}
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if reserveMB <= 0 {
@@ -230,20 +247,31 @@ func (l *Ledger) SetNodeReserve(node string, reserveMB int64) {
 // SetNodeLimits replaces the whole snapshot's capacity, keeping existing
 // commitments even when their node disappears. A nil snapshot revokes grants.
 func (l *Ledger) SetNodeLimits(nodes []models.NodeFacts) {
+	l.limitsMu.Lock()
+	defer l.limitsMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	clear(l.nodeRAM)
 	clear(l.nodeReserve)
 	l.nodeTargets = make(map[string]string)
+	l.nodeObserved = make(map[string]time.Time)
+	now := l.now()
 	rows := models.CapacityView(nodes)
 	l.owners = NewChargeOwners(rows)
 	for _, n := range rows {
 		// A cleared binding may reflect a conflict hidden by deduplication
 		// in an older publication. Never recreate it by name.
-		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID {
+		if !n.CapacityEligible() || n.ObservedStableID() != n.ReservationTargetID || l.IssuerCapacityIssue(n) != "" {
 			continue
 		}
 		l.nodeRAM[n.Name] = n.Resources.RAMTotalMB
+		// Preserve an explicit invalid source. It must not become eligible
+		// later when the wall clock catches up with a future timestamp.
+		if n.CoreIssue(now) == "" {
+			l.nodeObserved[n.Name] = n.CollectedAt
+		} else {
+			l.nodeObserved[n.Name] = time.Time{}
+		}
 		if n.SystemReserveMB > 0 {
 			l.nodeReserve[n.Name] = n.SystemReserveMB
 		}
@@ -271,6 +299,9 @@ func checkOrdinaryRequest(req Entry) error {
 	if req.Managed != (ManagedHold{}) || strings.HasPrefix(req.ID, managedIDPrefix) {
 		return ErrManagedHold
 	}
+	if !validLeaseID(req.ID) || strings.HasPrefix(req.ID, leasePrefix) || strings.HasPrefix(req.ID, operationPrefix) {
+		return errors.New("reservation: invalid or reserved lease ID")
+	}
 	if req.VRAMMB != 0 {
 		return errors.New("reservation: ordinary grants require zero VRAM; a device-bound managed claim is required for VRAM")
 	}
@@ -282,32 +313,54 @@ func (l *Ledger) ReserveContext(ctx context.Context, req Entry) (*Entry, error) 
 	if err := checkOrdinaryRequest(req); err != nil {
 		return nil, err
 	}
-	return l.reserve(ctx, Path(), req, grantWindow{}, nil, nil)
+	return l.reserve(ctx, l.path(), req, grantWindow{}, nil, nil)
 }
 
 type grantWindow struct {
-	observedAt time.Time // set only for a standalone snapshot grant
-	before     time.Time
+	intent      string // optional anonymous request fingerprint
+	ttl         time.Duration
+	observedAt  time.Time // set only for a standalone snapshot grant
+	before      time.Time
+	sourceLimit time.Duration
 }
 
-// ReserveFromSnapshot uses a private ledger. Reclamation and admission share
-// one reload and one write, so refusal cannot persist a partial sweep.
-func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration) (*Entry, error) {
-	if err := checkOrdinaryRequest(req); err != nil {
+// ReserveFromSnapshot uses a private ledger. The optional relative TTL is
+// resolved at admission and is required for anonymous triangle requests.
+// Reclamation and admission share one write, so refusal cannot persist a sweep.
+func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration, ttl ...time.Duration) (*Entry, error) {
+	var window grantWindow
+	if len(ttl) != 0 {
+		if len(ttl) != 1 || ttl[0] <= 0 || !req.ExpiresAt.IsZero() {
+			return nil, errors.New("invalid lease duration")
+		}
+		var err error
+		req, window, err = legacyGrant(req, "lease", ttl[0])
+		if err != nil {
+			return nil, err
+		}
+	} else if err := checkOrdinaryRequest(req); err != nil {
 		return nil, err
 	}
 	if snap == nil || snap.Timestamp.IsZero() || maxAge <= 0 {
 		return nil, errors.New("reservation: snapshot time and positive freshness window required")
 	}
-	window := grantWindow{observedAt: snap.Timestamp, before: snap.Timestamp.Add(maxAge)}
+	if snap.Publication != nil && snap.Publication.Ledger.Isolated {
+		return nil, errors.New("reservation: isolated snapshots require the owning issuer")
+	}
+	window.observedAt, window.before, window.sourceLimit = snap.Timestamp, snap.Timestamp.Add(maxAge), min(maxAge, models.CoreMaxAge)
 	now := time.Now()
 	if now.Before(window.observedAt) || !now.Before(window.before) {
 		return nil, errors.New("reservation: cluster snapshot is stale or from the future")
 	}
-	ctx, cancel := context.WithDeadline(ctx, window.before)
-	defer cancel()
 	l := NewLedger(DefaultLimits(), nil)
 	l.SetNodeLimits(snap.Nodes)
+	if at := l.nodeObserved[req.Node]; !at.IsZero() {
+		if deadline := at.Add(window.sourceLimit); deadline.Before(window.before) {
+			window.before = deadline
+		}
+	}
+	ctx, cancel := context.WithDeadline(ctx, window.before)
+	defer cancel()
 	return l.reserve(ctx, Path(), req, window, nil, nil)
 }
 
@@ -354,6 +407,10 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		}
 		if !window.observedAt.IsZero() {
 			l.mu.Lock()
+			if l.entries[req.ID] != nil {
+				l.mu.Unlock()
+				return nil, fmt.Errorf("%w %q", ErrDuplicateID, req.ID)
+			}
 			_, reclaimReceipts, reclaimedMB = l.dropInactiveLocked(false)
 			l.mu.Unlock()
 		}
@@ -402,6 +459,13 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 	var snap []*Entry
 	var reservedMetricBefore int64
 	var replay bool
+	l.limitsMu.RLock()
+	holdingLimits := true
+	defer func() {
+		if holdingLimits {
+			l.limitsMu.RUnlock()
+		}
+	}()
 	result, err := func() (*Entry, error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -426,6 +490,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			return nil, fmt.Errorf("reservation: target identity changed or is unavailable")
 		}
 		req.TargetStableID = target
+		if l.IsIssuer() && !boundEntry(req) {
+			return nil, fmt.Errorf("reservation: isolated issuer requires a verified target")
+		}
 
 		totalRAM, ok := l.nodeRAM[req.Node]
 		if !ok || totalRAM <= 0 {
@@ -442,7 +509,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 				copy := *previous
 				return &copy, nil
 			}
-			return nil, fmt.Errorf("reservation: duplicate ID %q", req.ID)
+			return nil, fmt.Errorf("%w %q", ErrDuplicateID, req.ID)
 		}
 		// Check per-node cap
 		nodeCount := 0
@@ -450,7 +517,10 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 		var clusterReserved int64
 		var parentEntry *Entry
 		var hasManaged bool
-		parentID := os.Getenv("AXIS_EXECUTION_PARENT_ID")
+		var parentID string
+		if !l.IsIssuer() {
+			parentID = os.Getenv("AXIS_EXECUTION_PARENT_ID")
+		}
 		for _, e := range l.entries {
 			// Capacity uses the current entries, including another process's
 			// leases reloaded under the file lock, not cumulative metrics.
@@ -534,6 +604,51 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 				return nil, errors.New("reservation: snapshot no longer fresh at admission")
 			}
 		}
+		if managedAdmission == nil && !l.currentSource(req.Node, l.now(), window.sourceLimit) {
+			return nil, errors.New("reservation: source measurement missing, incomplete, stale or from the future")
+		}
+		if managedAdmission == nil {
+			// Keep readers free during durable history I/O. Both writer locks
+			// and the capacity read lock still fence changes to admission.
+			l.mu.Unlock()
+			err := l.spendLease(path, req.ID, window.intent)
+			l.mu.Lock()
+			if err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var reversed bool
+			now, reversed = l.leaseTime()
+			// A caller's deadline may precede preparation expiry. After
+			// writer waits, cancellation propagation can lag the deadline.
+			// Compare on the local monotonic clock, not the issuer wall clock.
+			// A deadline or a closed window leaves the image unchanged so a
+			// late attempt can still be reconciled. A reversed clock or an
+			// expiry that cannot follow admission has already staged a
+			// one-shot fingerprint, and that key stays spent.
+			if deadline, ok := ctx.Deadline(); l.IsIssuer() && ok && !time.Now().Before(deadline) {
+				return nil, context.DeadlineExceeded
+			}
+			if reversed {
+				return nil, l.refuseIssuerSpend(ErrReconcile)
+			}
+			if l.IsIssuer() && !window.before.IsZero() && !now.Before(window.before) {
+				return nil, ErrReconcile
+			}
+			if !l.currentSource(req.Node, now, window.sourceLimit) ||
+				(!window.observedAt.IsZero() && (now.Before(window.observedAt) || !now.Before(window.before))) {
+				// Lapsed evidence is neither a deadline nor a closed window.
+				return nil, l.refuseIssuerSpend(errors.New("reservation: observation expired during admission"))
+			}
+			if window.ttl > 0 {
+				req.ExpiresAt = now.Add(window.ttl)
+			}
+			if l.IsIssuer() && !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(now) {
+				return nil, l.refuseIssuerSpend(errors.New("reservation: grant expiry must follow admission"))
+			}
+		}
 		req.CreatedAt = now
 		if managedAdmission == nil {
 			req.LastHeartbeat = now
@@ -570,14 +685,27 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			writeErr = writeManagedLedger(store, root, data)
 		}
 	}
+	l.limitsMu.RUnlock()
+	holdingLimits = false
 	if writeErr != nil {
+		committed, readErr := l.readAfterWriteFailure(path, store, root)
 		l.mu.Lock()
-		delete(l.entries, req.ID)
-		l.totalReserved = reservedMetricBefore
+		if readErr == nil {
+			l.entries = make(map[string]*Entry, len(committed))
+			for _, record := range committed {
+				l.entries[record.ID] = record
+			}
+			if l.entries[req.ID] == nil {
+				l.totalReserved = reservedMetricBefore
+			}
+		}
 		l.reserveFailures++
 		l.mu.Unlock()
 		l.logger.Error("failed to verify reservation persistence", "id", req.ID, "error", writeErr)
-		return nil, fmt.Errorf("reservation: persist ledger: %w", writeErr)
+		if store == nil {
+			return nil, fmt.Errorf("%w: persist ledger: %w", ErrReconcile, errors.Join(writeErr, readErr))
+		}
+		return nil, fmt.Errorf("reservation: persist ledger: %w", errors.Join(writeErr, readErr))
 	}
 	// Leases staged for reclamation are now persisted with the grant.
 	repairs.EmitAll(l.logger, reclaimReceipts)
@@ -685,11 +813,9 @@ func (l *Ledger) Release(id string) error {
 		if e.Managed != (ManagedHold{}) {
 			return ErrManagedHold
 		}
-		l.totalReleased += e.RAMMB
 		released = *e
-		delete(l.entries, id)
-		delete(l.granted, id)
 		snap = l.snapshotEntriesLocked()
+		snap = slices.DeleteFunc(snap, func(entry *Entry) bool { return entry.ID == id })
 		return nil
 	}()
 	if err != nil {
@@ -700,6 +826,20 @@ func (l *Ledger) Release(id string) error {
 		return nil
 	}
 
+	// Readers continue to see the charge until durable release.
+	if l.IsIssuer() {
+		err = l.releaseIssuer(snap, &released)
+	} else {
+		err = l.writeSnapshot(snap)
+	}
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	delete(l.entries, id)
+	delete(l.granted, id)
+	l.totalReleased += released.RAMMB
+	l.mu.Unlock()
 	l.logger.Info("reservation released", "id", id, "node", released.Node, "ram_mb", released.RAMMB)
 
 	// Advisory event
@@ -709,7 +849,7 @@ func (l *Ledger) Release(id string) error {
 		"ram_mb": released.RAMMB,
 	})
 
-	return l.writeSnapshot(snap)
+	return nil
 }
 
 // Heartbeat updates the liveness timestamp for a reservation.
@@ -741,7 +881,11 @@ func (l *Ledger) Heartbeat(id string) error {
 		if e.Managed != (ManagedHold{}) {
 			return ErrManagedHold
 		}
-		e.LastHeartbeat = l.now()
+		now, reversed := l.leaseTime()
+		if l.IsIssuer() && (reversed || e.ClassifyLiveness(now, l.limits) != LivenessActive || now.Before(e.LastHeartbeat)) {
+			return errors.New("reservation: inactive lease requires reconciliation")
+		}
+		e.LastHeartbeat = now
 		snap = l.snapshotEntriesLocked()
 		return nil
 	}()
@@ -754,6 +898,10 @@ func (l *Ledger) Heartbeat(id string) error {
 // Reclaim removes all stale and expired reservations. Returns count reclaimed.
 // This is the primary orphan sweeper for the ledger.
 func (l *Ledger) Reclaim() int {
+	if l.IsIssuer() {
+		// Absence of a recent heartbeat cannot establish termination.
+		return 0
+	}
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -854,7 +1002,8 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	total, ok := l.nodeRAM[node]
-	if !ok {
+	now, reversed := l.leaseTime()
+	if !ok || reversed || !l.currentSource(node, now, 0) {
 		return 0
 	}
 	allocatable := total - l.systemReserveFor(node)
@@ -875,10 +1024,13 @@ func (l *Ledger) AllocatableRAM(node string) int64 {
 func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now := l.now()
+	now, reversed := l.leaseTime()
 	summary := NodeSummary{
 		Node:       node,
 		TotalRAMMB: l.nodeRAM[node],
+	}
+	if reversed || !l.currentSource(node, now, 0) {
+		summary.TotalRAMMB = 0
 	}
 	for _, e := range l.entries {
 		if l.owners.Node(*e) != node {
@@ -902,10 +1054,13 @@ func (l *Ledger) NodeSummaryFor(node string) NodeSummary {
 func (l *Ledger) Summary() ClusterSummary {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	now := l.now()
+	now, reversed := l.leaseTime()
 
 	nodeMap := make(map[string]*NodeSummary)
 	for node, ram := range l.nodeRAM {
+		if reversed || !l.currentSource(node, now, 0) {
+			ram = 0
+		}
 		nodeMap[node] = &NodeSummary{Node: node, TotalRAMMB: ram}
 	}
 	var cs ClusterSummary

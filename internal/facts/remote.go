@@ -129,6 +129,7 @@ func (c *RemoteCollector) Collect(ctx context.Context) (*models.NodeFacts, error
 		facts.Error = models.FormatPartialReasons(facts.PartialReasons)
 	}
 	facts.PopulateMemoryMetrics()
+	facts.RecordDirectRuntime(ctx.Err())
 	return facts, nil
 }
 

@@ -12,6 +12,7 @@ internal/cortex/client.go ReleaseLock
 internal/daemon/client.go RunGuarded
 internal/daemon/daemon.go CanReserve
 internal/daemon/daemon.go ApplyReservationView
+internal/daemon/issuer.go NewIsolatedIssuer # Isolated reservation trial exercised by HTTP restart tests only.
 internal/discovery/discovery.go Discover
 internal/discovery/discovery.go DiscoverWithWarnings
 internal/discovery/discovery.go DiscoverSeeded

@@ -25,6 +25,8 @@ func describeIneligibleNodes(nodes []models.NodeFacts) string {
 		switch {
 		case n.CapacityConflict != "":
 			reason = "identity conflict: " + n.CapacityConflict
+		case n.CapacityUnavailable != "":
+			reason = "capacity unavailable: " + n.CapacityUnavailable
 		case n.Status == models.StatusComplete && n.Resources == nil:
 			reason = "no resource observation"
 		}

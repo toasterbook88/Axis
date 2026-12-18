@@ -207,6 +207,7 @@ func Build(nodes []models.NodeFacts) *models.ClusterSnapshot {
 		snap.Vantage = &vantage
 	}
 
+	snap.ProjectEvidence(snap.Timestamp)
 	return snap
 }
 

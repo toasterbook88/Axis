@@ -147,7 +147,7 @@ func populateSummaryView(snap *models.ClusterSnapshot, meta daemon.Metadata) Clu
 	if view.Version == "" {
 		view.Version = Version
 	}
-	for _, n := range models.CapacityView(snap.Nodes) {
+	for _, n := range models.DecisionView(snap.Nodes, time.Now()) {
 		switch n.Status {
 		case models.StatusComplete:
 			view.Healthy++

@@ -155,6 +155,7 @@ func (c *LocalCollector) Collect(ctx context.Context) (*models.NodeFacts, error)
 		}
 	}
 
+	facts.RecordDirectRuntime(ctx.Err())
 	return facts, nil
 }
 

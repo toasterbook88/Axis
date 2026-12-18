@@ -56,7 +56,7 @@ func FromSnapshot(snap *models.ClusterSnapshot, source string) models.ModelInven
 				SupervisorType:    resident.SupervisorType,
 				SupervisorUnit:    resident.SupervisorUnit,
 				GPUIndices:        append([]int(nil), resident.GPUIndices...),
-				ObservedAt:        node.CollectedAt,
+				ObservedAt:        node.RuntimeEvidence.ObservedAt,
 			}
 			byID[instance.ID] = instance
 		}

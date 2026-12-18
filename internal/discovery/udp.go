@@ -85,17 +85,19 @@ func verifyBeacon(b Beacon, secret string) bool {
 	return hmac.Equal([]byte(b.Sig), []byte(expected))
 }
 
-func startUDP(ctx context.Context, cfg *config.Config, discovered map[string]config.NodeConfig, mu *sync.Mutex) {
-	startBeaconBroadcaster(ctx, cfg)
+func startUDP(ctx context.Context, cfg *config.Config, discovered map[string]config.NodeConfig, mu *sync.Mutex) func() {
+	var workers sync.WaitGroup
 	pc, secret, err := openBeaconListener(cfg)
 	if err != nil {
-		return
+		return workers.Wait
 	}
-	listenForBeacons(ctx, pc, secret, func(b Beacon) {
+	startBeaconBroadcaster(ctx, &workers, cfg)
+	listenForBeacons(ctx, &workers, pc, secret, func(b Beacon) {
 		mu.Lock()
 		mergeBeaconNode(discovered, b)
 		mu.Unlock()
 	})
+	return workers.Wait
 }
 
 // WatchBeaconChanges runs a long-lived beacon broadcaster/listener pair and
@@ -105,23 +107,33 @@ func startUDP(ctx context.Context, cfg *config.Config, discovered map[string]con
 // A non-nil error means the UDP listener did not start. Callers must not
 // treat an empty registry as "no peers" in that case — the scan never ran.
 func WatchBeaconChanges(ctx context.Context, cfg *config.Config, registry *BeaconRegistry, onChange func()) error {
-	if cfg == nil || cfg.Discovery == nil || !cfg.Discovery.Enabled || registry == nil {
-		return nil
-	}
+	_, err := StartBeaconWatcher(ctx, cfg, registry, onChange)
+	return err
+}
 
-	startBeaconBroadcaster(ctx, cfg)
+// StartBeaconWatcher returns a join function for owners that replace watcher
+// generations. Cancel ctx, then join before resetting or reusing the registry.
+func StartBeaconWatcher(ctx context.Context, cfg *config.Config, registry *BeaconRegistry, onChange func()) (func(), error) {
+	var workers sync.WaitGroup
+	if cfg == nil || cfg.Discovery == nil || !cfg.Discovery.Enabled || registry == nil {
+		return workers.Wait, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return workers.Wait, err
+	}
 	pc, secret, err := openBeaconListener(cfg)
 	if err != nil {
-		return err
+		return workers.Wait, err
 	}
 
-	listenForBeacons(ctx, pc, secret, func(b Beacon) {
+	startBeaconBroadcaster(ctx, &workers, cfg)
+	listenForBeacons(ctx, &workers, pc, secret, func(b Beacon) {
 		if registry.UpdateFromBeacon(b) && onChange != nil {
 			onChange()
 		}
 	})
 
-	go func() {
+	workers.Go(func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -134,17 +146,17 @@ func WatchBeaconChanges(ctx context.Context, cfg *config.Config, registry *Beaco
 				}
 			}
 		}
-	}()
-	return nil
+	})
+	return workers.Wait, nil
 }
 
-func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
+func startBeaconBroadcaster(ctx context.Context, workers *sync.WaitGroup, cfg *config.Config) {
 	port, interval, _, beacon, ok := udpSettings(cfg)
 	if !ok {
 		return
 	}
 
-	go func() {
+	workers.Go(func() {
 		conn, err := openBeaconSender()
 		if err != nil {
 			return
@@ -159,6 +171,9 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
 				refreshBeaconAddress(&beacon)
 				beacon.Timestamp = time.Now().UTC()
 				beacon.Sig = signBeacon(beacon, udpSecret(cfg))
@@ -169,7 +184,7 @@ func startBeaconBroadcaster(ctx context.Context, cfg *config.Config) {
 				_ = sendBeaconPacket(conn, data, &net.UDPAddr{IP: net.IPv4bcast, Port: port})
 			}
 		}
-	}()
+	})
 }
 
 // openBeaconSender opens the socket the broadcaster writes beacons through.
@@ -230,19 +245,18 @@ func openBeaconListener(cfg *config.Config) (*net.UDPConn, string, error) {
 	return pc, secret, nil
 }
 
-func listenForBeacons(ctx context.Context, pc *net.UDPConn, secret string, onBeacon func(Beacon)) {
-	go func() {
+func listenForBeacons(ctx context.Context, workers *sync.WaitGroup, pc *net.UDPConn, secret string, onBeacon func(Beacon)) {
+	workers.Go(func() {
+		<-ctx.Done()
+		_ = pc.Close()
+	})
+	workers.Go(func() {
 		defer pc.Close()
-
-		go func() {
-			<-ctx.Done()
-			_ = pc.Close()
-		}()
 
 		buf := make([]byte, 1024)
 		for {
 			n, _, err := pc.ReadFromUDP(buf)
-			if err != nil {
+			if err != nil || ctx.Err() != nil {
 				return
 			}
 
@@ -257,7 +271,7 @@ func listenForBeacons(ctx context.Context, pc *net.UDPConn, secret string, onBea
 				onBeacon(b)
 			}
 		}
-	}()
+	})
 }
 
 func udpSettings(cfg *config.Config) (int, int, string, Beacon, bool) {

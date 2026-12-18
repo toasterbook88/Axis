@@ -13,12 +13,13 @@ import (
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
 func TestUniqueCapacityMCPRefusesDuplicateProvers(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), ReservationTargetID: "shared", Resources: &models.Resources{RAMTotalMB: 8192}}
+	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, CollectedAt: time.Now(), Identity: models.NewNodeIdentity("shared", "fixture"), ReservationTargetID: "shared", Resources: &models.Resources{RAMTotalMB: 8192}}
 	b := a
 	b.Name = "beta"
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
@@ -46,7 +47,7 @@ func TestLeaseReclaimsOnlyWithGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
-		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}}}, "cache", nil
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}}}}, "cache", nil
 	})()
 	for _, ram := range []int{9000, 1024} {
 		req := toolRequest(map[string]any{"node": "fixture", "id": "new", "owner_exec_id": "owner", "owner_surface": "test", "ram_mb": ram})
@@ -79,7 +80,7 @@ func TestLeaseObservationOutsideWriterLock(t *testing.T) {
 		other.UnlockFile()
 		return &models.ClusterSnapshot{
 			Timestamp: time.Now(),
-			Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}},
+			Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}}},
 		}, "cache", nil
 	})
 	defer restore()
@@ -90,10 +91,40 @@ func TestLeaseObservationOutsideWriterLock(t *testing.T) {
 	}
 }
 
+func TestLeaseRequestRejectsLossyDefaults(t *testing.T) {
+	t.Setenv(persist.AxisHomeEnv, t.TempDir())
+	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
+			{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		}}, "cache", nil
+	})()
+	server := NewServer(true, "stub", nil)
+	call := func(fields string) {
+		request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triangle_request_lease","arguments":{"node":"fixture","owner_exec_id":"exec","owner_surface":"test",%s}}}`, fields)
+		server.HandleMessage(t.Context(), json.RawMessage(request))
+	}
+	for _, bad := range []string{`"id":null`, `"id":123`, `"id":{}`, `"id":"broken\ud800"`, `"duration_seconds":9223372036854775810`, `"duration_seconds":9223372037`, `"duration_seconds":1.25`, `"description":false`} {
+		call(`"ram_mb":64,` + bad)
+		if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+			t.Fatalf("invalid request wrote a grant: %s", bad)
+		}
+	}
+	call(`"ram_mb":64.5`)
+	if _, err := os.Stat(reservation.Path()); !os.IsNotExist(err) {
+		t.Fatal("fractional RAM was rounded")
+	}
+	for _, seconds := range []int{20, 21, 21} {
+		call(fmt.Sprintf(`"ram_mb":64,"duration_seconds":%d`, seconds))
+	}
+	if rows, err := reservation.ReadDiskEntries(); err != nil || len(rows) != 2 {
+		t.Fatalf("duration-aware replay: %d entries, %v", len(rows), err)
+	}
+}
+
 func TestLeaseVRAMJSONNumber(t *testing.T) {
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
-			{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}},
+			{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
 		}}, "cache", nil
 	})()
 	server := NewServer(true, "stub", nil)
@@ -131,7 +162,7 @@ func TestLeaseRefusesUnprovenInputs(t *testing.T) {
 			restore := stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 				return &models.ClusterSnapshot{
 					Timestamp: tc.stamp,
-					Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, Resources: &models.Resources{RAMTotalMB: 8192}}},
+					Nodes:     []models.NodeFacts{{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}}},
 				}, "cache", nil
 			})
 			defer restore()
@@ -158,7 +189,7 @@ func TestTriangleTools(t *testing.T) {
 			Nodes: []models.NodeFacts{
 				{
 					Name:   "test-node",
-					Status: models.StatusComplete,
+					Status: models.StatusComplete, CollectedAt: time.Now(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  6144,
@@ -313,7 +344,7 @@ func TestTriangleTools_DefaultDuration(t *testing.T) {
 			Nodes: []models.NodeFacts{
 				{
 					Name:   "test-node",
-					Status: models.StatusComplete,
+					Status: models.StatusComplete, CollectedAt: time.Now(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  6144,
@@ -375,7 +406,7 @@ func TestTriangleTools_StaleSnapshot(t *testing.T) {
 			Nodes: []models.NodeFacts{
 				{
 					Name:   "test-node",
-					Status: models.StatusComplete,
+					Status: models.StatusComplete, CollectedAt: time.Now(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  6144,
@@ -416,7 +447,7 @@ func TestTriangleTools_Locking(t *testing.T) {
 			Nodes: []models.NodeFacts{
 				{
 					Name:   "test-node",
-					Status: models.StatusComplete,
+					Status: models.StatusComplete, CollectedAt: time.Now(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  6144,
@@ -469,8 +500,8 @@ func TestTriangleTools_Locking(t *testing.T) {
 func TestPopulateLedgerCapacityAppliesNodeSystemReserve(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	snap := &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{{
-		Name:            "node-a",
-		Status:          models.StatusComplete,
+		Name:   "node-a",
+		Status: models.StatusComplete, CollectedAt: time.Now(),
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
 	}}}

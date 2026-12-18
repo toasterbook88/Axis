@@ -5,10 +5,45 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/models"
 )
+
+func TestModelStartDailyRechecksCoreAfterConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		snap := testSnap()
+		snap.Timestamp = time.Now()
+		node := &snap.Nodes[0]
+		node.CollectedAt = snap.Timestamp.Add(-models.CoreMaxAge + time.Second)
+		node.RecordDirectRuntime(nil)
+		node.Ollama = &models.OllamaInfo{Listening: true, Models: []string{"fixture"}}
+		snap.ProjectEvidence(snap.Timestamp)
+		stubModelSnapshot(t, snap)
+
+		prevConfig, prevScript := loadModelConfig, runNodeScript
+		defer func() { loadModelConfig, runNodeScript = prevConfig, prevScript }()
+		resolved := false
+		loadModelConfig = func() (*config.Config, error) {
+			resolved = true
+			time.Sleep(time.Second)
+			return &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}}, nil
+		}
+		runNodeScript = func(context.Context, models.NodeFacts, *config.NodeConfig, string) (string, error) {
+			t.Fatal("dispatched Ollama load after core expired")
+			return "", nil
+		}
+		cmd := modelStartCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"fixture"})
+		if err := cmd.Execute(); !resolved || err == nil || !strings.Contains(err.Error(), "current core and runtime evidence required") {
+			t.Fatalf("resolved=%v err=%v", resolved, err)
+		}
+	})
+}
 
 func TestModelStartDailyPathPicksListeningOllama(t *testing.T) {
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{
@@ -24,6 +59,10 @@ func TestModelStartDailyPathPicksListeningOllama(t *testing.T) {
 		},
 		{Name: "partial", Status: models.StatusPartial, Ollama: &models.OllamaInfo{Listening: true, Models: []string{"mistral"}}},
 	}}
+	for i := range snap.Nodes {
+		snap.Nodes[i].Resources = &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}
+	}
+	observeModelNodes(snap)
 	stubModelSnapshot(t, snap)
 	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "alpha"}, {Name: "zeta"}}})
 	var scripts []string

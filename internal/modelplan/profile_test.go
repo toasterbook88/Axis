@@ -42,6 +42,7 @@ func TestPlanSingleNodeSelectedReadyProfile(t *testing.T) {
 			},
 		}},
 	}
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatal(err)

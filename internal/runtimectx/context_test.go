@@ -41,8 +41,9 @@ func TestLoadBuildsRuntimeAndSurfacesRecoverableWarnings(t *testing.T) {
 	}
 	nodes := []models.NodeFacts{
 		{
-			Name:   "node-a",
-			Status: models.StatusComplete,
+			Name:        "node-a",
+			Status:      models.StatusComplete,
+			CollectedAt: time.Now(),
 			Resources: &models.Resources{
 				RAMTotalMB: 8192,
 				RAMFreeMB:  4096,
@@ -51,6 +52,7 @@ func TestLoadBuildsRuntimeAndSurfacesRecoverableWarnings(t *testing.T) {
 			},
 		},
 	}
+	nodes[0].RecordDirectRuntime(nil)
 	stateUpdatedAt := time.Unix(1_700_000_000, 0).UTC()
 	stateValue := &state.ClusterState{Version: 1, Nodes: map[string]state.NodeState{"node-a": {ReservedMB: 512}}, UpdatedAt: stateUpdatedAt}
 	skillStore := &skills.Store{Skills: []skills.LearnedSkill{{ID: "skill-1"}}}
@@ -213,7 +215,8 @@ func TestLoadSurfacesDiscoveryWarnings(t *testing.T) {
 		},
 		func(context.Context, *config.Config) discovery.Result {
 			nodes := []models.NodeFacts{
-				{Name: "node-a", Status: models.StatusComplete},
+				{Name: "node-a", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192},
+					RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now(), Coverage: models.RuntimeObserved}},
 			}
 			warnings := []models.Warning{
 				{Kind: "discovery", Message: "discovery beacon window ended early"},
@@ -331,6 +334,7 @@ func TestLoadLiveLedgerHonorsNodeSystemReserve(t *testing.T) {
 	nodes := []models.NodeFacts{{
 		Name:            "node-a",
 		Status:          models.StatusComplete,
+		CollectedAt:     time.Now(),
 		Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 		SystemReserveMB: 5968,
 	}}

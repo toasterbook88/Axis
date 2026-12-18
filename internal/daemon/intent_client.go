@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/auth"
 	"github.com/toasterbook88/axis/internal/models"
@@ -54,7 +55,7 @@ func FetchEngineIntentPublication(ctx context.Context) (*models.ClusterSnapshot,
 		pub.Ledger.Admission.Digest != meta.AdmissionDigest {
 		return nil, fmt.Errorf("engine intent admission evidence changed during read")
 	}
-	snapshot.RecheckCapacity()
+	snapshot.ProjectEvidence(time.Now())
 	return &snapshot, nil
 }
 

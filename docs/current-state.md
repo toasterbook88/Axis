@@ -71,6 +71,10 @@ The live repo currently contains:
 - Stateful placement ranking with reservation subtraction, GPU capability scoring (VRAM/vendor/backend match), and full multi-tool enforcement
 - Live and cached read paths that both overlay reservations before placement/context generation
 - Reachable routes stay visible when capacity is unavailable. Partial observations and conflicting names or stable IDs contribute no RAM or GPUs to cluster totals. Task placement and new snapshot-backed reservations exclude those rows. A node's `capacity_conflict` explains an identity exclusion. Existing charges follow the sole verified owner or stay with the original name until identity recovers.
+- Direct core observations expire at 90 seconds. Shorter lease windows also apply to the underlying measurement. Missing or future source times cannot authorize ordinary snapshot-backed grants. A node's `capacity_unavailable` explains a source exclusion. Direct runtime findings carry `runtime_evidence` and expire at 120 seconds. Refreshing a cache entry does not extend either deadline.
+- An internal isolated issuer supports disposable ordinary RAM trials with a prequalified private store. Recovery keeps charges until explicit release and requires a new observation before granting. No CLI or service enables this mode. It does not qualify a managed or mixed-writer deployment.
+- Automatic grant retries remain disabled. A package-private [local pilot](reservations.md#local-recovery-trial) tests at most one same-pair resend during the original call. Restart recovery only observes the issuer.
+- Only that trial offers prepared HTTP grants and read-only status by physical lease ID after restart. Ordinary IDs are single-use. Preserve the standalone `ledger.json.lock` with its ledger. Both histories stop at 65,536 fingerprints. See [reservation recovery](reservations.md#single-use-ids-and-lost-replies) before handling a lost reply.
 - Placement and guarded execution share the reservation budget: an explicit
   `memory_request_mb`, or minimum RAM plus 1024MB. Nodes whose observed
   reservable pool cannot cover existing reservations plus the request are

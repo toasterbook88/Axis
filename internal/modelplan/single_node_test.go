@@ -8,6 +8,42 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+func TestPlanSingleNodeRequiresDatedSnapshotRows(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		timestamp   time.Time
+		publication *models.PublicationEnvelope
+	}{
+		{"timestamp", time.Now(), nil},
+		{"publication", time.Time{}, &models.PublicationEnvelope{ID: "fixture"}},
+		{"both", time.Now(), &models.PublicationEnvelope{ID: "fixture"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := &models.ClusterSnapshot{
+				Timestamp: tc.timestamp, Publication: tc.publication,
+				Nodes: []models.NodeFacts{{
+					Name: "worker", Status: models.StatusComplete,
+					Resources: &models.Resources{
+						RAMTotalMB: 8192, RAMFreeMB: 8192,
+						GPUs: []models.GPUInfo{{Vendor: "nvidia", Model: "fixture", VRAMMB: 8192, Capabilities: []string{"cuda"}}},
+					},
+				}},
+			}
+			plan, err := PlanSingleNode(snap, tinyCUDASpec("fixture"), 8081)
+			if err != nil || plan.BestCandidate != "" || plan.Selected != nil || len(plan.Candidates) != 0 || len(plan.Excluded) != 1 {
+				t.Fatalf("undated row produced plan %+v, err=%v", plan, err)
+			}
+			reasons := strings.Join(plan.Excluded[0].Reasons, " ")
+			if !strings.Contains(reasons, "missing core observation time") || !strings.Contains(reasons, "current runtime") {
+				t.Fatalf("reasons=%q", reasons)
+			}
+			if len(snap.Nodes[0].Resources.GPUs) == 0 || snap.Nodes[0].CapacityUnavailable != "" {
+				t.Fatal("planning mutated input snapshot")
+			}
+		})
+	}
+}
+
 func TestUniqueCapacityModelPlan(t *testing.T) {
 	a := models.NodeFacts{Name: "alpha", Status: models.StatusComplete, Identity: models.NewNodeIdentity("shared", "fixture"), Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096}}
 	b := a
@@ -16,6 +52,13 @@ func TestUniqueCapacityModelPlan(t *testing.T) {
 	plan, err := PlanSingleNode(&models.ClusterSnapshot{Nodes: []models.NodeFacts{a, b}}, spec, 8081)
 	if err != nil || len(plan.Candidates) != 0 || len(plan.Excluded) != 2 || !strings.Contains(strings.Join(plan.Excluded[0].Reasons, " "), "identity conflict") {
 		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+}
+
+func observePlanRows(snap *models.ClusterSnapshot) {
+	for i := range snap.Nodes {
+		snap.Nodes[i].CollectedAt = snap.Timestamp
+		snap.Nodes[i].RecordDirectRuntime(nil)
 	}
 }
 
@@ -105,6 +148,7 @@ func TestPlanSingleNodeEvaluatesCandidatesAndSortsByScore(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode failed: %v", err)
@@ -230,6 +274,7 @@ func TestPlanSingleNodeNeverSumsVRAMAcrossGPUs(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -310,6 +355,7 @@ func TestPlanSingleNodePrefersMeasuredFreeVRAM(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -374,6 +420,7 @@ func TestPlanSingleNode_OverloadedZeroVRAM(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -432,6 +479,7 @@ func TestPlanSingleNode_EligibilityGatesOnFreeVRAM(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -495,6 +543,7 @@ func TestPlanSingleNode_BestDevicePrefersFreeVRAM(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -576,6 +625,7 @@ func TestPlanSingleNode_GateKeepsUnflaggedPositiveFree(t *testing.T) {
 		},
 	}
 
+	observePlanRows(snap)
 	plan, err := PlanSingleNode(snap, spec, 8080)
 	if err != nil {
 		t.Fatalf("PlanSingleNode: %v", err)
@@ -625,7 +675,7 @@ func tinyCUDASpec(id string) models.ModelSpec {
 }
 
 func oneGPUSnapshot(name string, gpu models.GPUInfo) *models.ClusterSnapshot {
-	return &models.ClusterSnapshot{
+	snap := &models.ClusterSnapshot{
 		Timestamp: time.Now().UTC(),
 		Nodes: []models.NodeFacts{{
 			Name:   name,
@@ -637,6 +687,8 @@ func oneGPUSnapshot(name string, gpu models.GPUInfo) *models.ClusterSnapshot {
 			},
 		}},
 	}
+	observePlanRows(snap)
+	return snap
 }
 
 // TestPlanThenFormat_StalePre442KeepsFreeLabel runs the planner and the printer

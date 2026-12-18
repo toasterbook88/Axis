@@ -65,6 +65,37 @@ func stubCacheDeps(
 	}
 }
 
+func TestLoadCachedRefusesIsolatedAuthority(t *testing.T) {
+	snap := &models.ClusterSnapshot{Timestamp: time.Now(), Publication: &models.PublicationEnvelope{
+		ID: "trial", Ledger: models.PublicationLedgerEvidence{Available: true, Isolated: true},
+	}}
+	snap.Summary.TotalReservedMB = 6000
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received models.ClusterSnapshot
+	defer stubCacheDeps(t,
+		func(string) (*config.Config, error) { return &config.Config{}, nil },
+		func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+			return &received, "daemon-cache", json.Unmarshal(raw, &received)
+		},
+		func() (*models.ClusterSnapshot, error) { t.Fatal("unexpected fallback"); return nil, nil },
+		nil, nil)()
+	loadLedger = func() (*reservation.Ledger, error) {
+		t.Fatal("opened the default writer for a trial snapshot")
+		return nil, nil
+	}
+	rt, err := LoadCachedWithAddr(t.Context(), "test")
+	if rt != nil || err == nil || !strings.Contains(err.Error(), "isolated issuer") {
+		t.Fatalf("unexpected default context: %+v, %v", rt, err)
+	}
+	applyReservationEntries(&received, nil, nil, true)
+	if received.Summary.TotalReservedMB != 6000 {
+		t.Fatal("ordinary overlay removed trial charge")
+	}
+}
+
 func TestLoadCachedFromDaemonHTTP(t *testing.T) {
 	cfg := &config.Config{
 		Nodes: []config.NodeConfig{{Name: "node-a", Hostname: "node-a.example.com"}},
@@ -592,6 +623,7 @@ func TestLoadCachedLedgerHonorsNodeSystemReserve(t *testing.T) {
 		Nodes: []models.NodeFacts{{
 			Name:            "node-a",
 			Status:          models.StatusComplete,
+			CollectedAt:     time.Now(),
 			Resources:       &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 14000},
 			SystemReserveMB: 5968,
 		}},

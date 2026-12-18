@@ -29,6 +29,7 @@ func TestUniqueCapacityRefusesAmbiguousTargetsWithoutChangingLedger(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := setupTestLedger(t, DefaultLimits())
+			l.now = func() time.Time { return capacityTime }
 			l.SetNodeLimits([]models.NodeFacts{a})
 			if _, err := l.Reserve(Entry{ID: "old", Node: "alpha", RAMMB: 1024}); err != nil {
 				t.Fatal(err)
@@ -113,7 +114,7 @@ func TestGrantCancellationAndSnapshotExpiryWhileLocked(t *testing.T) {
 func TestOrdinaryGrantRejectsUnboundVRAM(t *testing.T) {
 	l := setupTestLedger(t, DefaultLimits())
 	l.SetNodeLimits([]models.NodeFacts{{
-		Name: "gpu", Status: models.StatusComplete,
+		Name: "gpu", CollectedAt: time.Now(), Status: models.StatusComplete,
 		Resources: &models.Resources{RAMTotalMB: 32768, GPUs: []models.GPUInfo{{VRAMMB: 8192}}},
 	}})
 	if _, err := l.Reserve(Entry{Node: "gpu", ID: "ram", RAMMB: 64}); err != nil {

@@ -407,9 +407,10 @@ func toolResultText(t *testing.T, result *mcpproto.CallToolResult) string {
 
 func mcpNode(name, hostname string, totalRAM, freeRAM int64, pressure string, tools ...string) models.NodeFacts {
 	node := models.NodeFacts{
-		Name:     name,
-		Hostname: hostname,
-		Status:   models.StatusComplete,
+		Name:        name,
+		Hostname:    hostname,
+		Status:      models.StatusComplete,
+		CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
 		Resources: &models.Resources{
 			RAMTotalMB: totalRAM,
 			RAMFreeMB:  freeRAM,

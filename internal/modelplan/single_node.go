@@ -88,8 +88,21 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 	reqMemory := spec.Memory.TotalMemoryMB()
 
+	// Only raw advisory comparisons may omit observation times. A snapshot's
+	// own timestamp or publication cannot establish freshness for its rows.
+	snapshotBacked := !snapshot.Timestamp.IsZero() || snapshot.Publication != nil
 	for _, node := range models.CapacityView(snapshot.Nodes) {
+		requireEvidence := snapshotBacked || !node.CollectedAt.IsZero() || node.RuntimeEvidence != (models.RuntimeEvidence{})
+		if requireEvidence {
+			node = node.ProjectedAt(plan.PlannedAt)
+		}
 		var exclusions []string
+		if node.CapacityUnavailable != "" {
+			exclusions = append(exclusions, node.CapacityUnavailable)
+		}
+		if requireEvidence && !node.RuntimeEvidence.Current(plan.PlannedAt) {
+			exclusions = append(exclusions, "current runtime observations required for port selection")
+		}
 		if node.CapacityConflict != "" {
 			exclusions = append(exclusions, "identity conflict: "+node.CapacityConflict)
 		}

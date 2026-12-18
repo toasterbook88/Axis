@@ -139,6 +139,11 @@ type Daemon struct {
 	// hold mu over a ledger call or publishMu while dispatching hooks.
 	publishMu          sync.Mutex
 	snapshotGeneration uint64 // protected by publishMu
+	// limitsWithdrawn records that the ledger limits were cleared by a
+	// decision (stop, invalidation, or a publication that did not install
+	// them), not by the transient clear around publication. A canceled
+	// refresh must not restore limits from a snapshot that never had them.
+	limitsWithdrawn bool // protected by publishMu
 
 	snapshot          *models.ClusterSnapshot
 	collectedAt       time.Time
@@ -161,11 +166,16 @@ type Daemon struct {
 	executable string
 
 	pendingMu          sync.Mutex
-	refreshLifetime    context.Context // service lifetime for coalesced work
-	pendingTriggers    map[string]bool
+	refreshLifetime    context.Context    // service lifetime for coalesced work
+	cancelRefresh      context.CancelFunc // includes claimed work awaiting dispatch
+	refreshStopped     bool
+	started            bool
+	pendingTriggers    map[string]map[<-chan struct{}]context.Context
+	refreshOwners      []context.Context
 	pendingRequestedAt time.Time
 	refreshDone        chan struct{} // non-nil while a collector owns the queue
 	maxRefreshLatency  time.Duration
+	onDrained          func(context.Context) error // optional isolated issuer shutdown
 
 	// Snapshot change subscribers (O-10). Hooks are invoked once per refresh
 	// whose content hash differs from the previous one for that subscriber,
@@ -317,6 +327,10 @@ func NewDefault(interval time.Duration) *Daemon {
 }
 
 func New(interval time.Duration, collector Collector) *Daemon {
+	return newWithLedger(interval, collector, reservation.NewLedger(reservation.DefaultLimits(), nil))
+}
+
+func newWithLedger(interval time.Duration, collector Collector, ledger *reservation.Ledger) *Daemon {
 	if interval <= 0 {
 		interval = defaultRefreshInterval
 	}
@@ -325,8 +339,8 @@ func New(interval time.Duration, collector Collector) *Daemon {
 		interval:        interval,
 		staleThreshold:  defaultStaleThreshold,
 		snapshotPath:    DefaultSnapshotPath(),
-		ledger:          reservation.NewLedger(reservation.DefaultLimits(), nil),
-		pendingTriggers: make(map[string]bool),
+		ledger:          ledger,
+		pendingTriggers: make(map[string]map[<-chan struct{}]context.Context),
 		refreshLifetime: context.Background(),
 		snapshotHooks:   make(map[string]*snapshotHook),
 		startedAt:       time.Now(),
@@ -341,11 +355,14 @@ func New(interval time.Duration, collector Collector) *Daemon {
 	}
 	d.pid = os.Getpid()
 	d.commit = buildinfo.ResolvedCommit()
-	if err := d.ledger.Load(); err != nil {
-		d.ledgerUnavailable = true
-		err = fmt.Errorf("load reservation ledger: %w", err)
-		d.lastError = err.Error()
-		slog.Error("failed to load reservation ledger", "error", err)
+	// An isolated issuer opens and verifies its store before construction.
+	if !ledger.IsIssuer() {
+		if err := d.ledger.Load(); err != nil {
+			d.ledgerUnavailable = true
+			err = fmt.Errorf("load reservation ledger: %w", err)
+			d.lastError = err.Error()
+			slog.Error("failed to load reservation ledger", "error", err)
+		}
 	}
 	d.publishMetadataLocked()
 	return d
@@ -384,8 +401,26 @@ func (d *Daemon) SetStaleThreshold(threshold time.Duration) {
 
 func (d *Daemon) Start(ctx context.Context) {
 	d.pendingMu.Lock()
+	if d.started || d.refreshStopped {
+		d.pendingMu.Unlock()
+		return
+	}
+	d.started = true
 	d.refreshLifetime = ctx
 	d.pendingMu.Unlock()
+	// A manual refresh can have an independent caller, even one which
+	// acquired the queue before Start. Stop it and revoke admission before
+	// waiting for background work to drain.
+	d.wg.Go(func() {
+		<-ctx.Done()
+		d.stopRefreshes()
+		d.publishMu.Lock()
+		defer d.publishMu.Unlock()
+		if d.ledger != nil {
+			d.ledger.SetNodeLimits(nil)
+		}
+		d.limitsWithdrawn = true
+	})
 	d.mu.Lock()
 	d.nextRefreshAt = time.Now().UTC().Add(d.interval)
 	d.publishMetadataLocked()
@@ -509,10 +544,14 @@ func (d *Daemon) WatchDiscovery(ctx context.Context, configPath string) {
 			}
 
 			watchCtx, cancel := context.WithCancel(ctx)
-			watcherCancel = cancel
-			if err := discovery.WatchBeaconChanges(watchCtx, cfg, d.beaconRegistry, func() {
-				d.scheduleRefresh(ctx, RefreshTriggerBeaconChange)
-			}); err != nil {
+			join, err := discovery.StartBeaconWatcher(watchCtx, cfg, d.beaconRegistry, func() {
+				d.scheduleRefresh(watchCtx, RefreshTriggerBeaconChange)
+			})
+			watcherCancel = func() { cancel(); join() }
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
 				slog.Error("daemon: failed to start discovery beacon watcher", "error", err)
 				d.mu.Lock()
 				d.lastError = err.Error()
@@ -641,10 +680,32 @@ func (d *Daemon) WatchMesh(ctx context.Context) {
 	})
 }
 
+// discardRefreshesLocked also covers the handoff between two refreshes. A
+// later claim may enqueue fresh work unless the whole daemon has stopped.
+func (d *Daemon) discardRefreshesLocked() {
+	if d.cancelRefresh != nil {
+		d.cancelRefresh()
+	}
+	clear(d.pendingTriggers)
+	d.pendingRequestedAt = time.Time{}
+}
+
+func (d *Daemon) stopRefreshes() {
+	d.ledger.SealIssuer()
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	d.refreshStopped = true
+	d.discardRefreshesLocked()
+}
+
 // WaitStopped blocks until all background goroutines have finished or ctx
 // expires. Call after cancelling the context passed to Start/WatchConfig to
 // ensure in-flight refreshes complete before the process exits.
 func (d *Daemon) WaitStopped(ctx context.Context) {
+	if d.onDrained != nil {
+		// Also seal an issuer used for manual refreshes without Start.
+		d.stopRefreshes()
+	}
 	done := make(chan struct{})
 	go func() { d.wg.Wait(); close(done) }()
 	select {
@@ -659,6 +720,12 @@ func (d *Daemon) WaitStopped(ctx context.Context) {
 		select {
 		case <-active:
 		case <-ctx.Done():
+			return
+		}
+	}
+	if d.onDrained != nil && ctx.Err() == nil {
+		if err := d.onDrained(ctx); err != nil {
+			slog.Error("daemon: issuer drain incomplete", "error", err)
 		}
 	}
 }
@@ -671,39 +738,87 @@ func (d *Daemon) Refresh(ctx context.Context) error {
 // configuration observation or cause a goroutine per pending hint.
 func (d *Daemon) scheduleRefresh(ctx context.Context, trigger string) {
 	requested := time.Now()
-	if ctx.Err() == nil && d.claimRefresh(trigger, requested) {
-		go d.drainRefreshes(ctx, trigger, requested)
+	if run, _ := d.claimRefresh(ctx, trigger, requested); run != nil {
+		go d.drainRefreshes(run, trigger, requested)
 	}
 }
 
-func (d *Daemon) claimRefresh(trigger string, requested time.Time) bool {
+func (d *Daemon) refreshErrLocked() error {
+	if d.refreshStopped {
+		return context.Canceled
+	}
+	return d.refreshLifetime.Err()
+}
+
+type daemonQueuedRefreshKey struct{}
+
+// WithDaemonQueue transfers ownership only when a refresh is accepted into
+// the daemon queue. An immediate attempt still belongs to its caller. A
+// queued attempt runs under the daemon lifetime and runtimeRefreshTimeout.
+func WithDaemonQueue(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonQueuedRefreshKey{}, true)
+}
+
+// Remember distinct cancellation sources per trigger, coalescing repeated
+// notices from each source. Bound retention and leave room for service hints.
+func (d *Daemon) enqueueLocked(ctx context.Context, trigger string) error {
+	const maxOwners = 64
+	if ctx.Value(daemonQueuedRefreshKey{}) == true {
+		ctx = d.refreshLifetime
+	}
+	key := ctx.Done()
+	for part := range strings.SplitSeq(trigger, ",") {
+		owners := d.pendingTriggers[part]
+		for id, owner := range owners {
+			if owner.Err() != nil {
+				delete(owners, id)
+			}
+		}
+		if len(owners) >= maxOwners && owners[key] == nil && key != d.refreshLifetime.Done() {
+			return errors.New("daemon refresh queue full")
+		}
+	}
+	// Preflight all labels first so a refused request schedules no work.
+	for part := range strings.SplitSeq(trigger, ",") {
+		if d.pendingTriggers[part] == nil {
+			d.pendingTriggers[part] = make(map[<-chan struct{}]context.Context)
+		}
+		d.pendingTriggers[part][key] = ctx
+	}
+	return nil
+}
+
+func (d *Daemon) claimRefresh(ctx context.Context, trigger string, requested time.Time) (context.Context, error) {
 	d.pendingMu.Lock()
 	defer d.pendingMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.refreshErrLocked(); err != nil {
+		return nil, err
+	}
 	if d.refreshDone != nil {
-		if d.pendingTriggers == nil {
-			d.pendingTriggers = make(map[string]bool)
-		}
-		for part := range strings.SplitSeq(trigger, ",") {
-			d.pendingTriggers[part] = true
+		if err := d.enqueueLocked(ctx, trigger); err != nil {
+			return nil, err
 		}
 		if d.pendingRequestedAt.IsZero() {
 			d.pendingRequestedAt = requested
 		}
-		return false
+		return nil, nil
 	}
 	d.refreshDone = make(chan struct{})
-	return true
+	run, cancel := context.WithCancel(ctx)
+	d.cancelRefresh = cancel
+	return run, nil
 }
 
 func (d *Daemon) refreshWithTrigger(ctx context.Context, trigger string) error {
-	if err := ctx.Err(); err != nil {
+	requested := time.Now()
+	run, err := d.claimRefresh(ctx, trigger, requested)
+	if run == nil {
 		return err
 	}
-	requested := time.Now()
-	if !d.claimRefresh(trigger, requested) {
-		return nil
-	}
-	err := d.doRefresh(ctx, trigger)
+	err = d.doRefresh(run, trigger)
 	if next, queued, lifetime := d.takePending(requested); next != "" {
 		go d.drainRefreshes(lifetime, next, queued)
 	}
@@ -716,22 +831,57 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Co
 	d.pendingMu.Lock()
 	defer d.pendingMu.Unlock()
 	d.maxRefreshLatency = max(d.maxRefreshLatency, time.Since(requested))
-	if len(d.pendingTriggers) == 0 {
+	d.cancelRefresh()
+	d.cancelRefresh = nil
+	d.refreshOwners = nil
+	if d.refreshErrLocked() != nil {
+		d.discardRefreshesLocked()
+	}
+	keys := make([]string, 0, len(d.pendingTriggers))
+	live := make(map[<-chan struct{}]context.Context)
+	for key, owners := range d.pendingTriggers {
+		wanted := false
+		for id, owner := range owners {
+			if owner.Err() == nil {
+				live[id] = owner
+				wanted = true
+			}
+		}
+		if wanted {
+			keys = append(keys, key)
+		}
+	}
+	queued := d.pendingRequestedAt
+	clear(d.pendingTriggers)
+	d.pendingRequestedAt = time.Time{}
+	if len(keys) == 0 {
 		close(d.refreshDone)
 		d.refreshDone = nil
 		return "", time.Time{}, nil
 	}
-	keys := make([]string, 0, len(d.pendingTriggers))
-	for key := range d.pendingTriggers {
-		keys = append(keys, key)
-	}
 	sort.Strings(keys)
-	queued := d.pendingRequestedAt
-	clear(d.pendingTriggers)
-	d.pendingRequestedAt = time.Time{}
 	// A stopped watcher does not own the lifetime of unrelated requests
-	// that arrived while its collector was running.
-	return strings.Join(keys, ","), queued, d.refreshLifetime
+	// that arrived while its collector was running. Cancel a coalesced run
+	// only when the last of its requesting owners goes away.
+	run, cancel := context.WithCancel(d.refreshLifetime)
+	var remaining atomic.Int32
+	remaining.Store(int32(len(live)))
+	var detach []func() bool
+	for _, owner := range live {
+		d.refreshOwners = append(d.refreshOwners, owner)
+		detach = append(detach, context.AfterFunc(owner, func() {
+			if remaining.Add(-1) == 0 {
+				cancel()
+			}
+		}))
+	}
+	d.cancelRefresh = func() {
+		for _, stop := range detach {
+			stop()
+		}
+		cancel()
+	}
+	return strings.Join(keys, ","), queued, run
 }
 
 func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requested time.Time) {
@@ -745,6 +895,19 @@ func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requeste
 	}
 }
 
+func (d *Daemon) refreshErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	// A cancellation callback may not have run yet.
+	if len(d.refreshOwners) != 0 && !slices.ContainsFunc(d.refreshOwners, func(c context.Context) bool { return c.Err() == nil }) {
+		return context.Canceled
+	}
+	return d.refreshErrLocked()
+}
+
 func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	// Advisory pre-refresh event
 	events.EmitToBuffer(events.NoopEmitter{}, events.EventDaemonRefreshPre, map[string]any{
@@ -755,10 +918,13 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	d.publishMu.Lock()
 	generation := d.snapshotGeneration
 	d.publishMu.Unlock()
+	if err := d.refreshErr(ctx); err != nil {
+		return err
+	}
 	snap, err := d.collector(ctx)
 	now := time.Now().UTC()
 	if err == nil {
-		err = ctx.Err()
+		err = d.refreshErr(ctx)
 	}
 	if err == nil && snap == nil {
 		err = errors.New("collector returned no snapshot")
@@ -775,7 +941,9 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		if loadErr != nil {
 			err = fmt.Errorf("load reservation ledger: %w", loadErr)
 		} else {
-			admission = publicationAdmission(snap)
+			if !d.ledger.IsIssuer() {
+				admission = publicationAdmission(snap)
+			}
 			ledgerEntries = d.ledger.Entries()
 		}
 	}
@@ -808,10 +976,28 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		} else {
 			envelope.Ledger.Admission = admission
 			snap.Publication = envelope
-			snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)
+			if loaded && d.ledger.IsIssuer() {
+				envelope.Ledger.Isolated = true
+				for i := range snap.Nodes {
+					n := &snap.Nodes[i]
+					if n.CapacityEligible() {
+						n.CapacityUnavailable = d.ledger.IssuerCapacityIssue(*n)
+					}
+				}
+				snap.ProjectEvidence(now)
+				snapshotview.ApplyIssuerEntries(snap, st, ledgerEntries, loaded)
+			} else {
+				snapshotview.ApplyReservationEntries(snap, st, ledgerEntries, loaded)
+			}
 		}
 	}
 
+	var skillErr error
+	var skillsUnavailable bool
+	if err == nil {
+		store, loadSkillsErr := skills.Load()
+		skillErr, skillsUnavailable = loadSkillsErr, store == nil
+	}
 	d.publishMu.Lock()
 	if generation != d.snapshotGeneration {
 		// Count the completed attempt without changing the next generation's
@@ -824,24 +1010,30 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		return errors.New("snapshot invalidated during refresh")
 	}
 	if err == nil {
-		err = ctx.Err()
+		err = d.refreshErr(ctx)
 	}
 	// Close admission while changing the published view. A canceled candidate
 	// leaves the previous limits intact, but a failed ledger read cannot.
-	if d.ledger != nil && (err == nil || loadErr != nil) {
+	cleared := d.ledger != nil && (err == nil || loadErr != nil)
+	if cleared {
 		d.ledger.SetNodeLimits(nil)
 	}
 	result := refreshResult{
 		trigger: trigger, start: start, collectedAt: now,
-		err: err, stateWarning: stateWarning, ledgerErr: loadErr,
+		err: err, stateWarning: stateWarning, ledgerErr: loadErr, skillErr: skillErr, skillsUnavailable: skillsUnavailable,
 	}
-	snapCopy, err := d.publishRefresh(snap, result)
-	if err == nil && d.ledger != nil {
+	snapCopy, publishErr := d.publishRefresh(ctx, snap, result)
+	if d.ledger != nil && err == nil && snapCopy != nil {
+		// A caller canceled while waiting for publication leaves the
+		// previous accepted limits in place, with their original expiry.
 		d.ledger.SetNodeLimits(snapCopy.Nodes)
+		d.limitsWithdrawn = false
+	} else if cleared {
+		d.limitsWithdrawn = true
 	}
 	d.publishMu.Unlock()
-	if err != nil {
-		return err
+	if publishErr != nil {
+		return publishErr
 	}
 
 	slog.Debug("daemon: refresh ok", "trigger", trigger, "duration_ms", time.Since(start).Milliseconds(), "nodes", len(snapCopy.Nodes))
@@ -857,12 +1049,31 @@ type refreshResult struct {
 	trigger                      string
 	start, collectedAt           time.Time
 	err, stateWarning, ledgerErr error
+	skillErr                     error
+	skillsUnavailable            bool
 }
 
 // publishRefresh runs under publishMu after checking the collection generation.
-func (d *Daemon) publishRefresh(snap *models.ClusterSnapshot, result refreshResult) (*models.ClusterSnapshot, error) {
+func (d *Daemon) publishRefresh(ctx context.Context, snap *models.ClusterSnapshot, result refreshResult) (*models.ClusterSnapshot, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// Recheck after waiting for the ledger and snapshot locks. No I/O
+	// separates this decision from accepting the new generation.
+	if result.err == nil {
+		if err := d.refreshErr(ctx); err != nil {
+			// A canceled candidate keeps the limits that were in force. An
+			// unavailable ledger, withdrawn admission, or no published
+			// snapshot, cannot be restored. Leave lastError as the earlier
+			// failure recorded it.
+			if d.ledgerUnavailable || d.limitsWithdrawn {
+				return nil, err
+			}
+			if prior := d.snapshotPublished.Load(); prior != nil {
+				return prior, err
+			}
+			return nil, err
+		}
+	}
 	if result.ledgerErr != nil || result.err == nil {
 		d.ledgerUnavailable = result.ledgerErr != nil
 	}
@@ -916,8 +1127,8 @@ func (d *Daemon) publishRefresh(snap *models.ClusterSnapshot, result refreshResu
 			Message: stateWarning.Error(),
 		})
 	}
-	if skillStore, skillErr := skills.Load(); skillErr != nil {
-		if skillStore == nil {
+	if skillErr := result.skillErr; skillErr != nil {
+		if result.skillsUnavailable {
 			d.lastError = skillErr.Error()
 			d.collectedAt = now
 			d.snapshotPublished.Store(snapshotview.Clone(d.snapshot))
@@ -1091,6 +1302,7 @@ func (d *Daemon) Snapshot() (*models.ClusterSnapshot, bool) {
 		return nil, false
 	}
 	clone := snapshotview.Clone(snapshot)
+	clone.ProjectEvidence(time.Now())
 	if clone.Publication != nil {
 		age := max(time.Since(clone.Publication.AssembledAt), 0)
 		clone.Publication.CacheAgeSec = int64(age / time.Second)
@@ -1102,9 +1314,13 @@ func (d *Daemon) Invalidate() {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
 	d.snapshotGeneration++
+	d.pendingMu.Lock()
+	d.discardRefreshesLocked()
+	d.pendingMu.Unlock()
 	if d.ledger != nil {
 		d.ledger.SetNodeLimits(nil)
 	}
+	d.limitsWithdrawn = true
 	d.mu.Lock()
 	path := d.snapshotPath
 	d.snapshot = nil
@@ -1262,6 +1478,9 @@ func (d *Daemon) defaultCollector(registry *discovery.BeaconRegistry) Collector 
 				Kind:    "discovery",
 				Message: snap.Freshness.Warning,
 			})
+		}
+		if err := runCtx.Err(); err != nil {
+			return nil, err
 		}
 		return snap, nil
 	}

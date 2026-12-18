@@ -73,6 +73,9 @@ type ManagedAdmission interface {
 // same transaction used by ordinary reservations. The caller must own the
 // current deployment fence for the entire call.
 func (l *Ledger) ReserveManaged(ctx context.Context, claim ManagedClaim, authority ManagedAdmission) (*Entry, error) {
+	if l.IsIssuer() {
+		return nil, ErrManagedHold
+	}
 	store, err := BindManagedLedger(Path())
 	if err != nil {
 		return nil, err
@@ -82,7 +85,7 @@ func (l *Ledger) ReserveManaged(ctx context.Context, claim ManagedClaim, authori
 
 // ReserveManagedAt uses one qualified ledger and lock for the whole transaction.
 func (l *Ledger) ReserveManagedAt(ctx context.Context, store *ManagedLedger, claim ManagedClaim, authority ManagedAdmission) (*Entry, error) {
-	if store == nil || authority == nil || !validOwner(claim.Owner) || !canonicalTarget(claim.TargetStableID) || claim.DispatchBefore.IsZero() ||
+	if l.IsIssuer() || store == nil || authority == nil || !validOwner(claim.Owner) || !canonicalTarget(claim.TargetStableID) || claim.DispatchBefore.IsZero() ||
 		(claim.DeviceFingerprint != "" && !validFingerprint(claim.DeviceFingerprint)) ||
 		claim.VRAMMB < 0 || (claim.VRAMMB > 0) != (claim.DeviceFingerprint != "") {
 		return nil, ErrManagedHold

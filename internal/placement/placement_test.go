@@ -26,12 +26,13 @@ func nodeComplete(name string, freeRAM int64, pressure string, tools ...string) 
 		Status: models.StatusComplete,
 		Resources: &models.Resources{
 			CPUCores:   8,
-			RAMTotalMB: 8192,
+			RAMTotalMB: max(8192, freeRAM),
 			RAMFreeMB:  freeRAM,
 			Pressure:   pressure,
 		},
-		Tools:       toolInfos,
-		CollectedAt: time.Now().UTC(),
+		Tools:           toolInfos,
+		RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now(), Coverage: models.RuntimeObserved},
+		CollectedAt:     time.Now().UTC(),
 	}
 }
 

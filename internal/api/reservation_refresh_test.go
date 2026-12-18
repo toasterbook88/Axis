@@ -4,14 +4,57 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/snapshot"
 )
+
+func TestIsolatedHTTPGrantsShareOneBudget(t *testing.T) {
+	isolateLedgerHome(t)
+	t.Setenv("AXIS_EXECUTION_PARENT_ID", "first")
+	binding, err := reservation.ProvisionIssuerStore(filepath.Join(t.TempDir(), "isolated"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var collected time.Time
+	d, err := daemon.NewIsolatedIssuer(t.Context(), time.Minute, func(context.Context) (*models.ClusterSnapshot, error) {
+		n := models.NodeFacts{Name: "one", Role: "worker", Identity: models.NewNodeIdentity("stable", "fixture"), Status: models.StatusComplete, CollectedAt: collected, Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 8192}}
+		return snapshot.Build([]models.NodeFacts{n}), nil
+	}, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.WaitStopped(t.Context())
+	collected = time.Now()
+	mux := http.NewServeMux()
+	registerRoutes(mux, d, "test-token")
+	post := func(id, ram string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v2/reservations", strings.NewReader(`{"node":"one","id":"`+id+`","ram_mb":`+ram+`}`))
+		req.Header.Set("Authorization", "Bearer test-token")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if err := d.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if post("first", "6000") != http.StatusCreated || post("other", "6000") == http.StatusCreated {
+		t.Fatal("ambient credit changed issuer capacity")
+	}
+	collected = time.Now().Add(-2 * time.Minute)
+	if err := d.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if post("late", "128") == http.StatusCreated || d.Ledger().Summary().TotalReservedMB != 6000 {
+		t.Fatal("old core admitted a lease or lost the existing charge")
+	}
+}
 
 func TestOrdinaryHTTPVRAMRefused(t *testing.T) {
 	isolateLedgerHome(t)
@@ -38,7 +81,8 @@ func TestReservationLimitsFollowAcceptedRefresh(t *testing.T) {
 			var changing bool
 			d = daemon.New(time.Minute, func(context.Context) (*models.ClusterSnapshot, error) {
 				n := models.NodeFacts{Name: "node-a", Status: models.StatusComplete,
-					Resources: &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 12000}}
+					CollectedAt: time.Now(),
+					Resources:   &models.Resources{RAMTotalMB: 16384, RAMFreeMB: 12000}}
 				if changing {
 					switch change {
 					case "removed":

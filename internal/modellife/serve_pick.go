@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
@@ -39,8 +40,8 @@ func PickServingNode(nodes []models.NodeFacts, model string) (ServingPick, error
 	}
 	var resident []ServingPick
 	var listening []ServingPick
-	for _, node := range models.CapacityView(nodes) {
-		if node.Status != models.StatusComplete || node.CapacityConflict != "" {
+	for _, node := range models.DecisionView(nodes, time.Now()) {
+		if node.Status != models.StatusComplete || node.CapacityConflict != "" || node.CapacityUnavailable != "" {
 			continue
 		}
 		if pick, ok := residentServingPick(node, model); ok {

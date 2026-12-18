@@ -9,11 +9,11 @@ import (
 )
 
 func ts() time.Time {
-	return time.Date(2026, 3, 19, 12, 0, 0, 0, time.UTC)
+	return time.Now().UTC()
 }
 
 func completeNode(name string, totalRAM, freeRAM int64, pressure string) models.NodeFacts {
-	return models.NodeFacts{
+	n := models.NodeFacts{
 		Name:   name,
 		Status: models.StatusComplete,
 		Resources: &models.Resources{
@@ -24,6 +24,8 @@ func completeNode(name string, totalRAM, freeRAM int64, pressure string) models.
 		},
 		CollectedAt: ts(),
 	}
+	n.RecordDirectRuntime(nil)
+	return n
 }
 
 // --- Healthy scenarios ---
@@ -267,8 +269,8 @@ func TestBuild_NilResources(t *testing.T) {
 	}
 	snap := Build(nodes)
 
-	if snap.Status != models.SnapshotHealthy {
-		t.Errorf("expected healthy, got %q", snap.Status)
+	if snap.Status != models.SnapshotDegraded || snap.Nodes[0].CapacityUnavailable == "" {
+		t.Errorf("missing resources should degrade capacity: %+v", snap)
 	}
 	if snap.Summary.TotalRAMMB != 0 {
 		t.Errorf("total_ram: got %d, want 0", snap.Summary.TotalRAMMB)

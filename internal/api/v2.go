@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -85,7 +84,7 @@ func (h *v2Handlers) handleCluster(w http.ResponseWriter, r *http.Request) {
 		CacheAge:  fmt.Sprintf("%ds", meta.CacheAgeSec),
 	}
 
-	for _, node := range models.CapacityView(snap.Nodes) {
+	for _, node := range models.DecisionView(snap.Nodes, time.Now()) {
 		if node.Status == "complete" {
 			resp.HealthyNodes++
 		} else {
@@ -221,44 +220,7 @@ func (h *v2Handlers) handleReservations(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusServiceUnavailable, "ledger not available")
 			return
 		}
-		var req V2ReservationRequest
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
-				return
-			}
-			writeError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
-		req.Node = strings.TrimSpace(req.Node)
-		if req.Node == "" {
-			writeError(w, http.StatusBadRequest, "node is required")
-			return
-		}
-		if req.RAMMB <= 0 {
-			writeError(w, http.StatusBadRequest, "ram_mb must be > 0")
-			return
-		}
-		if req.ID == "" {
-			req.ID = models.GenerateID("http")
-		}
-		entry, err := ledger.ReserveContext(r.Context(), reservation.Entry{
-			ID:          req.ID,
-			Node:        req.Node,
-			RAMMB:       req.RAMMB,
-			VRAMMB:      req.VRAMMB,
-			Description: req.Description,
-		})
-		if err != nil {
-			if strings.Contains(err.Error(), "duplicate ID") {
-				writeError(w, http.StatusConflict, err.Error())
-				return
-			}
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusCreated, entry)
+		postReservation(w, r, ledger)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}

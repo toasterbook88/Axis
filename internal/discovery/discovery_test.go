@@ -159,7 +159,7 @@ func TestUniqueCapacityAlternateRoutesAndMissingIdentity(t *testing.T) {
 		cfg := &config.Config{Nodes: []config.NodeConfig{{Name: "alpha", Hostname: "primary.example.invalid", StableID: tc.pin, Endpoints: []config.NodeEndpoint{{Hostname: "alternate.example.invalid"}}}}}
 		restore := stubRemoteDiscoveryCollector(t, func(nc config.NodeConfig) facts.Collector {
 			return collectorFunc(func(context.Context) (*models.NodeFacts, error) {
-				return &models.NodeFacts{Name: nc.Name, Status: models.StatusComplete, Identity: models.NewNodeIdentity(tc.observed, "fixture"), Resources: &models.Resources{RAMTotalMB: 8192}}, nil
+				return &models.NodeFacts{Name: nc.Name, CollectedAt: time.Now(), Status: models.StatusComplete, Identity: models.NewNodeIdentity(tc.observed, "fixture"), Resources: &models.Resources{RAMTotalMB: 8192}}, nil
 			})
 		})
 		s := snapshot.Build(DiscoverSeeded(t.Context(), cfg, []config.NodeConfig{{Name: "alpha", StableID: tc.hint}}))
@@ -1024,7 +1024,10 @@ func (f collectorFunc) Collect(ctx context.Context) (*models.NodeFacts, error) {
 func stubDiscoveryStartUDP(t *testing.T, fn func(context.Context, *config.Config, map[string]config.NodeConfig, *sync.Mutex)) func() {
 	t.Helper()
 	prev := discoveryStartUDP
-	discoveryStartUDP = fn
+	discoveryStartUDP = func(ctx context.Context, cfg *config.Config, nodes map[string]config.NodeConfig, mu *sync.Mutex) func() {
+		fn(ctx, cfg, nodes, mu)
+		return func() {}
+	}
 	return func() {
 		discoveryStartUDP = prev
 	}

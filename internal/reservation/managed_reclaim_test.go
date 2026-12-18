@@ -20,6 +20,9 @@ func TestManagedReadReclaimsStaleLeasesWithoutAPathnameWrite(t *testing.T) {
 		t.Helper()
 		a, b := managedLedgers(t)
 		b.now = func() time.Time { return capacityTime.Add(-24 * time.Hour) }
+		node := managedFacts(managedNode, managedID)
+		node.CollectedAt = b.now()
+		b.SetNodeLimits([]models.NodeFacts{node})
 		if _, err := b.Reserve(Entry{ID: "stale-ordinary", Node: managedNode, RAMMB: 100,
 			ExpiresAt: capacityTime.Add(-23 * time.Hour)}); err != nil {
 			t.Fatal(err)
@@ -57,11 +60,12 @@ func TestManagedAdmissionReclaimsAStaleUnboundLease(t *testing.T) {
 	setup := func(t *testing.T, expires time.Time) *Ledger {
 		t.Helper()
 		a, b := managedLedgers(t)
-		b.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
 		b.now = func() time.Time { return capacityTime.Add(-24 * time.Hour) }
 		if expires.After(capacityTime) {
 			b.now = func() time.Time { return capacityTime }
 		}
+		unverified.CollectedAt = b.now()
+		b.SetNodeLimits([]models.NodeFacts{managedFacts(managedNode, managedID), unverified})
 		if _, err := b.Reserve(Entry{ID: "unbound-ordinary", Node: "unverified", RAMMB: 100, ExpiresAt: expires}); err != nil {
 			t.Fatal(err)
 		}

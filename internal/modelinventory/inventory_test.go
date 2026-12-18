@@ -26,9 +26,10 @@ func TestFromSnapshotBuildsDeterministicResidentInstanceInventory(t *testing.T) 
 				},
 			},
 			{
-				Name:        "node-a",
-				Status:      models.StatusComplete,
-				CollectedAt: observed.Add(-2 * time.Second),
+				Name:            "node-a",
+				Status:          models.StatusComplete,
+				CollectedAt:     observed.Add(-2 * time.Second),
+				RuntimeEvidence: models.RuntimeEvidence{ObservedAt: observed.Add(-5 * time.Second), Coverage: models.RuntimeObserved},
 				ResidentModels: []models.ResidentModel{
 					{Name: "beta", Runtime: "mlx", Port: 8090, SizeRAMMB: 3072},
 					{Name: "beta", Runtime: "mlx", Port: 8090, SizeRAMMB: 3072},
@@ -68,7 +69,7 @@ func TestFromSnapshotBuildsDeterministicResidentInstanceInventory(t *testing.T) 
 	if got.Instances[1].WeightSizeMB != 5120 || got.Instances[1].SizeVRAMMB != 0 {
 		t.Fatalf("llama.cpp memory facts not preserved honestly: %#v", got.Instances[1])
 	}
-	if !got.Instances[0].ObservedAt.Equal(observed.Add(-2 * time.Second)) {
+	if !got.Instances[0].ObservedAt.Equal(observed.Add(-5 * time.Second)) {
 		t.Fatalf("node observation time not preserved: %#v", got.Instances[0])
 	}
 }

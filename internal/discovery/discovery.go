@@ -171,8 +171,16 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 	if includeUDP && cfg.Discovery != nil && cfg.Discovery.Enabled {
 		wait := beaconWaitDuration(cfg)
 		windowStart := time.Now().UTC()
-		discoveryStartUDP(ctx, cfg, discovered, &mu)
+		window, cancel := context.WithCancel(ctx)
+		var join func()
+		if window.Err() == nil {
+			join = discoveryStartUDP(window, cfg, discovered, &mu)
+		}
 		completed := discoveryBeaconWait(ctx, wait)
+		cancel()
+		if join != nil {
+			join()
+		}
 		observed := time.Since(windowStart)
 		result.Freshness = BuildFreshness("udp-window", wait, observed, seededCount, 0, completed)
 		if !completed && result.Freshness != nil && result.Freshness.Warning != "" {
@@ -210,26 +218,19 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 		if configured[node.Name] {
 			verifiedBy = models.VerifiedByConfig
 		}
-		wg.Add(1)
+		// A free slot and cancellation can both be ready. Never interpret a
+		// successful semaphore send as authority to start another probe.
+		if err := ctx.Err(); err != nil {
+			results[i] = unprobedNode(node, verifiedBy, err)
+			continue
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			wg.Done()
-			results[i] = models.NodeFacts{
-				Name:                  node.Name,
-				ReservationNameClaims: mergeReservationClaims(node),
-				Role:                  node.Role,
-				Status:                models.StatusUnreachable,
-				Error:                 ctx.Err().Error(),
-				CollectedAt:           time.Now().UTC(),
-				Epistemic: &models.EpistemicState{
-					Source:     models.SourceLiveProbe,
-					VerifiedBy: verifiedBy,
-					Degraded:   true,
-				},
-			}
+			results[i] = unprobedNode(node, verifiedBy, ctx.Err())
 			continue
 		}
+		wg.Add(1)
 		go func(idx int, nc config.NodeConfig) {
 			defer wg.Done()
 			defer func() { <-sem }() // release slot
@@ -238,6 +239,10 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 			// Dial timeout is applied inside the SSH executor handshake.
 			nodeCtx, cancel := context.WithTimeout(ctx, CollectTimeout(nc))
 			defer cancel()
+			if err := nodeCtx.Err(); err != nil {
+				results[idx] = unprobedNode(nc, verifiedBy, err)
+				return
+			}
 
 			var collector facts.Collector
 			if discoveryIsLocalConfig(nc) {
@@ -246,7 +251,14 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 				collector = newRemoteDiscoveryCollector(nc)
 			}
 
+			if err := nodeCtx.Err(); err != nil {
+				results[idx] = unprobedNode(nc, verifiedBy, err)
+				return
+			}
 			nf, err := collector.Collect(nodeCtx)
+			if nf == nil && err == nil {
+				err = fmt.Errorf("collector returned no observation")
+			}
 			if err != nil {
 				// Collector itself failed (should not happen, but guard)
 				nf = &models.NodeFacts{
@@ -293,6 +305,17 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 	wg.Wait()
 	result.Nodes = results
 	return result
+}
+
+func unprobedNode(node config.NodeConfig, origin models.VerificationMethod, err error) models.NodeFacts {
+	return models.NodeFacts{
+		Name:                  node.Name,
+		ReservationNameClaims: mergeReservationClaims(node),
+		Role:                  node.Role,
+		Status:                models.StatusError,
+		Error:                 "not probed: " + err.Error(),
+		Epistemic:             &models.EpistemicState{VerifiedBy: origin, Degraded: true},
+	}
 }
 
 func beaconWaitDuration(cfg *config.Config) time.Duration {

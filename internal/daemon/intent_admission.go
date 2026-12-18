@@ -19,7 +19,7 @@ type EngineIntentMetadata struct {
 func (d *Daemon) EngineIntentMeta() (EngineIntentMetadata, error) {
 	meta := d.metaPublished.Load()
 	snapshot := d.snapshotPublished.Load()
-	if d.ledger == nil || meta == nil || !meta.ready || meta.lastError != "" ||
+	if d.ledger == nil || d.ledger.IsIssuer() || meta == nil || !meta.ready || meta.lastError != "" ||
 		snapshot == nil || snapshot.Publication == nil || meta.publicationID != snapshot.Publication.ID {
 		return EngineIntentMetadata{}, fmt.Errorf("healthy daemon publication and reservation authority required")
 	}

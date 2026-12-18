@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/config"
@@ -118,6 +119,36 @@ func TestMLXStartUsesObservedServerAndDoesNotUseLlamaRunner(t *testing.T) {
 	if strings.Contains(plain, "prefill") || strings.Contains(plain, "prompt-cache") || strings.Contains(plain, "kv-bits") {
 		t.Fatalf("unset flags leaked: %s", plain)
 	}
+}
+
+func TestMLXStartRechecksRuntimeAfterImport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		snap := testSnap()
+		node := &snap.Nodes[0]
+		node.RuntimeEvidence.ObservedAt = time.Now().Add(-models.RuntimeMaxAge + time.Second)
+		node.Resources.MemoryTopology = models.MemoryTopologyUnified
+		node.Tools = []models.ToolInfo{{Name: "python3", Path: "/usr/bin/python3"}}
+		stubModelSnapshot(t, snap)
+		stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: node.Name}}})
+		prevScript := runNodeScript
+		defer func() { runNodeScript = prevScript }()
+		probed := false
+		runNodeScript = func(_ context.Context, _ models.NodeFacts, _ *config.NodeConfig, script string) (string, error) {
+			if !strings.Contains(script, "import mlx_lm") {
+				t.Fatal("dispatched MLX launch after runtime expired")
+			}
+			probed = true
+			time.Sleep(time.Second)
+			return "axis-mlx-import:ok", nil
+		}
+		cmd := modelStartCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--node", node.Name, "--mlx-model", "/mnt/models/qwen", "--port", "8080"})
+		if err := cmd.Execute(); !probed || err == nil || !strings.Contains(err.Error(), "current core and runtime evidence required") {
+			t.Fatalf("probed=%v err=%v", probed, err)
+		}
+	})
 }
 
 func TestMLXStartUsesPythonModuleOnlyAfterObservedImport(t *testing.T) {

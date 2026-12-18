@@ -23,7 +23,7 @@ func (n NodeFacts) ObservesIdentity() bool {
 
 // CapacityEligible applies after CapacityView checks the full observation set.
 func (n NodeFacts) CapacityEligible() bool {
-	return n.Status == StatusComplete && n.Resources != nil && n.CapacityConflict == ""
+	return n.Status == StatusComplete && n.Resources != nil && n.CapacityConflict == "" && n.CapacityUnavailable == ""
 }
 
 // maxCapacityConflictLen bounds a persisted exclusion reason. Producers write

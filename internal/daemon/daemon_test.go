@@ -38,8 +38,9 @@ func TestRefreshStoresSnapshotAndMeta(t *testing.T) {
 			Status:    models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -224,9 +225,10 @@ func TestRefreshLedgerLoadFailurePreservesPreviousSnapshot(t *testing.T) {
 		return &models.ClusterSnapshot{
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{{
-				Name:      "alpha",
-				Status:    models.StatusComplete,
-				Resources: &models.Resources{RAMTotalMB: 8192, RAMFreeMB: freeRAM},
+				Name:        "alpha",
+				Status:      models.StatusComplete,
+				CollectedAt: time.Now().UTC(),
+				Resources:   &models.Resources{RAMTotalMB: 8192, RAMFreeMB: freeRAM},
 			}},
 			Summary: models.ClusterSummary{TotalFreeRAMMB: freeRAM},
 		}, nil
@@ -640,11 +642,16 @@ func TestWatchFileWithFingerprintReportsFingerprintErrors(t *testing.T) {
 	}, 2)
 	prevReport := reportWatchFingerprintError
 	reportWatchFingerprintError = func(path, trigger string, err error) {
-		errCh <- struct {
+		// Only the first report is needed. Repeated poll errors must not
+		// block shutdown if the test goroutine is descheduled.
+		select {
+		case errCh <- struct {
 			path    string
 			trigger string
 			err     error
-		}{path: path, trigger: trigger, err: err}
+		}{path: path, trigger: trigger, err: err}:
+		default:
+		}
 	}
 
 	d := New(time.Minute, func(context.Context) (*models.ClusterSnapshot, error) {
@@ -654,9 +661,7 @@ func TestWatchFileWithFingerprintReportsFingerprintErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
 		cancel()
-		waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
-		defer waitCancel()
-		d.WaitStopped(waitCtx)
+		d.wg.Wait()
 		reportWatchFingerprintError = prevReport
 	}()
 
@@ -914,8 +919,9 @@ func TestRefreshInjectsReservationViewIntoSnapshot(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -981,16 +987,18 @@ func TestRefreshRegistersNodeCapacitiesInLedger(t *testing.T) {
 			Status: models.SnapshotHealthy,
 			Nodes: []models.NodeFacts{
 				{
-					Name:   "alpha",
-					Status: models.StatusComplete,
+					Name:        "alpha",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 16384,
 						RAMFreeMB:  8192,
 					},
 				},
 				{
-					Name:   "beta",
-					Status: models.StatusComplete,
+					Name:        "beta",
+					Status:      models.StatusComplete,
+					CollectedAt: time.Now().UTC(),
 					Resources: &models.Resources{
 						RAMTotalMB: 8192,
 						RAMFreeMB:  4096,
@@ -1095,8 +1103,9 @@ func TestCanReserveUsesReservableRAMCap(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Nodes: []models.NodeFacts{
 			{
-				Name:   "alpha",
-				Status: models.StatusComplete,
+				Name:        "alpha",
+				Status:      models.StatusComplete,
+				CollectedAt: time.Now().UTC(),
 				Resources: &models.Resources{
 					RAMTotalMB: 8192,
 					RAMFreeMB:  3072,

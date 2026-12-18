@@ -383,6 +383,7 @@ func TestSummaryKeepsTargetHoldWhenIdentityIsCleared(t *testing.T) {
 	node := models.NodeFacts{
 		Name:                "node-a",
 		Status:              models.StatusComplete,
+		CollectedAt:         time.Now(),
 		ReservationTargetID: "target-a",
 		Identity:            &models.NodeIdentity{StableID: "target-a"},
 		Resources:           &models.Resources{RAMTotalMB: 16384},
@@ -412,6 +413,7 @@ func TestSummaryKeepsTargetHoldWhenTwoNodesClaimTheTarget(t *testing.T) {
 		return models.NodeFacts{
 			Name:                name,
 			Status:              models.StatusComplete,
+			CollectedAt:         time.Now(),
 			ReservationTargetID: "target-a",
 			Identity:            &models.NodeIdentity{StableID: "target-a"},
 			Resources:           &models.Resources{RAMTotalMB: 16384},
@@ -670,9 +672,9 @@ func TestReserve_ParentReservationInheritance(t *testing.T) {
 	}
 
 	// Try child of 3000MB without parent env, should fail
-	childReq.ID = "child-exec-id"
+	childReq.ID = "second-child"
 	_, err = l.Reserve(childReq)
-	if err == nil {
+	if err == nil || !strings.Contains(err.Error(), "overcommit") {
 		t.Fatal("expected reservation of 3000MB to fail")
 	}
 

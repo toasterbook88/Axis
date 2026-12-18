@@ -15,6 +15,8 @@ func TestModelCatalogToolReturnsCatalog(t *testing.T) {
 			Nodes: []models.NodeFacts{
 				{
 					Name: "worker", Status: models.StatusComplete,
+					CollectedAt: time.Now().UTC(), RuntimeEvidence: models.RuntimeEvidence{ObservedAt: time.Now().UTC(), Coverage: models.RuntimeObserved},
+					Resources: &models.Resources{RAMTotalMB: 8192},
 					Ollama: &models.OllamaInfo{Installed: true, Catalog: []models.OllamaModelEntry{
 						{Name: "big:cloud", RemoteHost: "https://cloud.example.com:443"},
 					}},
