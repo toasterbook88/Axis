@@ -333,7 +333,7 @@ V1 hardening is now mostly about durability, not feature growth:
 
 1. Keep this file, `README.md`, `SECURITY.md`, and the CI/release/security workflows current as the orientation layer.
 2. Keep Dependabot and `govulncheck` green so the protected-merge path stays actionable instead of noisy.
-3. Finish the remaining truth-integrity containment: correct Ollama running-state detection (A1/C4), then stop reporting confidence for unknown classifications (C2). Pairwise topology rendering (C1) is replaced by vantage-labeled reachability.
+3. The July 2026 A1 and C2 defects are closed in this tree. Ollama discovery uses `pgrep -x ollama`, then a bracketed `[o]llama serve` fallback, and keeps a single numeric PID, so the probe does not match its own shell or word-split a multi-line PID list. An unmatched workload description is class `unknown` with a note and no confidence field. C4 was `axis doctor` rendering the false A1 running fact while `axis ai backends` probed HTTP directly; it has no separate defect once A1 is closed. Confirm that agreement on a host where an Ollama server is actually running. Pairwise topology rendering (C1) is replaced by vantage-labeled reachability.
 4. Continue the placement feasibility/objective contract (B2/B3/B4): `spread` is live; remaining work includes OS/Arch feasibility filters and further objectives (`headroom`, `fastest`, `local`, `preserve`) before expanding workload taxonomy.
 5. Push resident-model VRAM peak probes where truth-backed process metrics are available; the multi-runtime resident-model view (Ollama + llama-server + MLX) is now live.
 6. Refine reservation accounting into a clearer cluster RAM balancing model.
