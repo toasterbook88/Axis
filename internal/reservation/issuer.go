@@ -508,6 +508,25 @@ func encodeIssuer(entries []*Entry, spent []string) ([]byte, error) {
 	return data, nil
 }
 
+// refuseIssuerSpend keeps a staged issuer fingerprint when this grant will
+// not commit. A deadline or a closed admission window does not call it:
+// those leaves stay unchanged so a late attempt can be reconciled.
+// Caller holds fileMu and l.mu. The admission error is returned when the
+// fingerprint write succeeds. A failed write replaces it.
+func (l *Ledger) refuseIssuerSpend(admission error) error {
+	if !l.IsIssuer() {
+		return admission
+	}
+	committed := l.snapshotEntriesLocked()
+	l.mu.Unlock()
+	err := l.writeIssuer(committed)
+	l.mu.Lock()
+	if err != nil {
+		return err
+	}
+	return admission
+}
+
 func (l *Ledger) writeIssuer(entries []*Entry) error {
 	data, err := encodeIssuer(entries, l.issuer.spent)
 	if err != nil {

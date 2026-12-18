@@ -624,10 +624,17 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			// A caller's deadline may precede preparation expiry. After
 			// writer waits, cancellation propagation can lag the deadline.
 			// Compare on the local monotonic clock, not the issuer wall clock.
+			// A deadline or a closed window leaves the image unchanged so a
+			// late attempt can still be reconciled. A reversed clock or an
+			// expiry that cannot follow admission has already staged a
+			// one-shot fingerprint, and that key stays spent.
 			if deadline, ok := ctx.Deadline(); l.IsIssuer() && ok && !time.Now().Before(deadline) {
 				return nil, context.DeadlineExceeded
 			}
-			if reversed || (l.IsIssuer() && !window.before.IsZero() && !now.Before(window.before)) {
+			if reversed {
+				return nil, l.refuseIssuerSpend(ErrReconcile)
+			}
+			if l.IsIssuer() && !window.before.IsZero() && !now.Before(window.before) {
 				return nil, ErrReconcile
 			}
 			if !l.currentSource(req.Node, now, window.sourceLimit) ||
@@ -638,7 +645,7 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 				req.ExpiresAt = now.Add(window.ttl)
 			}
 			if l.IsIssuer() && !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(now) {
-				return nil, errors.New("reservation: grant expiry must follow admission")
+				return nil, l.refuseIssuerSpend(errors.New("reservation: grant expiry must follow admission"))
 			}
 		}
 		req.CreatedAt = now
