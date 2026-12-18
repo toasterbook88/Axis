@@ -97,8 +97,8 @@ Head: 4935bc28820a9f84e9b374fdb0ddcd585a486c39
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Test positive shadow decisions and concurrent owners. Fixed in 3514106e.
-2. Distinguish grant conflicts from status conflicts and test an active charge. Fixed in 3514106e.
+1. Test positive shadow decisions and concurrent owners. Fixed in 4620c207.
+2. Distinguish grant conflicts from status conflicts and test an active charge. Fixed in 4620c207.
 
 Note: Static review checked the issuer, action handler, persistence and existing restart tests.
 
@@ -110,12 +110,12 @@ Head: e72d3ecbd3c70481078e254940b4bbc3f2a4fcd3
 Date: 2026-12-17
 Verdict: revise
 
-1. Bound admission by the earlier monotonic client deadline. Fixed in 53f983f2.
-2. Check live issuer enrollment and both permanent markers. Fixed in 53f983f2.
-3. Record negative decisions after a poll timeout. Fixed in 53f983f2.
+1. Bound admission by the earlier monotonic client deadline. Fixed in e210674e.
+2. Check live issuer enrollment and both permanent markers. Fixed in e210674e.
+3. Record negative decisions after a poll timeout. Fixed in e210674e.
 
 Questions:
-- Did the full matrix pass with recording? Verified: all 51 cases passed each of three race runs at e72d3ecb without skips.
+- Did the full matrix pass with recording? Verified: all 51 cases passed each of three race runs at aa2bc43d without skips.
 
 Note: Static review. Local regressions reproduced all three findings before the fixes.
 
@@ -127,8 +127,8 @@ Head: e72d3ecbd3c70481078e254940b4bbc3f2a4fcd3
 Date: 2026-12-17
 Verdict: revise
 
-1. Reject changed directory identity or permissions even for pending operations. Fixed in 53f983f2.
-2. Keep the timeout reason and poll count after the polling context expires. Fixed in 53f983f2.
+1. Reject changed directory identity or permissions even for pending operations. Fixed in e210674e.
+2. Keep the timeout reason and poll count after the polling context expires. Fixed in e210674e.
 
 Note: The reviewer ran the twelve client cases three times with the race detector, then reproduced store replacement, permission drift and a missing stop record in an isolated checkout.
 
@@ -140,11 +140,11 @@ Head: 53f983f226fc0a50166a01556181651764737ce5
 Date: 2026-12-17
 Verdict: revise
 
-1. Suppress a suggestion when final qualification outlives the caller. Fixed in 1796dd57.
-2. Reconcile a delayed creation response that can describe an expired lease. Fixed in 1796dd57.
+1. Suppress a suggestion when final qualification outlives the caller. Fixed in 2bd94cd5.
+2. Reconcile a delayed creation response that can describe an expired lease. Fixed in 2bd94cd5.
 
 Questions:
-- Did the 39 prior probes and twelve new cases pass three race runs? Verified: all 153 executions at 53f983f2 passed without skips.
+- Did the 39 prior probes and twelve new cases pass three race runs? Verified: all 153 executions at e210674e passed without skips.
 
 Note: Static review. Both findings were reproduced in focused regression tests.
 
@@ -156,8 +156,8 @@ Head: 53f983f226fc0a50166a01556181651764737ce5
 Date: 2026-12-17
 Verdict: revise
 
-1. Require a readable, settled issuer image before accepting pending evidence. Fixed in 1796dd57.
-2. Recheck liveness after delayed delivery of a creation response. Fixed in 1796dd57.
+1. Require a readable, settled issuer image before accepting pending evidence. Fixed in 2bd94cd5.
+2. Recheck liveness after delayed delivery of a creation response. Fixed in 2bd94cd5.
 
 Note: The reviewer ran the twelve scenarios and supporting tests three times with the race detector. Additional probes reproduced a corrupt image, a pending release and a delayed grant callback.
 
@@ -169,7 +169,7 @@ Head: 1796dd57c76ba8c3bd2d4bc27e5f6963cf781e0e
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Downgrade a status reply that reaches the client after expiry. Fixed in 98c4481c.
+1. Downgrade a status reply that reaches the client after expiry. Fixed in ece1d8b8.
 
 Note: Static review. A one-second lease queried at 900 ms with a delayed reply reproduced the incorrect active observation before the fix.
 
@@ -181,11 +181,11 @@ Head: 1796dd57c76ba8c3bd2d4bc27e5f6963cf781e0e
 Date: 2026-12-17
 Verdict: revise
 
-1. Require the durable intent to still match on ambiguous delivery and recovery. Fixed in d438d29e.
-2. Recheck the liveness of a delayed status response. Fixed in 98c4481c.
+1. Require the durable intent to still match on ambiguous delivery and recovery. Fixed in 30bbfa25.
+2. Recheck the liveness of a delayed status response. Fixed in ece1d8b8.
 
 Questions:
-- Is a visible checksum sufficient after an uncertain directory sync? Verified: the checksum-rename regression in d438d29e requires the later readiness marker and refuses an incomplete publication.
+- Is a visible checksum sufficient after an uncertain directory sync? Verified: the checksum-rename regression in 30bbfa25 requires the later readiness marker and refuses an incomplete publication.
 
 Note: The reviewer ran the isolated client and issuer tests three times, checked the public boundary and dead-code gates, and reproduced checksum, journal and status failures.
 
@@ -197,7 +197,7 @@ Head: d438d29e43b366699f1b42c3e241d228d0330a5f
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Reconcile a future heartbeat in an initial creation response. Fixed in bbef925a.
+1. Reconcile a future heartbeat in an initial creation response. Fixed in aee9cc94.
 
 Questions:
 - What if syncing the readiness marker fails? Verified: injected storage exhaustion stopped the initial grant. Reopening refused the still-failing sync. Once syncing succeeded, inspection reported prepared without sending another grant.
@@ -215,4 +215,6 @@ Verdict: approve
 Questions:
 - Which earlier cases formed the baseline? Verified: the external manifest retained all 39 prior replacement-aware cases, with byte-identical probes. They comprised 11 HTTP cases covering cancellation, concurrent retry and reply loss, nine standalone MCP reply cases and 19 issuer cases covering abrupt grant and release, active retry, clock reversal, frozen lifecycle and overlap.
 
-Note: The reviewer independently ran 86 distinct leaf tests three times, plus the public boundary, import tiers and spec checks. The reviewer's offline dead-code tool could not resolve its module. The author ran it successfully from the local module cache. The combined external matrix passed three times at d438d29e and again at bbef925a.
+Note: The reviewer independently ran 86 distinct leaf tests three times, plus the public boundary, import tiers and spec checks. The reviewer's offline dead-code tool could not resolve its module. The author ran it successfully from the local module cache. The combined external matrix passed three times at 30bbfa25 and again at aee9cc94.
+
+Note: This branch was rebased onto main (016567c0) after the reviews above. Fixed-in and other references now cite this branch's commits. Base and Head lines still name the commits each reviewer saw. Each maps to the commit here with the same subject: 1796dd57 → 2bd94cd5 (fix: recheck pending pair and committed image and suppress stale or canceled decisions); 3514106e → 4620c207 (docs: require positive and concurrent shadow checks and disambiguate grant conflicts); 4935bc28 → d78a375d (docs: design local reservation intent recovery and shadow decisions); 53f983f2 → e210674e (fix: enforce client admission deadline and verify live issuer markers before shadow decisions); 77bc5549 → 6ea1da39 (docs: record reservation replay reviews and regression evidence); 98c4481c → ece1d8b8 (fix: downgrade active status replies that expire in transit); bbef925a → aee9cc94 (fix: reject future grant timestamps and require a successful readiness sync); d438d29e → 30bbfa25 (fix: require verified journal publication before delivery and shadow suggestions); e72d3ecb → aa2bc43d (feat: persist bounded shadow decisions without retrying grants).

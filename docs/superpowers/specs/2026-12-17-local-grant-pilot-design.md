@@ -86,11 +86,11 @@ Head: 1fb6baa3c8d27dcc492ce898c979891d8d899c19
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Require paired enabled loss tests including mixed response evidence. Fixed in 4ea66a84.
-2. Clarify that the original can arrive after typed loss. Fixed in 4ea66a84.
+1. Require paired enabled loss tests including mixed response evidence. Fixed in f8e5e136.
+2. Clarify that the original can arrive after typed loss. Fixed in f8e5e136.
 
 Questions:
-- How is polling bounded? Became an explicit per-phase requirement in 4ea66a84.
+- How is polling bounded? Became an explicit per-phase requirement in f8e5e136.
 
 Kind: diff
 Reviewer: Fresh-context local reviewer A
@@ -100,7 +100,7 @@ Head: 29d7377a9c102c757425d251d0b61a99a25df068
 Date: 2026-12-17
 Verdict: revise
 
-1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9795276d.
+1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9ece0798.
 
 Questions:
 - Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
@@ -113,7 +113,7 @@ Head: 29d7377a9c102c757425d251d0b61a99a25df068
 Date: 2026-12-17
 Verdict: revise
 
-1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9795276d.
+1. Admission expiry hid an active charge during read-only reconciliation. Fixed in 9ece0798.
 
 Questions:
 - Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
@@ -126,7 +126,7 @@ Head: 9795276d15c801a9dd42a367af63f63700cab2b2
 Date: 2026-12-17
 Verdict: revise
 
-1. Delayed child cancellation allowed a handoff after the caller canceled. Fixed in 327909e4.
+1. Delayed child cancellation allowed a handoff after the caller canceled. Fixed in e01113e4.
 
 Questions:
 - Did the external baseline pass at this revision? Verified: all 39 external cases passed three times under the race detector within the 63-case matrix.
@@ -139,7 +139,7 @@ Head: 9795276d15c801a9dd42a367af63f63700cab2b2
 Date: 2026-12-17
 Verdict: revise
 
-1. Delayed notification allowed a canceled handoff and admission beyond the caller deadline. Fixed in 327909e4.
+1. Delayed notification allowed a canceled handoff and admission beyond the caller deadline. Fixed in e01113e4.
 
 Kind: diff
 Reviewer: Fresh-context local reviewer E
@@ -159,4 +159,6 @@ Head: 327909e4d11f873391f5e5a150013c7d1f65de9c
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. A status body without an HTTP code could be mistaken for a lost poll. Fixed in 60d72dc4.
+1. A status body without an HTTP code could be mistaken for a lost poll. Fixed in c71c7a8b.
+
+Note: This branch was rebased onto main (016567c0) after the reviews above. Fixed-in and other references now cite this branch's commits. Base and Head lines still name the commits each reviewer saw. Each maps to the commit here with the same subject: 1fb6baa3 → 8e1dc662 (docs: define a disabled same-call reservation grant pilot); 29d7377a → 8782d0ea (feat: gate one same-call local grant retry behind explicit trial controls); 327909e4 → e01113e4 (fix: check caller cancellation at handoff and enforce issuer admission deadline); 4ea66a84 → f8e5e136 (docs: distinguish uncertain delivery from an untyped zero); 60d72dc4 → c71c7a8b (fix: reject contradictory status evidence before retry admission); 818eef7a → 11788b92 (docs: record recovery trial reviews and resolved timing and storage findings); 9795276d → 9ece0798 (fix: preserve status observation after grant admission expires).

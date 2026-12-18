@@ -112,7 +112,7 @@ Head: a1cc848824cfdb754cd7ff059bc663cb070ebdc6
 Date: 2026-12-17
 Verdict: revise
 
-1. An expired execution ID could be reused by a standalone snapshot grant. Fixed in 77210896.
+1. An expired execution ID could be reused by a standalone snapshot grant. Fixed in 794c7ec9.
 
 Questions:
 - Which fixtures cover lost replies? Verified: the external local pack runs 11 HTTP, nine MCP and 19 issuer cases. The revised spec also calls for committed regression tests.
@@ -127,8 +127,8 @@ Head: 77210896f509e33527edd8998a71d76e0800797d
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Separate the second parent-credit case from retired-ID refusal. Fixed in aeb19691.
-2. Specify snapshot-first replay coverage too. Fixed in aeb19691.
+1. Separate the second parent-credit case from retired-ID refusal. Fixed in dd26971b.
+2. Specify snapshot-first replay coverage too. Fixed in dd26971b.
 
 Note: Static review of admission, rollback, HTTP, MCP and existing test fixtures.
 
@@ -140,14 +140,14 @@ Head: b0404b8ba4c251de318eecc7f35bf2dd9bc494cf
 Date: 2026-12-17
 Verdict: revise
 
-1. Missing heartbeat data revived an inactive issuer record. Fixed in 2318d090.
-2. Reversed clocks allowed a refused heartbeat to renew stale work. Fixed in 2318d090.
-3. Hard expiry disagreed across summaries and status at equality. Fixed in 2318d090.
-4. Invalid Unicode could change the accepted physical ID. Fixed in 2318d090.
-5. Document permanent history and local recovery limits. Fixed in 60944cd4 and 2318d090.
+1. Missing heartbeat data revived an inactive issuer record. Fixed in 78ea59da.
+2. Reversed clocks allowed a refused heartbeat to renew stale work. Fixed in 78ea59da.
+3. Hard expiry disagreed across summaries and status at equality. Fixed in 78ea59da.
+4. Invalid Unicode could change the accepted physical ID. Fixed in 78ea59da.
+5. Document permanent history and local recovery limits. Fixed in 3ea4c9f4 and 78ea59da.
 
 Questions:
-- Should URL delimiters and percent escapes be allowed in IDs? Verified: the reviewer demonstrated a wrong-target raw DELETE. Those IDs are refused in 2318d090.
+- Should URL delimiters and percent escapes be allowed in IDs? Verified: the reviewer demonstrated a wrong-target raw DELETE. Those IDs are refused in 78ea59da.
 
 Note: Reviewed the full diff, ran focused race tests and reproduced malformed record, Unicode, path, expiry and clock cases in a local clone.
 
@@ -159,10 +159,10 @@ Head: b0404b8ba4c251de318eecc7f35bf2dd9bc494cf
 Date: 2026-12-17
 Verdict: revise
 
-1. Validate timestamps and reserved ID shapes in issuer records. Fixed in 2318d090.
-2. Preserve observed lease and preparation expiry across reversed clocks. Fixed in 2318d090.
-3. Reject ambiguous paths and lossy identity decoding. Fixed in 2318d090.
-4. Return a distinct reconciliation outcome for uncertain persistence or inquiry. Fixed in 2318d090.
+1. Validate timestamps and reserved ID shapes in issuer records. Fixed in 78ea59da.
+2. Preserve observed lease and preparation expiry across reversed clocks. Fixed in 78ea59da.
+3. Reject ambiguous paths and lossy identity decoding. Fixed in 78ea59da.
+4. Return a distinct reconciliation outcome for uncertain persistence or inquiry. Fixed in 78ea59da.
 
 Note: Independent clone review with scoped normal and race tests and custom failing fixtures for all four issues.
 
@@ -174,8 +174,8 @@ Head: 2318d090fb277374ddcd00c7bf337f11c949a345
 Date: 2026-12-17
 Verdict: revise
 
-1. Reject grants and images with hard expiry preceding the last heartbeat. Fixed in 9975394f.
-2. Check the preparation size again after assigning the physical ID and target. Fixed in 9975394f.
+1. Reject grants and images with hard expiry preceding the last heartbeat. Fixed in 1f39446c.
+2. Check the preparation size again after assigning the physical ID and target. Fixed in 1f39446c.
 
 Note: Reviewed the full diff, ran focused API and reservation tests, and reproduced both findings with additional local probes.
 
@@ -187,9 +187,9 @@ Head: 2318d090fb277374ddcd00c7bf337f11c949a345
 Date: 2026-12-17
 Verdict: revise
 
-1. Retain the observed time floor per generation on reopening in one process. Fixed in 9975394f.
-2. Reject reversed hard expiry in active records and admission. Fixed in 9975394f.
-3. Reject malformed IDs and invalid durations before applying MCP defaults. Fixed in 9975394f.
+1. Retain the observed time floor per generation on reopening in one process. Fixed in 1f39446c.
+2. Reject reversed hard expiry in active records and admission. Fixed in 1f39446c.
+3. Reject malformed IDs and invalid durations before applying MCP defaults. Fixed in 1f39446c.
 
 Note: Ran local reservation, MCP and API tests plus separate reopen, malformed timestamp, and MCP argument probes.
 
@@ -201,7 +201,7 @@ Head: 9975394f99fcc55868ae6f511dce7b628a21cade
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Summaries could report capacity from a future observation during clock reversal. Fixed in b3ee2ce8.
+1. Summaries could report capacity from a future observation during clock reversal. Fixed in a4f4c70b.
 
 Note: Static review of the full diff. A new regression test showed positive capacity before the fix and zero capacity with the original charge afterwards.
 
@@ -213,6 +213,8 @@ Head: 9975394f99fcc55868ae6f511dce7b628a21cade
 Date: 2026-12-17
 Verdict: approve-with-changes
 
-1. Isolate two fixtures from inherited storage paths. Fixed in b3ee2ce8.
+1. Isolate two fixtures from inherited storage paths. Fixed in a4f4c70b.
 
 Note: Static source review. Follow-up race tests ran three times with a separate inherited test directory that remained empty.
+
+Note: This branch was rebased onto main (016567c0) after the reviews above. Fixed-in and other references now cite this branch's commits. Base and Head lines still name the commits each reviewer saw. Each maps to the commit here with the same subject: 2318d090 → 78ea59da (fix: preserve observed deadlines and report uncertain reservation outcomes); 60944cd4 → 3ea4c9f4 (docs: explain local lease recovery and identify trial-only constructors); 77210896 → 794c7ec9 (docs: protect ordinary execution handles in both directions); 9975394f → 1f39446c (fix: retain issuer time across reopen and validate complete grant inputs); a1cc8488 → 4c100d8e (docs: design single-use local reservations and lost reply recovery); aeb19691 → dd26971b (docs: specify bidirectional replay and independent parent credit tests); b0404b8b → 2cff0178 (fix: make ordinary leases single use and recover isolated grants by physical ID); b345be7a → none here: a base on the earlier stacked branch whose content reached main through #745 and #746 (016567c0); b3ee2ce8 → a4f4c70b (fix: withhold issuer headroom on clock reversal and isolate replay tests); b4fb96e2 → none here: a base on the earlier stacked branch whose content reached main through #745 and #746 (016567c0).

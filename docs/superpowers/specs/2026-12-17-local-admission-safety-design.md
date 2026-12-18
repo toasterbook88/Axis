@@ -112,9 +112,9 @@ Head: b87f9941af79c2b26e06820051d786c41077a377
 Date: 2026-12-17
 Verdict: revise
 
-1. Engine admission could use commitments from a different store. Fixed in 8f55d555.
-2. Reconciliation could drop recovered commitments on first refresh. Fixed in 8f55d555.
-3. Ambient parent credit could understate both grants and published charges. Fixed in 8f55d555.
+1. Engine admission could use commitments from a different store. Fixed in a5b32b62.
+2. Reconciliation could drop recovered commitments on first refresh. Fixed in a5b32b62.
+3. Ambient parent credit could understate both grants and published charges. Fixed in a5b32b62.
 
 Note: The reviewer inspected the pinned source and the proposed design.
 
@@ -136,14 +136,14 @@ Head: c6c53e4655a86370c4e8960d28c8ca8bc454abb3
 Date: 2026-12-17
 Verdict: revise
 
-1. A cached runtime replaced isolated charges with an ordinary writer. Fixed in 6e0b65bc.
-2. A failed release could drop a charge on reload. Fixed in 6e0b65bc.
-3. A successor could accept a predecessor's observation. Fixed in 6e0b65bc.
-4. A model-name launch could dispatch after expiry. Fixed in 6e0b65bc.
-5. Canceling the newest watcher discarded an independent request. Fixed in 6e0b65bc.
-6. The transaction wait exceeded the source deadline. Fixed in 6e0b65bc.
-7. Published model plans accepted undated inputs. Fixed in 6e0b65bc.
-8. Missing runtime coverage removed capabilities silently. Fixed in 6e0b65bc.
+1. A cached runtime replaced isolated charges with an ordinary writer. Fixed in 75f17cb7.
+2. A failed release could drop a charge on reload. Fixed in 75f17cb7.
+3. A successor could accept a predecessor's observation. Fixed in 75f17cb7.
+4. A model-name launch could dispatch after expiry. Fixed in 75f17cb7.
+5. Canceling the newest watcher discarded an independent request. Fixed in 75f17cb7.
+6. The transaction wait exceeded the source deadline. Fixed in 75f17cb7.
+7. Published model plans accepted undated inputs. Fixed in 75f17cb7.
+8. Missing runtime coverage removed capabilities silently. Fixed in 75f17cb7.
 
 Note: The reviewer read the full change, ran focused race checks and reproduced all eight cases in a disposable checkout.
 
@@ -155,10 +155,10 @@ Head: c6c53e4655a86370c4e8960d28c8ca8bc454abb3
 Date: 2026-12-17
 Verdict: revise
 
-1. The default cache lost a serialized trial charge and admitted a second grant. Fixed in 6e0b65bc.
-2. Failed release durability allowed reassignment after reload. Fixed in 6e0b65bc.
-3. A pending trigger retained only the most recent owner. Fixed in 6e0b65bc.
-4. Background and HTTP refresh hints could cancel themselves on enqueue. Fixed in 6e0b65bc.
+1. The default cache lost a serialized trial charge and admitted a second grant. Fixed in 75f17cb7.
+2. Failed release durability allowed reassignment after reload. Fixed in 75f17cb7.
+3. A pending trigger retained only the most recent owner. Fixed in 75f17cb7.
+4. Background and HTTP refresh hints could cancel themselves on enqueue. Fixed in 75f17cb7.
 
 Note: The reviewer inspected the change and reproduced the cache, release and two queue failures under the race detector.
 
@@ -170,7 +170,7 @@ Head: 6e0b65bcd6287a0c158b727332dbd48078b2f2c9
 Date: 2026-12-17
 Verdict: revise
 
-1. Shutdown could prevent restoration after the last release sync failed. Fixed in c4b57baf.
+1. Shutdown could prevent restoration after the last release sync failed. Fixed in 7b7a9a31.
 
 Note: The eight earlier probes passed. The combined shutdown and sync failure reproduced three times.
 
@@ -182,7 +182,7 @@ Head: 6e0b65bcd6287a0c158b727332dbd48078b2f2c9
 Date: 2026-12-17
 Verdict: revise
 
-1. A sealed issuer could lose the original charge at takeover after a cleanup sync error. Fixed in c4b57baf.
+1. A sealed issuer could lose the original charge at takeover after a cleanup sync error. Fixed in 7b7a9a31.
 
 Note: The four earlier cases passed. The reviewer independently injected shutdown at the final sync and confirmed the new failure under the race detector.
 
@@ -225,3 +225,5 @@ Date: 2026-12-17
 Verdict: approve
 
 Note: The reviewer verified the publication change, the earlier regressions and the shutdown fault tests. A separate mixed-node test confirmed that only the current bound node received new capacity and that the cluster totals matched after serialization. No findings or questions.
+
+Note: This branch was rebased onto main (016567c0) after the reviews above. Fixed-in and other references now cite this branch's commits. Base and Head lines still name the commits each reviewer saw. Each maps to the commit here with the same subject: 56a7cfe7 → f26305ce (fix: withhold trial capacity until a bound observation follows takeover); 6e0b65bc → 75f17cb7 (fix: retain uncertain releases and enforce ownership through cache, queue and dispatch); 8d977e1c → none here: a base on the earlier stacked branch whose content reached main through #745 and #746 (016567c0); 8f55d555 → a5b32b62 (docs: specify issuer recovery, parent isolation and publication constraints); b87f9941 → 90b8b580 (docs: design source evidence, refresh lifecycle and local issuer safety); c4b57baf → 7b7a9a31 (fix: restore uncertain releases during issuer shutdown and fence failed recovery); c6c53e46 → 6cf8dca5 (fix: expire source evidence, drain refresh workers and isolate ordinary ledger ownership).
