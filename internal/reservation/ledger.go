@@ -639,7 +639,8 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			}
 			if !l.currentSource(req.Node, now, window.sourceLimit) ||
 				(!window.observedAt.IsZero() && (now.Before(window.observedAt) || !now.Before(window.before))) {
-				return nil, errors.New("reservation: observation expired during admission")
+				// Lapsed evidence is neither a deadline nor a closed window.
+				return nil, l.refuseIssuerSpend(errors.New("reservation: observation expired during admission"))
 			}
 			if window.ttl > 0 {
 				req.ExpiresAt = now.Add(window.ttl)

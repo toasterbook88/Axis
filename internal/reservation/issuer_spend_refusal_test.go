@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/toasterbook88/axis/internal/models"
 )
 
 func TestIssuerRefusedExpiryKeepsExplicitID(t *testing.T) {
@@ -39,4 +41,37 @@ func TestIssuerRefusedReverseKeepsExplicitID(t *testing.T) {
 	if _, err := l.Reserve(req); !errors.Is(err, ErrDuplicateID) {
 		t.Fatalf("same explicit ID after a reversed spend: %v", err)
 	}
+}
+
+// Observation evidence can lapse while the spend is staged. That refusal is
+// neither a deadline nor a closed window, so the explicit ID stays spent.
+func TestIssuerObservationExpiredKeepsExplicitID(t *testing.T) {
+	for k := 1; k <= 12; k++ {
+		b := issuerFixture(t)
+		l := ownIssuer(t, b)
+		base := time.Now().UTC().Add(time.Second)
+		l.now = func() time.Time { return base }
+		observeIssuer(l)
+		calls := 0
+		l.now = func() time.Time {
+			calls++
+			if calls > k {
+				return base.Add(models.CoreMaxAge + time.Minute)
+			}
+			return base.Add(time.Second)
+		}
+		req := Entry{ID: "explicit-once", Node: "alpha", RAMMB: 100}
+		_, err := l.Reserve(req)
+		if err == nil || err.Error() != "reservation: observation expired during admission" {
+			continue
+		}
+		later := base.Add(models.CoreMaxAge + 2*time.Minute)
+		l.now = func() time.Time { return later }
+		observeIssuer(l)
+		if _, err := l.Reserve(req); !errors.Is(err, ErrDuplicateID) {
+			t.Fatalf("same explicit ID after a post-spend observation refusal: %v", err)
+		}
+		return
+	}
+	t.Fatal("fixture never reached the post-spend observation refusal")
 }
