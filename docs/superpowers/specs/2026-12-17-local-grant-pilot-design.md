@@ -198,3 +198,21 @@ Questions:
 - On the shadow path, should a canceled caller still see its cancellation when a charge is returned? open: the spec does not say; the charge is returned with a nil error as 7bdeab92 intended, and changing that needs the spec owner's decision.
 
 Note: The reviewer ran make test, make lint, race runs of api, reservation and daemon, the new regression tests three times under race, and the spec, boundary, doc-facts, import-tier, repo-truth, coverage and deadcode gates in a fresh clone at Head, all exit 0. Its sealed-issuer and canceled-refresh probes passed at 2dd9a405 and failed at Head.
+
+Kind: diff
+Reviewer: fresh-context subagent I (Claude Code)
+Model: Anthropic Claude
+Base: 7bdeab929a27d3dadb84bc2f775c5c383be7a5e8
+Head: 420704c6
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. Minor: an issuer refusal after the spend still freed an explicit one-shot ID when observation evidence lapsed during admission, because that return did not keep the staged fingerprint. A probe readmitted the same explicit ID. Fixed in 3a2ca820: the observation-expired refusal now calls refuseIssuerSpend; TestIssuerObservationExpiredKeepsExplicitID fails before the fix and passes after.
+
+Questions:
+- Why must a deadline or closed-window refusal, and the post-spend cancellation return, leave the spent key unwritten so a late attempt can be reconciled? open: reconciliation reads committed entries by ID, so the carve-out may let an explicit legacy ID on direct ReserveContext be reused; settling it needs the spec owner to name the dependent reconciliation or a test showing that persisting the key breaks recovery.
+- What finding does 09ac715f fix? open: no review block cites it; its author should record the source.
+- Does the PR body link the spec and list review H's open question? open: to be checked when this head is pushed.
+- The tryOnce verify-failure path can make two bounded status reads (visibleCharge, then blocked). verified: harmless for correctness; each read is bounded at one second, so the worst case adds two seconds after a failed verify.
+
+Note: The reviewer ran make test, make lint, race runs of api, reservation and daemon, and the boundary, doc-facts, repo-truth and import-tier gates in a fresh clone at Head, all exit 0. It confirmed that each new regression test fails before its fix (6f38fbd8's five of five) and checked every limitsWithdrawn set and clear and every remapped SHA.
