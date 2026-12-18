@@ -80,23 +80,27 @@ func (c *LocalLeaseClient) observe(ctx context.Context, i leaseIntent, w leaseWi
 	return got, errors.Join(pollErr, writeErr)
 }
 
+// visibleChargeLimit bounds the one status read visibleCharge makes.
+const visibleChargeLimit = time.Second
+
 // visibleCharge reports a committed lease for this pair. Verification
 // rejects that state; the caller still has to show the charge and must
-// not send another grant.
-func (c *LocalLeaseClient) visibleCharge(i leaseIntent) (LeaseObservation, bool) {
-	if c.ledger == nil {
+// not send another grant. It reads only what the pinned issuer vouches
+// for: its own status of the exact pair, from the committed image, with
+// the issuer unchanged before and after. A closed window or a canceled
+// caller still gets one bounded read, so the charge is not hidden.
+func (c *LocalLeaseClient) visibleCharge(ctx context.Context, i leaseIntent) (LeaseObservation, bool) {
+	if c.ledger == nil || c.ledger.IssuerFingerprint() != i.Issuer {
 		return LeaseObservation{}, false
 	}
-	now := time.Now()
-	for _, entry := range c.ledger.Entries() {
-		if !i.matches(&entry) {
-			continue
-		}
-		found := entry
-		state := string(found.ClassifyLiveness(now, reservation.DefaultLimits()))
-		return LeaseObservation{State: state, Entry: &found, Reason: state}, true
+	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), visibleChargeLimit)
+	defer cancel()
+	status, err := c.ledger.LeaseStatus(read, i.Pair.OperationID, i.Pair.LeaseID)
+	if err != nil || status.Entry == nil || !i.matches(status.Entry) || c.ledger.IssuerFingerprint() != i.Issuer {
+		return LeaseObservation{}, false
 	}
-	return LeaseObservation{}, false
+	found := *status.Entry
+	return LeaseObservation{State: status.State, Entry: &found, Reason: status.State}, true
 }
 
 func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObservation, error) {
@@ -139,7 +143,7 @@ func (c *LocalLeaseClient) poll(ctx context.Context, i leaseIntent) (LeaseObserv
 		}
 		if got.State == "prepared" {
 			if err := c.verify(ctx, i.Issuer, i.Pair); err != nil {
-				if charge, ok := c.visibleCharge(i); ok {
+				if charge, ok := c.visibleCharge(ctx, i); ok {
 					charge.Polls = unknown.Polls
 					return charge, nil
 				}

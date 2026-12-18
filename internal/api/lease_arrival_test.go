@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/reservation"
@@ -110,5 +111,80 @@ func TestOriginalArrivalDuringShadowVerify(t *testing.T) {
 	entries := l.Entries()
 	if len(entries) != 1 || err != nil || got.State != "active" || got.Entry == nil || got.Entry.ID != entries[0].ID || got.WouldResend {
 		t.Fatalf("observation=%+v err=%v checks=%d entries=%d", got, err, checks, len(entries))
+	}
+}
+
+// The original commits during the recovery poll's admission check, then the
+// issuer is sealed. The issuer no longer vouches for its state, so recovery
+// must not report the in-memory charge as active.
+func TestOriginalArrivalBeforeSealIsNotActive(t *testing.T) {
+	_, l := replayIssuer(t, replayStore(t))
+	c := trialClient(t, l, "")
+	post := c.post
+	verify := c.verify
+	var grant []byte
+	checks := 0
+	c.post = func(ctx context.Context, data []byte) (int, []byte) {
+		if bytes.Contains(data, []byte(`"action":"grant"`)) {
+			grant = bytes.Clone(data)
+			return 0, nil
+		}
+		return post(ctx, data)
+	}
+	c.verify = func(ctx context.Context, fingerprint string, pair reservation.LeasePreparation) error {
+		checks++
+		if checks == 1 {
+			if code, body := post(ctx, grant); code != 201 {
+				t.Fatalf("original delivery: %d %s", code, body)
+			}
+			l.SealIssuer()
+		}
+		return verify(ctx, fingerprint, pair)
+	}
+	got, err := c.Start(t.Context(), trialTerms())
+	if got.State == "active" || got.Entry != nil || !errors.Is(err, reservation.ErrReconcile) {
+		t.Fatalf("sealed issuer charge reported as settled: observation=%+v err=%v checks=%d", got, err, checks)
+	}
+}
+
+// The original commits after the pilot's poll qualified, then the pilot is
+// disabled before dispatch. The blocked exit must show that charge, not
+// report the pair as still prepared.
+func TestOriginalArrivalBeforeDisabledPilotShowsCharge(t *testing.T) {
+	_, l := replayIssuer(t, replayStore(t))
+	c := trialClient(t, l, "")
+	post := c.post
+	verify := c.verify
+	var grant []byte
+	checks, enables, sends := 0, 0, 0
+	c.verify = func(ctx context.Context, fingerprint string, pair reservation.LeasePreparation) error {
+		checks++
+		err := verify(ctx, fingerprint, pair)
+		if checks == 1 {
+			if code, body := post(ctx, grant); code != 201 {
+				t.Fatalf("original delivery: %d %s", code, body)
+			}
+		}
+		return err
+	}
+	got, err := c.start(t.Context(), trialTerms(), grantPilot{
+		optIn: true,
+		enabled: func() bool {
+			enables++
+			return enables == 1
+		},
+		send: func(ctx context.Context, data []byte) (int, []byte, error) {
+			sends++
+			if sends == 1 {
+				grant = bytes.Clone(data)
+				return 0, nil, errGrantLost
+			}
+			t.Fatalf("sent another grant after the original committed")
+			return 0, nil, errGrantLost
+		},
+	})
+	entries := l.Entries()
+	if len(entries) != 1 || sends != 1 || err != nil || got.State != "active" || got.Entry == nil || got.Entry.ID != entries[0].ID || got.WouldResend {
+		t.Fatalf("observation=%+v err=%v sends=%d checks=%d enables=%d entries=%d", got, err, sends, checks, enables, len(entries))
 	}
 }

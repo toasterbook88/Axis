@@ -63,7 +63,7 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 		// that committed while this observation said prepared. Another
 		// status is already the answer and must not be replaced.
 		if got.State == "prepared" {
-			if charge, ok := c.visibleCharge(i); ok {
+			if charge, ok := c.visibleCharge(ctx, i); ok {
 				charge.Polls = got.Polls
 				if err := c.saveDecision(filepath.Join(dir, "stop.json"), charge, false); err != nil {
 					charge.Reason = "shadow_write_failed"
@@ -79,7 +79,7 @@ func (c *LocalLeaseClient) record(ctx context.Context, i leaseIntent, w leaseWin
 	// Retain its spent slot and record why the suggestion was suppressed.
 	verifyErr := c.verify(ctx, i.Issuer, i.Pair)
 	if verifyErr != nil {
-		if charge, ok := c.visibleCharge(i); ok {
+		if charge, ok := c.visibleCharge(ctx, i); ok {
 			charge.Polls = got.Polls
 			if path == filepath.Join(dir, "suggestion.json") {
 				if err := c.saveDecision(path, charge, false); err != nil {

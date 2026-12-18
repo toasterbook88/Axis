@@ -59,6 +59,12 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 		return got, false, err
 	}
 	blocked := func(reason string, err error) (LeaseObservation, bool, error) {
+		// The original may have committed after the poll qualified the
+		// pair. Show that charge rather than a stale prepared state.
+		if charge, ok := c.visibleCharge(ctx, i); ok {
+			charge.Polls = got.Polls
+			return charge, false, nil
+		}
 		got.Reason = reason
 		return got, false, errors.Join(reservation.ErrReconcile, err, parent.Err(), ctx.Err())
 	}
@@ -80,7 +86,7 @@ func (c *LocalLeaseClient) tryOnce(parent context.Context, i leaseIntent, w leas
 		return blocked("intent_unavailable", err)
 	}
 	if err := c.verify(ctx, i.Issuer, i.Pair); err != nil {
-		if charge, ok := c.visibleCharge(i); ok {
+		if charge, ok := c.visibleCharge(ctx, i); ok {
 			charge.Polls = got.Polls
 			return charge, false, nil
 		}
