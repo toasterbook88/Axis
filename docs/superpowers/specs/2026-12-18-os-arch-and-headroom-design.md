@@ -42,23 +42,23 @@ The ranking metric name is `post_placement_ram`, unit `MB`, provenance `derived`
 
 `rankComparisonSteps` for headroom returns one step, `RankingCriterionPostPlacementRAM` (`post_placement_ram`), with `render: nil`, the same shape as the capacity and spread headlines. The existing terminal sort, node name ascending, stays outside that step list. When residuals differ, `decisive_by` is `post_placement_ram` and `TieBreak` is nil. When they tie, the existing node-name path reports the two names. Capacity's later keys, including the pressure-adjusted `Headroom()`, do not run.
 
-`rankingMetricFor`, each `ExplainPlacement` candidate's `Metric`, and `simulate_workload_plan`'s per-candidate `ranking_metric` all use one helper so the displayed number is the sort key. `placement_decision` already returns `SelectBestNode`'s ranking. `HeadroomMB` on the explanation stays the pressure-adjusted value.
+`rankingMetricFor`, each `ExplainPlacement` candidate's `Metric`, `simulate_workload_plan`'s per-candidate `ranking_metric`, and the runner-up line in `buildSuccessDecision` all use one helper so the displayed number is the sort key. Today that runner-up line calls `CapacityMetric` for every objective other than `spread` (`internal/placement/selector.go`). Under `headroom` it must read `post_placement_ram` for the runner-up as well as the winner. `placement_decision` already returns `SelectBestNode`'s ranking, so the corrected runner-up line is what that tool shows. `HeadroomMB` on the explanation stays the pressure-adjusted value.
 
 ### Operator inputs
 
 One helper, `applyExplicitConstraints`, sets `Objective` and the trimmed OS and Arch on an inferred request. Empty after trim stores an empty string. These callers use it:
 
-- `axis task place` and `axis placement explain`: new `--os` and `--arch` flags, default empty. `--objective` help lists `capacity` (default), `spread`, and `headroom`. Both commands already share `explainPlacementFromSnapshot`; extend that function so the flags reach the helper.
+- `axis task place` and `axis placement explain`: new `--os` and `--arch` flags, default empty. `--objective` help lists `capacity` (default), `spread`, and `headroom`. Both commands already share `explainPlacementFromSnapshot`; extend that function so the flags reach the helper. `axis placement explain` calls it through `planTaskExplanation`, which must forward the new fields too.
 - Agent tool `axis_place`: optional string fields `os` and `arch`, and the objective description lists headroom.
 - MCP `placement_decision` and `simulate_workload_plan`: optional `os` and `arch` strings, and the objective description lists headroom. Tool count stays 27.
-- HTTP `POST /v2` dry-run: query and JSON fields `os` and `arch`, beside the existing `objective`. A JSON value fills the field only when the query value is empty, matching objective.
-- HTTP batch place: request-level `os` and `arch`, overridden by a task-level value when that value is non-empty after trim. Same override rule as objective.
+- HTTP `/v2/placement/dry-run` (GET and POST): query and JSON fields `os` and `arch`, beside the existing `objective`. A JSON value fills the field only when the query value is empty, matching objective.
+- HTTP `/v2/batch/place`: request-level `os` and `arch`. A task-level value replaces the request value when it is non-empty after trim. A missing or whitespace-only task value keeps the request value. Objective stays on its current rule (`task.Objective == ""`, no trim). A whitespace task objective still drops the request objective after `ParseObjective`. This slice does not change that.
 
 `InferRequirements` leaves both fields empty.
 
 ### Docs in the same implementation change
 
-Update the placement paragraph in `AGENTS.md` so it names the OS and Arch filters and the `headroom` objective. Command count and MCP tool count stay as they are. In `docs/current-state.md` item 4, record that the OS and Arch filters and `headroom` are in this tree, and that `fastest`, `local`, and `preserve` remain. In the contract objective table, change the `headroom` note from a future policy to the live metric `post_placement_ram`, with the node-name tie-break. Add one sentence to the architecture-constraint row naming the two arch pairs.
+Update the placement paragraph in `AGENTS.md` so it names the OS and Arch filters and the `headroom` objective. Command count and MCP tool count stay as they are. In `docs/current-state.md`, record the same facts in item 4 and in the sentences that still say the explicit objective is only `spread`: the `axis task place` and `axis placement explain` command rows, the `internal/placement` maturity row, and the RAM-sharing bullet that names `allocatable_ram` and `spread`. `fastest`, `local`, and `preserve` remain. In the contract objective table, change the `headroom` note from a future policy to the live metric `post_placement_ram`, with the node-name tie-break. Add one sentence to the architecture-constraint row naming the two arch pairs.
 
 ## Alternatives
 
@@ -83,7 +83,8 @@ Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 - An empty OS and an empty Arch exclude nobody. A mismatch and an unobserved value produce the reason strings above. One node can carry both an OS reason and an arch reason. `ExplainPlacement` lists those nodes under `Excluded` with the reasons.
 - `amd64` matches a node arch of `x86_64` and of `amd64`. `x86_64` matches `amd64`. `arm64` matches `aarch64`. `armv7l` does not match `arm64`. `Linux` does not match `linux`.
 - `InferRequirements` on a description that mentions `darwin` and `arm64` leaves OS and Arch empty.
-- On the existing tied-allocatable fixture (alpha and beta, equal allocatable RAM, CUDA GPU and preferred backend on beta), capacity still selects beta. `headroom` selects alpha. The metric name is `post_placement_ram`, the value is allocatable minus `ReservationMBForRequirements`, the unit is `MB`, provenance is `derived`, source is `explicit`, and `decisive_by` is `node_name`.
+- On the existing tied-allocatable fixture (alpha and beta, equal allocatable RAM, CUDA GPU and preferred backend on beta), capacity still selects beta. `headroom` selects alpha. The metric name is `post_placement_ram`, the value is allocatable minus `ReservationMBForRequirements`, the unit is `MB`, provenance is `derived`, source is `explicit`, and `decisive_by` is `node_name`. The runner-up reasoning line names `post_placement_ram` and the residual, and it does not name `allocatable_ram`.
+- Batch override: a whitespace task `os` keeps the request `os`, and a non-empty task `os` replaces it. A whitespace task `objective` still follows the existing objective rule.
 - With unequal allocatable RAM, `headroom` selects the same node as capacity, the metric value is the residual, and `decisive_by` is `post_placement_ram`.
 - `ParseObjective("Headroom")` returns headroom. `ParseObjective("preserve")` returns the updated error. An empty objective still resolves to default capacity.
 - Under `headroom`, an eligible candidate's `Metric` equals the residual helper, and `HeadroomMB` still equals the pressure-adjusted helper.
