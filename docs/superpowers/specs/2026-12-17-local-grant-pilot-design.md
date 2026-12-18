@@ -162,3 +162,39 @@ Verdict: approve-with-changes
 1. A status body without an HTTP code could be mistaken for a lost poll. Fixed in c71c7a8b.
 
 Note: This branch was rebased onto main (016567c0) after the reviews above. Fixed-in and other references now cite this branch's commits. Base and Head lines still name the commits each reviewer saw. Each maps to the commit here with the same subject: 1fb6baa3 → 8e1dc662 (docs: define a disabled same-call reservation grant pilot); 29d7377a → 8782d0ea (feat: gate one same-call local grant retry behind explicit trial controls); 327909e4 → e01113e4 (fix: check caller cancellation at handoff and enforce issuer admission deadline); 4ea66a84 → f8e5e136 (docs: distinguish uncertain delivery from an untyped zero); 60d72dc4 → c71c7a8b (fix: reject contradictory status evidence before retry admission); 818eef7a → 11788b92 (docs: record recovery trial reviews and resolved timing and storage findings); 9795276d → 9ece0798 (fix: preserve status observation after grant admission expires).
+
+Kind: diff
+Reviewer: fresh-context subagent G (Claude Code)
+Model: Anthropic Claude
+Base: 016567c0300cc2bba875a1e1b2ce82e045dc6e38
+Head: 7bdeab929a27d3dadb84bc2f775c5c383be7a5e8
+Date: 2026-12-17
+Verdict: revise
+
+1. Major: a canceled refresh restored admission limits that a skills-unavailable publication had withdrawn, because the cancel path restored limits from the last published snapshot (allocatable 0 to 7168). Fixed in 6f38fbd8: the daemon records withdrawn admission and restores only limits that were in force; TestCanceledPublishAfterSkillsUnavailableKeepsLimitsClear fails 10 of 10 runs before the fix and passes after.
+2. Minor: the pilot's blocked exits returned prepared when the original grant committed after qualification. Fixed in f8fc2144: blocked checks for the visible charge; TestOriginalArrivalBeforeDisabledPilotShowsCharge covers it.
+
+Questions:
+- Can visibleCharge show a charge from a sealed or rotated issuer? became review H's finding 2, fixed in f8fc2144.
+- Do the spec records cite commits outside this branch? became finding 4 of review H, fixed in 3b457d10.
+- Do 1332165f and 7bdeab92 lack a review record? verified: this block and review H's record them.
+
+Note: The reviewer ran make lint, make test, race runs of the lease and daemon tests, the spec, boundary, doc-facts, repo-truth, import-tier, coverage and deadcode gates in a fresh clone at Head, all exit 0, and wrote probes for the canceled refresh and the disabled pilot.
+
+Kind: diff
+Reviewer: fresh-context subagent H (Claude Code)
+Model: Anthropic Claude
+Base: 016567c0300cc2bba875a1e1b2ce82e045dc6e38
+Head: 7bdeab929a27d3dadb84bc2f775c5c383be7a5e8
+Date: 2026-12-17
+Verdict: revise
+
+1. Major: visibleCharge read the in-memory ledger without the issuer's seal and fingerprint checks, future-timestamp guards or limits, so after SealIssuer recovery returned active with a nil error where LeaseStatus says reconciliation_required. Fixed in f8fc2144: visibleCharge makes one bounded LeaseStatus read of the exact pair with the fingerprint unchanged before and after; TestOriginalArrivalBeforeSealIsNotActive fails before the fix and passes after.
+2. Major: a canceled refresh reopened admission that a skills-unavailable publication withheld. Fixed in 6f38fbd8, the same defect as review G's finding 1.
+3. Minor: the review records cited commits that are not in this branch's history. Fixed in 3b457d10.
+
+Questions:
+- Can visibleCharge report a grant that is later rolled back? verified: it now reads LeaseStatus, which inspects the committed image under the writer locks, not the in-memory entries (internal/reservation/lease_operations.go LeaseStatus).
+- On the shadow path, should a canceled caller still see its cancellation when a charge is returned? open: the spec does not say; the charge is returned with a nil error as 7bdeab92 intended, and changing that needs the spec owner's decision.
+
+Note: The reviewer ran make test, make lint, race runs of api, reservation and daemon, the new regression tests three times under race, and the spec, boundary, doc-facts, import-tier, repo-truth, coverage and deadcode gates in a fresh clone at Head, all exit 0. Its sealed-issuer and canceled-refresh probes passed at 2dd9a405 and failed at Head.
