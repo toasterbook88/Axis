@@ -106,3 +106,28 @@ Verdict: approve-with-changes
 3. Minor: current-state command, package, and RAM-sharing sentences still name only spread. Update those rows in the same doc change. Fixed in 41a0fc9d.
 
 Note: Cross-family review was not run. agy weekly quota for Claude and GPT was exhausted and Gemini was critical on 2026-12-18, so this block is a fresh Grok session of the authoring family. The dry-run route in the resolved spec is /v2/placement/dry-run, checked at internal/api/v2.go:32.
+
+Kind: diff
+Reviewer: fresh-context subagent (01a28b38-b9f7-77b2-a3d3-2eecfb9a429a)
+Model: xAI Grok
+Base: f4cce6f0ac93e7ccc7ec637f311c8b9b22825f08
+Head: 4ba69874b250f6b51a90fce132f9057e2814a8bd
+Date: 2026-12-18
+Verdict: approve-with-changes
+
+1. Important: the axis_place description and schema grew by 306 bytes, and TestNoCompactionThrashAtSmallBudget then saw 0 summarizer calls on a 9000-token budget because the protected tail stays over the usable 7875. Keep the schema and retune the characterization. Fixed in ea5e0123.
+
+Note: Cross-family review was not run. agy weekly quota for Claude and GPT was exhausted and Gemini was critical on 2026-12-18. This block is fresh Grok session 01a28b38-b9f7-77b2-a3d3-2eecfb9a429a.
+
+Kind: diff
+Reviewer: fresh-context subagent (01a28b38-b9f7-77b2-a3d3-2efa9b2c2a52)
+Model: xAI Grok
+Base: f4cce6f0ac93e7ccc7ec637f311c8b9b22825f08
+Head: 4ba69874b250f6b51a90fce132f9057e2814a8bd
+Date: 2026-12-18
+Verdict: approve-with-changes
+
+1. Major: the longer axis_place schema makes shouldCompact stay false for all 20 rounds of TestNoCompactionThrashAtSmallBudget, so the hermetic agent tests fail. Raise that test's MaxTokens until one compaction fits and a second does not, and correct the 7310-token comment. Fixed in ea5e0123.
+2. Minor: the contract consequences section still said a future headroom objective will rank by residual after the objective table called post_placement_ram live. State that headroom is the live ordering, higher wins, then node name. Fixed in ea5e0123.
+
+Note: Cross-family review was not run. agy weekly quota for Claude and GPT was exhausted and Gemini was critical on 2026-12-18. This block is fresh Grok session 01a28b38-b9f7-77b2-a3d3-2efa9b2c2a52.
