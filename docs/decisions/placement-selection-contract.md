@@ -155,7 +155,7 @@ S1 and S2 are regressions of live failures recorded in the audit.
 
 ## 11. Consequences
 
-**Behavior.** Default `capacity` names the existing comparator and causes no placement outcome change. A future explicit `headroom` objective will rank by post-placement residual and may change outcomes. The feasibility filter *will* change outcomes — that is its purpose, and every exclusion is stated.
+**Behavior.** Default `capacity` names the existing comparator and causes no placement outcome change. Explicit `headroom` is live: it ranks by `post_placement_ram` (higher wins, then node name) and can change outcomes. The feasibility filter *will* change outcomes — that is its purpose, and every exclusion is stated.
 
 **Removed.** `ComputeTaskFitScore` as sort key and headline. Its dimension breakdown remains available in `placement explain` as diagnostic detail. Existing tests asserting fit-score-driven ordering encode the rejected model and must be replaced rather than adjusted.
 
