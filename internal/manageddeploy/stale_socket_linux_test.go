@@ -13,7 +13,7 @@ import (
 // the path is refused and left in place.
 func TestRemoveStaleSocketRemovesOnlyDeadOwnedSockets(t *testing.T) {
 	owner := uint32(os.Getuid())
-	dir := t.TempDir()
+	dir := protectedTemp(t)
 
 	missing := filepath.Join(dir, "missing.sock")
 	if err := removeStaleSocket(missing, owner); err != nil {
@@ -80,7 +80,7 @@ func TestRemoveStaleSocketRemovesOnlyDeadOwnedSockets(t *testing.T) {
 // over a dead socket and refuses a live one.
 func TestBindActivationSocketReplacesOnlyADeadSocket(t *testing.T) {
 	owner := uint32(os.Geteuid())
-	path := filepath.Join(t.TempDir(), "s.sock")
+	path := filepath.Join(protectedTemp(t), "s.sock")
 	dead, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)

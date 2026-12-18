@@ -18,7 +18,7 @@ import (
 // A broker killed without a clean Close leaves its socket file behind. The
 // next broker must be able to bind the same path.
 func TestRemoveStaleSocketLetsABrokerRebindAfterACrash(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "activation.sock")
+	path := filepath.Join(protectedTemp(t), "activation.sock")
 	crashed, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestRemoveStaleSocketLetsABrokerRebindAfterACrash(t *testing.T) {
 }
 
 func TestRemoveStaleSocketRefusesForeignFiles(t *testing.T) {
-	dir := t.TempDir()
+	dir := protectedTemp(t)
 	regular := filepath.Join(dir, "activation.sock")
 	if err := os.WriteFile(regular, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestRemoveStaleSocketRefusesForeignFiles(t *testing.T) {
 
 // A broker that is still accepting must not be orphaned by a second one.
 func TestRemoveStaleSocketRefusesALiveBroker(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "activation.sock")
+	path := filepath.Join(protectedTemp(t), "activation.sock")
 	live, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestRemoveStaleSocketRefusesALiveBroker(t *testing.T) {
 // An old broker that closes after a successor bound the path must leave the
 // successor's socket in place, and a broker closing last removes its own.
 func TestBrokerCloseLeavesASuccessorSocket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "activation.sock")
+	path := filepath.Join(protectedTemp(t), "activation.sock")
 	owner := uint32(os.Geteuid())
 	old, oldBound, err := bindActivationSocket(path, owner)
 	if err != nil {

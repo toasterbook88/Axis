@@ -209,7 +209,7 @@ func TestDecodeSystemdUnitRequiresTypedPropertiesAndCanonicalJob(t *testing.T) {
 }
 
 func TestSystemdAuthenticationWaitsForPeerToConsumeBegin(t *testing.T) {
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "peer"), Net: "unix"})
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(protectedTemp(t), "peer"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
