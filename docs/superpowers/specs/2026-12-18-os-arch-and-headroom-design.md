@@ -92,3 +92,17 @@ Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 - `spread` and default capacity tests already in `placement_test.go` still pass.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: xAI Grok
+Base: af000a94ce578ace8157d8ed765e8b29f0c1a7c8
+Head: 6f804168e04276c6c95d41995037f9769d359cd9
+Date: 2026-12-18
+Verdict: approve-with-changes
+
+1. Major: the runner-up line still uses the capacity metric. buildSuccessDecision must use the same residual helper, and a test must see post_placement_ram on that line. Fixed in 41a0fc9d.
+2. Minor: the batch OS override was described as the objective rule. Trim a task value and let a non-empty value replace the request; leave objective on its current empty-string check. Fixed in 41a0fc9d.
+3. Minor: current-state command, package, and RAM-sharing sentences still name only spread. Update those rows in the same doc change. Fixed in 41a0fc9d.
+
+Note: Cross-family review was not run. agy weekly quota for Claude and GPT was exhausted and Gemini was critical on 2026-12-18, so this block is a fresh Grok session of the authoring family. The dry-run route in the resolved spec is /v2/placement/dry-run, checked at internal/api/v2.go:32.
