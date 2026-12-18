@@ -139,6 +139,11 @@ type Daemon struct {
 	// hold mu over a ledger call or publishMu while dispatching hooks.
 	publishMu          sync.Mutex
 	snapshotGeneration uint64 // protected by publishMu
+	// limitsWithdrawn records that the ledger limits were cleared by a
+	// decision (stop, invalidation, or a publication that did not install
+	// them), not by the transient clear around publication. A canceled
+	// refresh must not restore limits from a snapshot that never had them.
+	limitsWithdrawn bool // protected by publishMu
 
 	snapshot          *models.ClusterSnapshot
 	collectedAt       time.Time
@@ -414,6 +419,7 @@ func (d *Daemon) Start(ctx context.Context) {
 		if d.ledger != nil {
 			d.ledger.SetNodeLimits(nil)
 		}
+		d.limitsWithdrawn = true
 	})
 	d.mu.Lock()
 	d.nextRefreshAt = time.Now().UTC().Add(d.interval)
@@ -1008,7 +1014,8 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 	}
 	// Close admission while changing the published view. A canceled candidate
 	// leaves the previous limits intact, but a failed ledger read cannot.
-	if d.ledger != nil && (err == nil || loadErr != nil) {
+	cleared := d.ledger != nil && (err == nil || loadErr != nil)
+	if cleared {
 		d.ledger.SetNodeLimits(nil)
 	}
 	result := refreshResult{
@@ -1020,6 +1027,9 @@ func (d *Daemon) doRefresh(ctx context.Context, trigger string) error {
 		// A caller canceled while waiting for publication leaves the
 		// previous accepted limits in place, with their original expiry.
 		d.ledger.SetNodeLimits(snapCopy.Nodes)
+		d.limitsWithdrawn = false
+	} else if cleared {
+		d.limitsWithdrawn = true
 	}
 	d.publishMu.Unlock()
 	if publishErr != nil {
@@ -1051,10 +1061,11 @@ func (d *Daemon) publishRefresh(ctx context.Context, snap *models.ClusterSnapsho
 	// separates this decision from accepting the new generation.
 	if result.err == nil {
 		if err := d.refreshErr(ctx); err != nil {
-			// A canceled candidate keeps the last published limits. An
-			// unavailable ledger, or no published snapshot, cannot be
-			// restored. Leave lastError as the earlier failure recorded it.
-			if d.ledgerUnavailable {
+			// A canceled candidate keeps the limits that were in force. An
+			// unavailable ledger, withdrawn admission, or no published
+			// snapshot, cannot be restored. Leave lastError as the earlier
+			// failure recorded it.
+			if d.ledgerUnavailable || d.limitsWithdrawn {
 				return nil, err
 			}
 			if prior := d.snapshotPublished.Load(); prior != nil {
@@ -1309,6 +1320,7 @@ func (d *Daemon) Invalidate() {
 	if d.ledger != nil {
 		d.ledger.SetNodeLimits(nil)
 	}
+	d.limitsWithdrawn = true
 	d.mu.Lock()
 	path := d.snapshotPath
 	d.snapshot = nil
