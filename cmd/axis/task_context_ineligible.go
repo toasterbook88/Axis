@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
@@ -11,9 +12,10 @@ import (
 const maxIneligibleListed = 10
 
 // describeIneligibleNodes reports observed nodes that offer no usable
-// capacity, so an outage never reads as an empty cluster.
-func describeIneligibleNodes(nodes []models.NodeFacts) string {
-	view := models.CapacityView(nodes)
+// capacity, so an outage never reads as an empty cluster. It applies the
+// same evidence-age checks as the selector, so an expired row reports why.
+func describeIneligibleNodes(nodes []models.NodeFacts, now time.Time) string {
+	view := models.DecisionView(nodes, now)
 	var b strings.Builder
 	fmt.Fprintf(&b, "No eligible node: %d nodes observed, none complete and conflict-free.", len(view))
 	for i, n := range view {

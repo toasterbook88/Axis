@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
@@ -37,5 +38,20 @@ func TestBuildContextBlockBoundsIneligibleListing(t *testing.T) {
 	got := buildContextBlock(&models.ClusterSnapshot{Nodes: nodes}, models.TaskRequirements{}, "t", "daemon-cache", nil, nil)
 	if !strings.Contains(got, "n10: unreachable") || strings.Contains(got, "n11:") || !strings.Contains(got, "and 2 more") {
 		t.Fatalf("listing not bounded to 10 nodes: %q", got)
+	}
+}
+
+// A complete row can still be ineligible once its core observation expires.
+// The listing must give the same reason the selector used, not "complete".
+func TestBuildContextBlockReportsExpiredCoreEvidence(t *testing.T) {
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{{
+		Name:        "delta",
+		Status:      models.StatusComplete,
+		CollectedAt: time.Now().Add(-2 * models.CoreMaxAge),
+		Resources:   &models.Resources{RAMTotalMB: 8192, RAMFreeMB: 4096, RAMAllocatableMB: 2048},
+	}}}
+	got := buildContextBlock(snap, models.TaskRequirements{}, "t", "daemon-cache", nil, nil)
+	if !strings.Contains(got, "delta: capacity unavailable: expired core observation") {
+		t.Fatalf("expired row not reported as unavailable: %q", got)
 	}
 }
