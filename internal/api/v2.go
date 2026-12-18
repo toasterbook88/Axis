@@ -322,6 +322,8 @@ func (h *v2Handlers) handleMesh(w http.ResponseWriter, r *http.Request) {
 type V2DryRunRequest struct {
 	Description string `json:"description"`
 	Objective   string `json:"objective,omitempty"`
+	OS          string `json:"os,omitempty"`
+	Arch        string `json:"arch,omitempty"`
 }
 
 func (h *v2Handlers) handleDryRun(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +333,8 @@ func (h *v2Handlers) handleDryRun(w http.ResponseWriter, r *http.Request) {
 	}
 	desc := r.URL.Query().Get("description")
 	objectiveRaw := r.URL.Query().Get("objective")
+	osRaw := r.URL.Query().Get("os")
+	archRaw := r.URL.Query().Get("arch")
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
 		var req V2DryRunRequest
@@ -340,6 +344,12 @@ func (h *v2Handlers) handleDryRun(w http.ResponseWriter, r *http.Request) {
 			}
 			if objectiveRaw == "" {
 				objectiveRaw = req.Objective
+			}
+			if osRaw == "" {
+				osRaw = req.OS
+			}
+			if archRaw == "" {
+				archRaw = req.Arch
 			}
 		}
 	}
@@ -367,8 +377,7 @@ func (h *v2Handlers) handleDryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reqs := placement.InferRequirements(desc)
-	reqs.Objective = obj
+	reqs := placement.ApplyExplicitConstraints(placement.InferRequirements(desc), obj, osRaw, archRaw)
 	decision := placement.SelectBestNode(reqs, snap.Nodes, rc.State)
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -380,10 +389,14 @@ func (h *v2Handlers) handleDryRun(w http.ResponseWriter, r *http.Request) {
 
 type V2BatchPlaceRequest struct {
 	Objective string `json:"objective,omitempty"`
+	OS        string `json:"os,omitempty"`
+	Arch      string `json:"arch,omitempty"`
 	Tasks     []struct {
 		ID          string `json:"id"`
 		Description string `json:"description"`
 		Objective   string `json:"objective,omitempty"`
+		OS          string `json:"os,omitempty"`
+		Arch        string `json:"arch,omitempty"`
 	} `json:"tasks"`
 }
 
@@ -460,6 +473,8 @@ func (h *v2Handlers) handleBatchPlace(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		reqs.Objective = obj
+		reqs.OS = placement.OverrideTrimmed(req.OS, task.OS)
+		reqs.Arch = placement.OverrideTrimmed(req.Arch, task.Arch)
 		decision := placement.SelectBestNode(reqs, batchNodes, workingState)
 		if decision.OK && decision.Node != "" {
 			applyBatchReservation(batchNodes, workingState, decision.Node, placement.ReservationMBForRequirements(reqs))

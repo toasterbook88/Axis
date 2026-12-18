@@ -61,7 +61,7 @@ Extends the existing `evaluateCandidates` / `ExclusionReasons` mechanism in `int
 | Criterion | Rule |
 | --- | --- |
 | **OS constraint** | When `TaskRequirements.OS` is set, exclude nodes whose `NodeFacts.OS` differs. |
-| **Architecture constraint** | When `TaskRequirements.Arch` is set, exclude nodes whose `NodeFacts.Arch` differs. |
+| **Architecture constraint** | When `TaskRequirements.Arch` is set, exclude nodes whose `NodeFacts.Arch` differs. Comparison treats `amd64` and `x86_64` as one machine, and `arm64` and `aarch64` as one machine; every other spelling must match exactly. |
 | **Model fit** | When the requested model's size is known, exclude nodes whose usable accelerator memory cannot hold weights plus KV cache. |
 
 `TaskRequirements` gains `OS string` and `Arch string`. Both are populated by workload classification where inferable and may be set explicitly.
@@ -77,7 +77,7 @@ Usable accelerator memory is `GPUInfo.VRAMMB` for discrete GPUs, and allocatable
 | Objective | Ranking metric | Units | Notes |
 | --- | --- | --- | --- |
 | `capacity` | allocatable RAM before placement | MB | Today's primary comparator, named honestly and preserved |
-| `headroom` | allocatable RAM remaining after placement | MB | Future explicit policy; not an alias for capacity |
+| `headroom` | allocatable RAM remaining after placement | MB | Live metric `post_placement_ram`; higher wins, then node name. Not an alias for capacity |
 | `fastest` | predicted completion time | seconds | Empirical → probed → estimated |
 | `local` | route cost from vantage | ordinal | Per the topology truth contract; vantage-labeled |
 | `spread` | resulting cluster reservation skew | stddev | The current skew penalty term, promoted to an objective |

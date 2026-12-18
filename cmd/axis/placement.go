@@ -44,6 +44,8 @@ func newPlacementExplainCommand(use, short string) *cobra.Command {
 	var live bool
 	var cacheAddr string
 	var objective string
+	var osName string
+	var archName string
 
 	cmd := &cobra.Command{
 		Use:   use,
@@ -77,6 +79,8 @@ func newPlacementExplainCommand(use, short string) *cobra.Command {
 				loadTaskLiveSnapshot,
 				nil,
 				obj,
+				osName,
+				archName,
 			)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -109,7 +113,9 @@ func newPlacementExplainCommand(use, short string) *cobra.Command {
 	cmd.Flags().BoolVar(&cachedOnly, "cached-only", false, "Require a fresh daemon publication; fail instead of falling back to a live sweep")
 	cmd.Flags().BoolVar(&live, "live", false, "Perform a live cluster discovery sweep instead of reading the daemon publication")
 	cmd.Flags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
-	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default) or spread")
+	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, or headroom")
+	cmd.Flags().StringVar(&osName, "os", "", "Required operating system, such as linux or darwin. Empty does not filter")
+	cmd.Flags().StringVar(&archName, "arch", "", "Required architecture. amd64 matches x86_64, and arm64 matches aarch64. Empty does not filter")
 	return cmd
 }
 
@@ -122,6 +128,8 @@ func planTaskExplanation(
 	liveLoader func(context.Context) (*models.ClusterSnapshot, string, error),
 	requiredLabels map[string]string,
 	objective models.PlacementObjective,
+	osName string,
+	archName string,
 ) (models.PlacementExplanation, string, string, error) {
 	// cached/cachedOnly try the daemon publication first. Neither set means
 	// an explicit live sweep (--live, or the historical cached=false path).
@@ -129,15 +137,14 @@ func planTaskExplanation(
 	if err != nil {
 		return models.PlacementExplanation{}, "", "", err
 	}
-	return explainPlacementFromSnapshot(ctx, desc, requiredLabels, objective, read.snap, read.source, read.age)
+	return explainPlacementFromSnapshot(ctx, desc, requiredLabels, objective, osName, archName, read.snap, read.source, read.age)
 }
 
-func explainPlacementFromSnapshot(ctx context.Context, desc string, requiredLabels map[string]string, objective models.PlacementObjective, snap *models.ClusterSnapshot, source, age string) (models.PlacementExplanation, string, string, error) {
+func explainPlacementFromSnapshot(ctx context.Context, desc string, requiredLabels map[string]string, objective models.PlacementObjective, osName, archName string, snap *models.ClusterSnapshot, source, age string) (models.PlacementExplanation, string, string, error) {
 	if snap == nil {
 		return models.PlacementExplanation{}, "", "", fmt.Errorf("cluster snapshot is empty")
 	}
-	reqs := placementpkg.InferRequirements(desc)
-	reqs.Objective = objective
+	reqs := placementpkg.ApplyExplicitConstraints(placementpkg.InferRequirements(desc), objective, osName, archName)
 	// Operator-supplied label requirements are a conjunction override on top
 	// of inferred requirements (never relax them — only add). nil = none.
 	for k, v := range requiredLabels {

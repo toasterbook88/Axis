@@ -502,12 +502,14 @@ type placeArgs struct {
 	RequireGPU    bool     `json:"require_gpu,omitempty"`
 	PreferLocal   bool     `json:"prefer_local,omitempty"`
 	Objective     string   `json:"objective,omitempty"`
+	OS            string   `json:"os,omitempty"`
+	Arch          string   `json:"arch,omitempty"`
 }
 
 func (r *ToolRegistry) registerPlace(tc *ToolContext) {
 	r.add("axis_place",
-		"Select the best node for a task description and optional explicit constraints (min_ram_mb, required_tools, require_gpu, prefer_local, objective). Returns a human-readable placement decision with winning node, fit score, decisive criteria, runner-up candidate nodes, and excluded node reasons. objective is capacity (default) or spread.",
-		json.RawMessage(`{"type":"object","properties":{"description":{"type":"string","description":"What the task needs to do"},"min_ram_mb":{"type":"integer","description":"Optional minimum free RAM in MB required for the task"},"required_tools":{"type":"array","items":{"type":"string"},"description":"Optional list of tool names required on the node (e.g. ['docker', 'go'])"},"require_gpu":{"type":"boolean","description":"Optional requirement that the node must have a dedicated GPU"},"prefer_local":{"type":"boolean","description":"Optional preference to keep execution on the local node if eligible"},"objective":{"type":"string","description":"Placement ranking objective: capacity (default) or spread"}},"required":["description"]}`),
+		"Select the best node for a task description and optional explicit constraints (min_ram_mb, required_tools, require_gpu, prefer_local, objective, os, arch). Returns a human-readable placement decision with winning node, fit score, decisive criteria, runner-up candidate nodes, and excluded node reasons. objective is capacity (default), spread, or headroom. os and arch are hard filters; empty does not filter.",
+		json.RawMessage(`{"type":"object","properties":{"description":{"type":"string","description":"What the task needs to do"},"min_ram_mb":{"type":"integer","description":"Optional minimum free RAM in MB required for the task"},"required_tools":{"type":"array","items":{"type":"string"},"description":"Optional list of tool names required on the node (e.g. ['docker', 'go'])"},"require_gpu":{"type":"boolean","description":"Optional requirement that the node must have a dedicated GPU"},"prefer_local":{"type":"boolean","description":"Optional preference to keep execution on the local node if eligible"},"objective":{"type":"string","description":"Placement ranking objective: capacity (default), spread, or headroom"},"os":{"type":"string","description":"Optional operating system the node must match, such as linux or darwin"},"arch":{"type":"string","description":"Optional architecture. amd64 matches x86_64 and arm64 matches aarch64"}},"required":["description"]}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			var a placeArgs
 			if err := json.Unmarshal(args, &a); err != nil {
@@ -524,8 +526,7 @@ func (r *ToolRegistry) registerPlace(tc *ToolContext) {
 			if err != nil {
 				return "", err
 			}
-			reqs := placement.InferRequirements(a.Description)
-			reqs.Objective = obj
+			reqs := placement.ApplyExplicitConstraints(placement.InferRequirements(a.Description), obj, a.OS, a.Arch)
 			if a.MinRAMMB > 0 {
 				reqs.MinFreeRAMMB = a.MinRAMMB
 			}
