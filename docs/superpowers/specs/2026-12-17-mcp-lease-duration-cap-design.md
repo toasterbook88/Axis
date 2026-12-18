@@ -88,3 +88,46 @@ Optimization: none applies. This is a validation change with no hot path, and th
 - `make ci-preflight`.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent J
+Model: Anthropic Claude
+Base: c1fbbceebf0ac71d5c60dabf256a3b0bcbaf262e
+Head: b89121ebdd9e65b3cd58957acfc34125aa411ea3
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. The Problem section misstated HTTP lifetimes: prepared `ttl_seconds` 0 and the standard POST grant leases with no hard expiry, so the cap gives range parity, not lifetime parity. Fixed in 3936afbd (Problem rewritten; zero-expiry HTTP leases are an explicit non-goal).
+2. The heartbeat tool description and both runbooks say heartbeat extends the TTL, contradicting the hard end the design relies on. Fixed in 3936afbd (design steps 4 and 5 correct them; verification asserts `expires_at` is unchanged after a heartbeat).
+3. A check only on the relative TTL does not hold at the ledger entry point, because `ReserveContext` and a caller-set `ExpiresAt` bypass it, and the MCP literal would drift from the unexported constant. Fixed in 3936afbd (the check moves into `reserve()` for every ordinary grant with an expiry; `MaxLeaseTTL` is exported and every bound derives from it).
+4. Verification promised the named error for an input that exact decoding refuses first. Fixed in 3936afbd (values that overflow int64 keep `invalid lease field: duration_seconds`).
+5. Steps 3 and 4 had no check that fails, and the schema bound was left conditional although mcp-go v1.9.0 provides `Min` and `Max`. Fixed in 3936afbd (committed `Min(0)` and `Max`, a `ListTools()` assertion, and a grep check in place of the verify-doc-facts claim).
+6. The cited prior art bounds renewal intervals, not total lifetime, and the handover gap was unstated. Fixed in 3936afbd (Research reframed, Vault's explicit max TTL cited, a renewable-TTL alternative added, and the handover gap accepted in Non-goals).
+
+Questions:
+- Guarded execution grants `ExpiresAt` now+5m and only heartbeats afterwards, so a task running past five minutes may lose its charge. open: outside this spec's inputs; it needs its own probe, a synctest running guarded execution past five minutes, and is tracked as a separate follow-up.
+- Do deployed MCP clients request `duration_seconds` above 86400 today? open: answering it needs real agent configs or live ledger entries, which are operator state outside this review.
+
+Note: The reviewer ran the api lease-recovery test and the mcp triangle tests at Head through hack/hermetic-go-test.sh, all passing, including TestPopulateLedgerCapacityAppliesNodeSystemReserve for the handover gap; it checked mcp-go v1.9.0 for Min and Max, fetched the Consul page and read the Kubernetes and Vault docs through Context7. A probe-test write into its clone was blocked by the repo-confinement guard, so the heartbeat and ReserveContext findings rest on static reading, which the author re-checked against the code at Head.
+
+Kind: spec
+Reviewer: fresh-context subagent K
+Model: Anthropic Claude
+Base: c1fbbceebf0ac71d5c60dabf256a3b0bcbaf262e
+Head: b89121ebdd9e65b3cd58957acfc34125aa411ea3
+Date: 2026-12-17
+Verdict: approve-with-changes
+
+1. The HTTP comparison was wrong: prepared leases live on an isolated issuer store and accept zero for no hard expiry, and HTTP leases on MCP's ledger never expire. Fixed in 3936afbd (Problem rewritten; non-goal added).
+2. The heartbeat text shown to MCP clients says it extends the TTL. Fixed in 3936afbd (descriptions and both runbooks corrected; external-agent-substrate states the cap and the re-request rule).
+3. The shared check covered only the relative TTL argument. Fixed in 3936afbd (`reserve()` refuses any ordinary-grant `ExpiresAt` beyond `MaxLeaseTTL`; verification covers `ReserveContext`).
+4. Verification expected the named error for inputs that fail decoding first. Fixed in 3936afbd.
+5. The schema bound was conditional and nothing failed if steps 3 or 4 were skipped. Fixed in 3936afbd.
+6. The research presented renewable intervals as a lifetime cap. Fixed in 3936afbd.
+7. "Reuses the existing constant" was untrue for the MCP check, which would hard-code 86400. Fixed in 3936afbd (`MaxLeaseTTL` exported; the MCP bound and both `internal/api` literals derive from it).
+
+Questions:
+- Does any current MCP client request `duration_seconds` above 86400? open: needs a survey of client callers or live ledger entries, which are operator state.
+- Is the legacy POST without an expiry intended? open: the maintainer's intent decides it; this spec records it as a non-goal and leaves a ledger-wide lifetime cap to a separate spec.
+
+Note: The reviewer traced the code at Head, ran verify-specs, verify-public-boundary and verify-doc-facts in a clone, checked mcp-go v1.9.0 and the encoding/json overflow rule, grepped the heartbeat text and every 86400 literal, and fetched the Consul and Kubernetes pages; the guard blocked its probe tests, so F1 to F3, F5 and F7 rest on static reading, which the author re-checked against the code at Head. The author fetched the Vault page cited in the revision and confirmed the explicit max TTL quote.
