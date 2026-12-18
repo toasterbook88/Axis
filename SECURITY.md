@@ -6,7 +6,7 @@ AXIS supports the latest tagged release line for security fixes.
 
 | Version | Supported |
 | --- | --- |
-| `v0.33.x` | yes |
+| `v0.34.x` | yes |
 | older tagged releases | no |
 | `main` | best effort only; use a tagged release for operator-facing deployments |
 

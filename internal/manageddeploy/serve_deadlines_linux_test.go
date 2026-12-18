@@ -21,7 +21,7 @@ func shortBrokerWindows(t *testing.T, accept, budget time.Duration) {
 // payload peer, so a request reaches the frame read without root.
 func testBroker(t *testing.T) (*LinuxActivationBroker, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "broker.sock")
+	path := filepath.Join(protectedTemp(t), "broker.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestBrokerRequestBudgetStartsAtAccept(t *testing.T) {
 
 // Acceptance 6: the apply server reports an idle window the same way.
 func TestApplyServerIdleAcceptIsDistinct(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "apply.sock")
+	path := filepath.Join(protectedTemp(t), "apply.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)

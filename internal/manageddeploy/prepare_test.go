@@ -470,6 +470,9 @@ func newTargetFixture(t *testing.T, accelerator models.AcceleratorType, now time
 		policy: AdmissionPolicy{ApprovedDigest: plan.ApprovedPolicyDigest, MaxPlanAge: 2 * time.Minute}, engine: policy}
 }
 
+// protectedTemp is a private directory under /tmp, independent of TMPDIR.
+// Callers that bind a Unix socket use it because sockaddr_un holds 108 bytes
+// including the trailing NUL, and t.TempDir plus a long test name exceeds that.
 func protectedTemp(t *testing.T) string {
 	t.Helper()
 	temp, err := os.MkdirTemp("/tmp", "axis-managed-")
