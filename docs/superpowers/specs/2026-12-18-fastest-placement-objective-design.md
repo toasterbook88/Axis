@@ -36,7 +36,7 @@ A usable completion time is the ledger's `LastWallTimeMS` for the exact scope, a
 
 The scope is `ObservationScopeForRequirements(node, reqs, "")`, the same call `empiricalObservation` makes, and the lookup is `empiricalObservation`, so a record older than `ObservationStaleAfter` (7 days, `ObservationIsFresh`) is absent. Three rules make that record a completion time:
 
-1. **The recorder uses the lookup's scope.** Today `recordExecutionOutcome` (`internal/execution/guarded.go`) passes the selected tool into the scope and the lookup passes none. They agree when one tool is required. `go-build` requires `go` and `git`, so its runs are stored under tool `go` and looked up under an empty tool, and no amount of history is ever found. A script run has a second cause: `prepareRequirements` replaces the inferred tools with the script's own list, so `inspect repo` is prepared with `git` and `jq` while `axis task place` infers only `git`. The recorder therefore derives the scope from `InferRequirements(reqs.Description)`, the requirements a later placement of the same description infers, with no selected tool, and the `selectedTool` parameter goes away. A key changes only where the recorder and the lookup disagreed, so no record that a placement of its description finds today is lost; records under a changed key stay in the file, unmigrated. Newly matched records also reach the default objective's empirical tie-break and observed-RSS exclusion, which were meant to read them, so a `go-build` placement under `capacity` can move to another node or find no fit after this change.
+1. **The recorder uses the lookup's scope.** Today `recordExecutionOutcome` (`internal/execution/guarded.go`) passes the selected tool into the scope and the lookup passes none. They agree when one tool is required. `go-build` requires `go` and `git`, so its runs are stored under tool `go` and looked up under an empty tool, and no amount of history is ever found. A script run has a second cause: `prepareRequirements` replaces the inferred tools with the script's own list, so `inspect repo` is prepared with `git` and `jq` while `axis task place` infers only `git`. A caller can do the same on the lookup side: `axis_place` appends `required_tools` and the GPU backends after inference, so the lookup asks for a scope no run is stored under. Therefore `placement.InferRequirements` computes the scope once from the description and carries it on the requirements as `TaskRequirements.ObservationScope` (not serialized). `ObservationScopeForRequirements` and the observed-RSS exclusion add the node to that scope; requirements built without inference still derive it from their fields. The recorder and every lookup use it, so added constraints filter nodes without changing which history belongs to the task. The `selectedTool` parameter goes away. A key changes only where the recorder and the lookup disagreed, so no record that a placement of its description finds today is lost; records under a changed key stay in the file, unmigrated. Newly matched records also reach the default objective's empirical tie-break and observed-RSS exclusion, which were meant to read them, so a `go-build` placement under `capacity` can move to another node or find no fit after this change.
 2. **The time is one successful run, not the average.** `WallTimeMS` averages every run, failures included, so a node with nine 10 ms failures and one 60 s success reports about 6 s. `ExecutionObservation` gains `LastWallTimeMS` (`json:"last_wall_time_ms,omitempty"`, with the matching `yaml` tag its neighbours carry): the wall time of the most recent guarded run. `recordExecutionOutcome` sets it on success and on failure, and `mergeObservation` always takes the newer sample's value, including zero. It counts only when `LastSuccess` is true, so it is then the time of that successful run, and `ObservedAt` is that run's own time. `axis model start` records how long a server took to start, not how long a task took, so it leaves the field zero, and such a record is not a completion time. A record written before this field is missing until the next guarded run. `WallTimeMS` keeps its meaning for its existing readers.
 3. **The workload is classified.** A description that matches no class shares one scope per node with every other unmatched description, so its history belongs to unrelated tasks. When `reqs.Workload.Class` is empty or `unknown`, no feasible node has a usable completion time.
 
@@ -92,6 +92,8 @@ HTTP `/v2/placement/dry-run` and `/v2/batch/place` already pass the objective st
 
 Update the placement paragraph in `AGENTS.md` so it names `fastest`: a fresh successful exact-scope wall time, in seconds, lower wins, then node name; otherwise the capacity order, with the degradation stated. Command count and MCP tool count stay as they are.
 
+In `docs/authority-observations.md`, state the `fastest` exception to observations being only a tie-breaker, and the `LastWallTimeMS` merge rule.
+
 In `docs/current-state.md`, add `fastest` to the `axis task place` and `axis placement explain` objective lists, to the `internal/placement` maturity row, and to the RAM-sharing bullet that lists `spread` and `headroom`. The same file says that guarded runs are recorded under the scope placement looks up, that multi-tool classes such as `go-build` therefore now reach the capacity tie-break and the observed-RSS exclusion, and that a completion time is the last guarded run of the same workload class. Item 4 says the empirical tier of `fastest` is live, the probe estimate is not, and `local` and `preserve` remain before workload taxonomy.
 
 In the placement contract, change two `fastest` sentences and leave the section 5 introduction. The introduction is the pair that says the first implementation exposes only `capacity`, and that `PlacementObjective` belongs on the placement request rather than on `TaskRequirements`. The other paragraph, `fastest` degrades explicitly, currently says that capability probes with no observation use a modeled estimate. Change that paragraph so a missing fresh successful exact-scope wall time on any feasible node degrades the whole set to `capacity` and says so, and that the probed estimate is not implemented. Change the objective-table note to the same rule. S4 already matches this degradation.
@@ -130,6 +132,7 @@ Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 - One feasible node lacks a usable time and has more allocatable RAM. The other has a usable time and less RAM. The winner is the larger-RAM node, the same node `capacity` selects. A sort that preferred nodes with a wall time would select the other node, and this test fails on that sort. `DegradedTo` is `capacity`. `Degradation` names only the node that lacks the time. The winner, the runner-up, and every eligible explanation metric are `allocatable_ram`. The reasoning contains `fastest degraded to capacity:`.
 - Through `recordExecutionOutcome`, not a hand-built scope: record one successful `go-build` run on each of two nodes, then rank with `fastest`. The faster node wins with no degradation. This fails while the recorder passes the selected tool.
 - Through `prepareRequirements` in script mode and then `recordExecutionOutcome`: a `git` script run for `inspect repo` is found by the lookup for that description. This fails if the recorder uses the script's tool list.
+- `axis_place` with `fastest` and a recorded time on each node selects the faster node with no degradation when the call also passes an already inferred tool, an extra tool, or `require_gpu`.
 - Default objective, through `recordExecutionOutcome`: a `go-build` run whose observed RSS exceeds the larger node's allocatable RAM excludes that node, and with equal RAM the node with a recorded success wins the empirical tie-break.
 - Through `recordExecutionOutcome`: one node has nine 10 ms failures and then a 60 s success, the other has one 10 s success. The second node wins, and the first reports `60.000s`.
 - A failure after a success makes the node missing. A later `axis model start` sample for the same scope also makes it missing.
@@ -180,3 +183,34 @@ Questions:
 - Is one last run per class a good enough prediction? open: it needs same-class variance over real recorded runs, which is operator state. The non-goals and docs say the time is the last run of the class.
 - Is the new `last_wall_time_ms` key in `axis observations list --format json` intended? verified: yes, the non-goals now say so.
 - Does any surface emit these records as YAML? verified: `cmd/axis/main.go` marshals output with `yaml.Marshal`, so the field carries a `yaml` tag.
+
+Kind: diff
+Reviewer: fresh-context Claude subagent
+Model: Anthropic Claude
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: ce5d1c3b3cbe5d2621400f118d2300546cc540c9
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Major: multi-tool runs such as `go-build` are recorded under the selected tool and looked up without one, so `fastest` always degrades for them. fixed in a9eebe5d (the recorder infers the scope from the description; `TestRecordedMultiToolRunsRankFastest`).
+2. Major: `WallTimeMS` averages failed runs, so a node that fails fast can win. fixed in a9eebe5d (`LastWallTimeMS`; `TestFailedRunsDoNotCountAsCompletionTime`).
+3. Major: unmatched descriptions share the `unknown` scope, so unrelated tasks' times are ranked. fixed in a9eebe5d (`TestFastestUnclassifiedWorkloadDegrades`).
+
+Questions:
+- Is a class-wide time useful? open: it needs same-class variance over real recorded runs, which is operator state.
+- Can `axis model start` timings mix with guarded llama-server task times? verified: they share a scope, but a start leaves `LastWallTimeMS` at zero, so it is never ranked as a completion time (asserted in `cmd/axis/model_observation_test.go`).
+
+Kind: diff
+Reviewer: fresh-context headless Grok session
+Model: xAI Grok
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: ce5d1c3b3cbe5d2621400f118d2300546cc540c9
+Date: 2026-12-19
+Verdict: revise
+
+1. Major: `fastest` ignores `go-build` wall times that execution just recorded. fixed in a9eebe5d.
+2. Minor: the placement contract's degradation paragraph said observation instead of usable wall time. fixed in a9eebe5d.
+
+Questions:
+- Does a full guarded `go-build` run store the key the probe assumed? open: no full `RunGuarded` `go-build` was run. `TestRecordedMultiToolRunsRankFastest` covers the real recorder with the tool placement selects.
+- Does the llama-server scope of `axis model start` match the lookup? verified: by reading. The profile requires only `llama-server`, so the lookup infers that tool and the `llama.cpp` backend.

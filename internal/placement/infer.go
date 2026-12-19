@@ -11,6 +11,12 @@ import (
 // An optional InferRequirementsOptions may be provided to inject a semantic
 // Classifier (optional semantic classifier). All existing call-sites that pass no
 // options continue to use the legacy string-matcher path unchanged.
+//
+// The result carries the task's ObservationScope, which later constraints do
+// not change.
 func InferRequirements(desc string, opts ...workload.InferRequirementsOptions) models.TaskRequirements {
-	return workload.InferRequirements(desc, opts...)
+	reqs := workload.InferRequirements(desc, opts...)
+	scope := ObservationScopeForRequirements("", reqs)
+	reqs.ObservationScope = &scope
+	return reqs
 }

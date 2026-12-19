@@ -58,7 +58,15 @@ func inferredToolForObservation(reqs models.TaskRequirements) string {
 // for inference-related workload classes. Non-inference workloads leave ModelName
 // empty — preserving backward compatibility and avoiding false positives from
 // flags like -m in git commit messages.
+//
+// Requirements from InferRequirements carry their scope, and only the node is
+// added to it.
 func ObservationScopeForRequirements(node string, reqs models.TaskRequirements) models.ObservationScope {
+	if reqs.ObservationScope != nil {
+		scope := *reqs.ObservationScope
+		scope.Node = strings.TrimSpace(node)
+		return scope
+	}
 	tool := inferredToolForObservation(reqs)
 	return models.ObservationScope{
 		Node:      strings.TrimSpace(node),

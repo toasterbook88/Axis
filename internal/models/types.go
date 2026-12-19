@@ -544,6 +544,13 @@ type TaskRequirements struct {
 	// This is a placement-request preference carried with requirements through
 	// the existing pipeline; it is not a property of the task workload itself.
 	Objective PlacementObjective `json:"objective,omitempty" yaml:"objective,omitempty"`
+
+	// ObservationScope is the execution-history scope inferred from
+	// Description, without a node. Placement inference sets it once, so tools
+	// or backends a caller adds later, or a script's own tool list, constrain
+	// the node without changing which history belongs to the task. Nil derives
+	// the scope from the fields above. Shared by copies; do not modify.
+	ObservationScope *ObservationScope `json:"-" yaml:"-"`
 }
 
 // SatisfiesRequiredLabels reports whether node labels satisfy the

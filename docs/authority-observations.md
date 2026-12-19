@@ -50,10 +50,10 @@ The only place observations affect hard eligibility is `empiricalObservedRAMExcl
 | Stage | Observation usage | Snapshot fact usage |
 |-------|-------------------|---------------------|
 | **Filter** (`FilterCandidates`) | `empiricalObservedRAMExclusionReason` may exclude a node if observed RSS > current allocatable | Status, tools, pressure, thermal, battery, MinFreeRAMMB |
-| **Rank** (`RankCandidates`) | `compareObservationPreference` ranks nodes by last success, lower observed RSS, lower wall time, higher sample count | Allocatable RAM, GPU score, backend rank, headroom, TurboQuant, unified memory, reservation ratio |
+| **Rank** (`RankCandidates`) | `compareObservationPreference` ranks nodes by last success, lower observed RSS, lower wall time, higher sample count. With the explicit `fastest` objective, the last successful guarded run's `LastWallTimeMS` is the ranking key when every feasible node has one | Allocatable RAM, GPU score, backend rank, headroom, TurboQuant, unified memory, reservation ratio |
 | **Explain** (`buildSuccessDecision`) | `empiricalReason` adds diagnostic text | All snapshot-derived reasoning |
 
-Observations are **never** used to compute `allocatableRAM`, `gpuScore`, or any core resource metric. They are a tie-breaker and a guardrail, not a primary signal.
+Observations are **never** used to compute `allocatableRAM`, `gpuScore`, or any core resource metric. They are a tie-breaker and a guardrail, not a primary signal, with one exception: an operator who asks for `--objective fastest` ranks by the last successful guarded run's wall time. If any feasible node lacks one, or the workload is unclassified, the whole set uses the `capacity` order and the decision says so.
 
 ## 5. Silent Reconciliation of Observation Data
 
@@ -69,7 +69,8 @@ The observation pipeline silently normalizes and merges data in several ways:
 
 ### 5.2 Merge semantics (`mergeObservation`)
 - `SampleCount` is additive (`existing + next`).
-- `WallTimeMS` is a **weighted average** across total samples.
+- `WallTimeMS` is a **weighted average** across total samples, failed runs included.
+- `LastWallTimeMS` is overwritten by every newer sample. A sample that timed no task (a llama-server start) sets it to zero, which means no completion time.
 - `ObservedRSSMB` and `ObservedVRAMMB` keep the **maximum** seen across runs (not average). Each run contributes what its producer measured: a guarded local task run records the process max RSS and the highest VRAM held by its own process tree in nvidia-smi per-process accounting (0, not observed, without that accounting or off NVIDIA); a llama-server start records one RSS sample and device-wide VRAM. The aggregate is therefore the largest recorded measurement, not a proven process-lifetime peak, and VRAM is never per-model.
 - `ObservedAt` and `LastSuccess` are overwritten with the latest values, so `ObservedAt` is when the latest run was recorded, not necessarily when the retained maximum was measured.
 - `ModelName` is overwritten if the new observation carries one.
