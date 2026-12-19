@@ -75,3 +75,26 @@ func TestOrdinaryGrantBoundsCallerExpiry(t *testing.T) {
 		t.Fatalf("expiry %v, want %v", got.ExpiresAt, req.ExpiresAt)
 	}
 }
+
+// The clock can step back between the check that precedes spending the ID and
+// admission, which would otherwise stretch a caller-set expiry past the cap.
+func TestCallerExpiryBoundSurvivesClockStep(t *testing.T) {
+	l := setupTestLedger(t, DefaultLimits())
+	l.SetNodeCapacity("node", 8192)
+	stepped := false
+	l.now = func() time.Time {
+		// The lock file holds the spent IDs, so it grows between the two reads.
+		if info, err := os.Stat(Path() + ".lock"); err == nil && info.Size() > 0 {
+			stepped = true
+			return capacityTime.Add(-2 * time.Second)
+		}
+		return capacityTime
+	}
+	_, err := l.ReserveContext(t.Context(), Entry{ID: "lease", Node: "node", RAMMB: 64, ExpiresAt: capacityTime.Add(MaxLeaseTTL)})
+	if !stepped {
+		t.Fatal("the clock never stepped back")
+	}
+	if err == nil || !strings.Contains(err.Error(), "exceeds the 24h0m0s maximum") || len(l.Entries()) != 0 {
+		t.Fatalf("error %v, entries %v", err, l.Entries())
+	}
+}

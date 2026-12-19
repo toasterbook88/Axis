@@ -26,6 +26,7 @@ The uncapped MCP range predates #748. On main before it, MCP read the field with
 1. **One exported constant.** Rename the unexported `maxLeaseTTL` to `reservation.MaxLeaseTTL` (24 h). Derive every bound from it: the MCP check, its error text and the schema maximum. The two `86400` literals in `internal/api` (`LeaseTerms.valid()` and the replay `ttl_seconds` check) switch to `int64(reservation.MaxLeaseTTL / time.Second)`.
 2. **Ledger check for ordinary grants.** In `reserve()`'s ordinary-grant block (no managed admission), refuse a relative TTL above `MaxLeaseTTL`, or a caller-set `ExpiresAt` with `req.ExpiresAt.Sub(now) > MaxLeaseTTL`. This happens before any state change.
    - The check runs before the lease ID is spent, because `spendLease` writes durable history. `now + ttl` is only computed after that, so the TTL is compared directly.
+   - A caller-set `ExpiresAt` is checked again at admission, because the clock can step back between the two reads. That late refusal leaves the ID spent.
    - It covers both entry points: `ReserveFromSnapshot` with a TTL, and `ReserveContext` or `ReserveFromSnapshot` with a caller-set `ExpiresAt`.
    - Zero-expiry HTTP leases are untouched, per the non-goal.
    - Current callers stay within the bound: guarded execution sets no expiry since #753, prepared grants at most 24 h, and the MCP default 120 s.
@@ -85,7 +86,7 @@ Optimization: none applies. This is a validation change with no hot path, and th
 - **Schema:** through `ListTools()`, assert that `triangle_request_lease`'s `duration_seconds` has minimum 0, maximum 86400 and the new description. Assert that `triangle_heartbeat_lease` has the corrected description.
 - **API literals:** `LeaseTerms.valid()` and the replay check still accept 86400 and refuse 86401 after switching to the constant.
 - **Existing tests:** the duration-aware replay test still passes for valid durations.
-- **Docs:** `rg -n 'TTL refresh|extends TTL' docs internal` returns nothing. No doc gate checks this text, so the grep is the check.
+- **Docs:** `rg -n 'TTL refresh|extends TTL' docs/runbooks docs/reservations.md internal` returns nothing. Specs keep the old wording as history. No doc gate checks this text, so the grep is the check.
 - `make ci-preflight`.
 
 ## Review

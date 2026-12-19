@@ -608,8 +608,8 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			return nil, errors.New("reservation: source measurement missing, incomplete, stale or from the future")
 		}
 		if managedAdmission == nil {
-			// Refuse before the ID is spent. Admission reads the clock again
-			// below, which can only shorten the lifetime checked here.
+			// Refuse before the ID is spent. The caller's expiry is checked
+			// again at admission, in case the clock steps back in between.
 			if window.ttl > MaxLeaseTTL || (!req.ExpiresAt.IsZero() && req.ExpiresAt.Sub(l.now()) > MaxLeaseTTL) {
 				return nil, fmt.Errorf("reservation: lease expiry exceeds the %v maximum", MaxLeaseTTL)
 			}
@@ -649,6 +649,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			}
 			if window.ttl > 0 {
 				req.ExpiresAt = now.Add(window.ttl)
+			}
+			if !req.ExpiresAt.IsZero() && req.ExpiresAt.Sub(now) > MaxLeaseTTL {
+				return nil, l.refuseIssuerSpend(fmt.Errorf("reservation: lease expiry exceeds the %v maximum", MaxLeaseTTL))
 			}
 			if l.IsIssuer() && !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(now) {
 				return nil, l.refuseIssuerSpend(errors.New("reservation: grant expiry must follow admission"))
