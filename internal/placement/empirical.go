@@ -119,6 +119,15 @@ func empiricalObservation(n models.NodeFacts, reqs models.TaskRequirements, st *
 	return obs
 }
 
+// usableWallTimeMS returns the observation's wall time when it counts as a
+// completion time (last run succeeded, time recorded), and 0 when it does not.
+func usableWallTimeMS(obs *models.ExecutionObservation) int64 {
+	if obs == nil || !obs.LastSuccess || obs.WallTimeMS <= 0 {
+		return 0
+	}
+	return obs.WallTimeMS
+}
+
 func compareOptionalLower(a, b int64) int {
 	switch {
 	case a > 0 && b > 0 && a != b:

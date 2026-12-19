@@ -78,14 +78,14 @@ Usable accelerator memory is `GPUInfo.VRAMMB` for discrete GPUs, and allocatable
 | --- | --- | --- | --- |
 | `capacity` | allocatable RAM before placement | MB | Today's primary comparator, named honestly and preserved |
 | `headroom` | allocatable RAM remaining after placement | MB | Live metric `post_placement_ram`; higher wins, then node name. Not an alias for capacity |
-| `fastest` | predicted completion time | seconds | Empirical → probed → estimated |
+| `fastest` | predicted completion time | seconds | Live metric `predicted_completion_time`: fresh successful exact-scope wall time; lower wins, then node name. Missing on any feasible node: the whole set degrades to `capacity` and says so. The probed estimate is not implemented |
 | `local` | route cost from vantage | ordinal | Per the topology truth contract; vantage-labeled |
 | `spread` | resulting cluster reservation skew | stddev | The current skew penalty term, promoted to an objective |
 | `preserve` | fleet-impact cost | ordinal | Prefers AC power, cool nodes, non-battery hosts |
 
 Each objective is a total order over feasible candidates with a deterministic tiebreak chain ending in node name ascending, preserving determinism.
 
-**`fastest` degrades explicitly.** With an empirical observation for the exact scope it uses observed wall time. With capability probes but no observation it uses a modeled estimate. With neither it falls back to `capacity` ordering **and says so** — it never presents an estimate it cannot support.
+**`fastest` degrades explicitly.** When every feasible node has a fresh successful observation for the exact scope, it uses observed wall time. When any feasible node lacks one, the whole set falls back to `capacity` ordering **and says so** — it never presents an estimate it cannot support. The probed estimate is not implemented.
 
 ## 6. Default objective
 

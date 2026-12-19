@@ -34,6 +34,44 @@ func TestSummarizePlacementDecisionUsesStructuredRanking(t *testing.T) {
 	}
 }
 
+// Whole-number rendering would show both candidates as 0s.
+func TestSummarizePlacementKeepsSubSecondCompletionTimes(t *testing.T) {
+	metric := func(value float64) models.RankingMetric {
+		return models.RankingMetric{Name: "predicted_completion_time", Value: value, Unit: "s", Provenance: models.MetricProvenanceEmpirical}
+	}
+	got := summarizePlacementExplanation(models.PlacementExplanation{
+		Decision: models.PlacementDecision{
+			OK:      true,
+			Node:    "node-a",
+			Ranking: &models.PlacementRanking{Objective: models.PlacementObjectiveFastest, Metric: metric(0.1)},
+		},
+		Eligible: []models.PlacementCandidateExplanation{
+			{Node: "node-a", Metric: metric(0.1)},
+			{Node: "node-b", Metric: metric(0.2)},
+		},
+	})
+	for _, want := range []string{"predicted_completion_time = 0.100s", "predicted_completion_time = 0.200s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary missing %q: %s", want, got)
+		}
+	}
+}
+
+func TestAxisPlaceAdvertisesFastest(t *testing.T) {
+	r := NewToolRegistry(NewToolContext(&RuntimeView{}, nil))
+	for _, def := range r.Defs() {
+		if def.Function.Name != "axis_place" {
+			continue
+		}
+		const want = "capacity (default), spread, headroom, or fastest"
+		if !strings.Contains(def.Function.Description, want) || !strings.Contains(string(def.Function.Parameters), want) {
+			t.Fatalf("axis_place does not list %q: %s %s", want, def.Function.Description, def.Function.Parameters)
+		}
+		return
+	}
+	t.Fatal("axis_place is not advertised")
+}
+
 func TestSummarizeSnapshotIncludesAge(t *testing.T) {
 	snap := &models.ClusterSnapshot{
 		Timestamp: time.Now().Add(-35 * time.Second),

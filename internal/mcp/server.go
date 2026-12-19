@@ -176,7 +176,7 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 			),
 			mcpproto.WithString(
 				"objective",
-				mcpproto.Description("Placement ranking objective: capacity (default), spread, or headroom"),
+				mcpproto.Description("Placement ranking objective: capacity (default), spread, headroom, or fastest"),
 			),
 			mcpproto.WithString(
 				"os",
@@ -224,7 +224,7 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 			),
 			mcpproto.WithString(
 				"objective",
-				mcpproto.Description("Placement ranking objective: capacity (default), spread, or headroom"),
+				mcpproto.Description("Placement ranking objective: capacity (default), spread, headroom, or fastest"),
 			),
 			mcpproto.WithString(
 				"os",
@@ -524,14 +524,12 @@ func simulateWorkloadPlanTool(ctx context.Context, req mcpproto.CallToolRequest,
 	// SelectBestNode. fit_score remains diagnostic only (placement-selection-
 	// contract); the ranking metric is the authoritative ordering key.
 	candidates := placement.FilterCandidates(reqs, snapCopy.Nodes, st)
-	ranked := placement.RankCandidates(candidates, reqs, st)
-	objResolved, _ := placement.ResolveObjective(reqs)
+	ranked, metrics := placement.RankCandidatesWithMetrics(candidates, reqs, st)
 	explained := make([]map[string]any, 0, len(ranked))
-	for _, n := range ranked {
-		metric := placement.ObjectiveMetric(objResolved, n, ranked, reqs)
+	for i, n := range ranked {
 		explained = append(explained, map[string]any{
 			"node":           n.Name,
-			"ranking_metric": metric,
+			"ranking_metric": metrics[i],
 			"fit_score":      placement.ComputeTaskFitScore(n, models.IsLocalNode(n), st, reqs), // diagnostic
 			"is_local":       models.IsLocalNode(n),
 			"alloc_mb":       n.RAMAllocatableMB,

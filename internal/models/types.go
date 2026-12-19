@@ -583,6 +583,7 @@ const (
 	PlacementObjectiveCapacity PlacementObjective = "capacity"
 	PlacementObjectiveSpread   PlacementObjective = "spread"
 	PlacementObjectiveHeadroom PlacementObjective = "headroom"
+	PlacementObjectiveFastest  PlacementObjective = "fastest"
 )
 
 type ObjectiveSource string
@@ -612,6 +613,7 @@ const (
 	RankingCriterionGPU                     RankingCriterion = "gpu"
 	RankingCriterionResidualHeadroom        RankingCriterion = "residual_headroom"
 	RankingCriterionPostPlacementRAM        RankingCriterion = "post_placement_ram"
+	RankingCriterionPredictedCompletionTime RankingCriterion = "predicted_completion_time"
 	RankingCriterionTurboQuant              RankingCriterion = "turboquant"
 	RankingCriterionUnifiedMemory           RankingCriterion = "unified_memory"
 	RankingCriterionPressure                RankingCriterion = "pressure"
@@ -644,6 +646,12 @@ type PlacementRanking struct {
 	Metric     RankingMetric      `json:"metric" yaml:"metric"`
 	DecisiveBy RankingCriterion   `json:"decisive_by" yaml:"decisive_by"`
 	TieBreak   *RankingTieBreak   `json:"tie_break,omitempty" yaml:"tie_break,omitempty"`
+
+	// DegradedTo and Degradation are set only when Objective could not be
+	// ranked: DegradedTo names the objective that ordered the candidates
+	// instead, and Degradation says why.
+	DegradedTo  PlacementObjective `json:"degraded_to,omitempty" yaml:"degraded_to,omitempty"`
+	Degradation string             `json:"degradation,omitempty" yaml:"degradation,omitempty"`
 }
 
 // PlacementDecision is the output of the placement engine.

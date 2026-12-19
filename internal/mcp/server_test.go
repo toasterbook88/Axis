@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/placement"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/state"
 )
@@ -594,5 +596,80 @@ func TestSimulateWorkloadPlanReturnsRankedCandidates(t *testing.T) {
 		if _, hasFit := c["fit_score"]; !hasFit {
 			t.Fatalf("ranked candidate missing fit_score: %#v", c)
 		}
+	}
+}
+
+func TestPlacementToolsAdvertiseFastest(t *testing.T) {
+	tools := NewServer(false, "", nil).ListTools()
+	for _, name := range []string{"placement_decision", "simulate_workload_plan"} {
+		prop, ok := tools[name].Tool.InputSchema.Properties["objective"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no objective property", name)
+		}
+		if got := fmt.Sprint(prop["description"]); !strings.Contains(got, "capacity (default), spread, headroom, or fastest") {
+			t.Fatalf("%s objective description = %q", name, got)
+		}
+	}
+}
+
+func TestSimulateWorkloadPlanFastestCandidateMetrics(t *testing.T) {
+	const task = "analyze a git repo"
+	reqs := placement.InferRequirements(task)
+	for _, tc := range []struct {
+		name       string
+		times      map[string]int64
+		best       string
+		metric     string
+		degradedTo models.PlacementObjective
+	}{
+		{"all timed", map[string]int64{"alpha": 100, "beta": 200}, "alpha", placement.RankingMetricPredictedCompletionTime, ""},
+		{"one missing", map[string]int64{"alpha": 100}, "beta", placement.RankingMetricAllocRAM, models.PlacementObjectiveCapacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &state.ClusterState{}
+			for node, ms := range tc.times {
+				st.RecordObservation(models.ExecutionObservation{
+					Scope:       placement.ObservationScopeForRequirements(node, reqs, ""),
+					LastSuccess: true,
+					WallTimeMS:  ms,
+				})
+			}
+			restore := stubMCPRuntime(t, &runtimectx.Context{
+				Snapshot: &models.ClusterSnapshot{
+					Status: models.SnapshotHealthy,
+					Nodes: []models.NodeFacts{
+						mcpNode("alpha", "alpha.internal", 8192, 8192, "low", "git"),
+						mcpNode("beta", "beta.internal", 16384, 16384, "low", "git"),
+					},
+				},
+				State: st,
+			}, nil)
+			defer restore()
+
+			result, err := simulateWorkloadPlanTool(context.Background(), toolRequest(map[string]any{
+				"task_description": task,
+				"objective":        "fastest",
+			}), NewSessionCache(30*time.Second, false, ""))
+			if err != nil {
+				t.Fatalf("simulateWorkloadPlanTool: %v", err)
+			}
+			if result.IsError {
+				t.Fatalf("expected success result, got error: %s", toolResultText(t, result))
+			}
+			out := result.StructuredContent.(map[string]any)
+			ranking := out["ranking"].(*models.PlacementRanking)
+			if out["best_node"] != tc.best || ranking.Metric.Name != tc.metric || ranking.DegradedTo != tc.degradedTo {
+				t.Fatalf("best=%v ranking=%#v", out["best_node"], ranking)
+			}
+			ranked := out["ranked_candidates"].([]map[string]any)
+			if len(ranked) != 2 || ranked[0]["node"] != tc.best || ranked[0]["ranking_metric"] != ranking.Metric {
+				t.Fatalf("ranked candidates = %#v", ranked)
+			}
+			for _, candidate := range ranked {
+				if metric := candidate["ranking_metric"].(models.RankingMetric); metric.Name != tc.metric {
+					t.Fatalf("%v metric = %#v, want %s", candidate["node"], metric, tc.metric)
+				}
+			}
+		})
 	}
 }

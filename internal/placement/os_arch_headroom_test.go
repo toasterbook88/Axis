@@ -103,7 +103,7 @@ func TestParseObjectiveHeadroom(t *testing.T) {
 	if err != nil || got != models.PlacementObjectiveHeadroom {
 		t.Fatalf("Headroom: %q %v", got, err)
 	}
-	if _, err := ParseObjective("preserve"); err == nil || err.Error() != `unknown placement objective "preserve" (want capacity, spread, or headroom)` {
+	if _, err := ParseObjective("preserve"); err == nil || err.Error() != `unknown placement objective "preserve" (want capacity, spread, headroom, or fastest)` {
 		t.Fatalf("preserve error = %v", err)
 	}
 	obj, source := ResolveObjective(models.TaskRequirements{})

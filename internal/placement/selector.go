@@ -29,39 +29,50 @@ func SelectBestNode(reqs models.TaskRequirements, nodes []models.NodeFacts, st *
 
 func buildPlacementRanking(best models.NodeFacts, ranked []models.NodeFacts, rankedKeys []rankKey, reqs models.TaskRequirements) *models.PlacementRanking {
 	obj, source := ResolveObjective(reqs)
+	effective, degradation := effectiveObjective(reqs, rankedKeys)
 	ranking := &models.PlacementRanking{
 		Objective:  obj,
 		Source:     source,
-		Metric:     rankingMetricFor(obj, best, ranked, rankedKeys, reqs),
+		Metric:     rankingMetricFor(effective, 0, ranked, rankedKeys, reqs),
 		DecisiveBy: models.RankingCriterionOnlyCandidate,
 	}
+	if effective != obj {
+		ranking.DegradedTo, ranking.Degradation = effective, degradation
+	}
 	if len(ranked) > 1 && len(rankedKeys) > 1 {
-		ranking.DecisiveBy, ranking.TieBreak = decisiveComparison(best, ranked[1], rankedKeys[0], rankedKeys[1], reqs)
+		ranking.DecisiveBy, ranking.TieBreak = decisiveComparison(best, ranked[1], rankedKeys, reqs)
 	}
 	return ranking
 }
 
-func rankingMetricFor(obj models.PlacementObjective, best models.NodeFacts, ranked []models.NodeFacts, rankedKeys []rankKey, reqs models.TaskRequirements) models.RankingMetric {
-	if obj == models.PlacementObjectiveSpread {
-		if len(rankedKeys) > 0 {
-			return models.RankingMetric{
-				Name:       RankingMetricReservationSkew,
-				Value:      rankedKeys[0].reservationSkew,
-				Unit:       RankingMetricUnitStddev,
-				Provenance: models.MetricProvenanceDerived,
-			}
+// rankingMetricFor returns the metric of ranked[i] under obj, the effective
+// objective. rankedKeys is aligned with ranked.
+func rankingMetricFor(obj models.PlacementObjective, i int, ranked []models.NodeFacts, rankedKeys []rankKey, reqs models.TaskRequirements) models.RankingMetric {
+	switch obj {
+	case models.PlacementObjectiveSpread:
+		return models.RankingMetric{
+			Name:       RankingMetricReservationSkew,
+			Value:      rankedKeys[i].reservationSkew,
+			Unit:       RankingMetricUnitStddev,
+			Provenance: models.MetricProvenanceDerived,
 		}
-		return SpreadMetric(best, ranked, reqs)
+	case models.PlacementObjectiveFastest:
+		return CompletionTimeMetric(rankedKeys[i].empirical)
+	default:
+		return ObjectiveMetric(obj, ranked[i], ranked, reqs)
 	}
-	return ObjectiveMetric(obj, best, ranked, reqs)
 }
 
 // FormatRankingMetricValue renders the ranking metric with units. Capacity uses
-// whole MB; spread uses fractional stddev so the displayed number matches the
-// sort key (placement-selection-contract P2).
+// whole MB; spread uses fractional stddev and fastest uses seconds to the
+// millisecond, so the displayed number matches the sort key
+// (placement-selection-contract P2).
 func FormatRankingMetricValue(m models.RankingMetric) string {
 	if m.Unit == RankingMetricUnitStddev {
 		return fmt.Sprintf("%.6f%s", m.Value, m.Unit)
+	}
+	if m.Unit == RankingMetricUnitSeconds {
+		return fmt.Sprintf("%.3f%s", m.Value, m.Unit)
 	}
 	return fmt.Sprintf("%.0f%s", m.Value, m.Unit)
 }
@@ -75,14 +86,25 @@ func buildSuccessDecision(best models.NodeFacts, ranked []models.NodeFacts, rank
 		Ranking:  buildPlacementRanking(best, ranked, rankedKeys, reqs),
 	}
 
+	// effective is the objective that ordered the candidates.
+	effective := decision.Ranking.Objective
+	if decision.Ranking.DegradedTo != "" {
+		effective = decision.Ranking.DegradedTo
+	}
+
 	// Structured ranking is authoritative; prose is rendered from it.
 	decision.Reasoning = append(decision.Reasoning,
-		fmt.Sprintf("ranking objective: %s (%s)", decision.Ranking.Objective, decision.Ranking.Source),
+		fmt.Sprintf("ranking objective: %s (%s)", decision.Ranking.Objective, decision.Ranking.Source))
+	if decision.Ranking.DegradedTo != "" {
+		decision.Reasoning = append(decision.Reasoning,
+			fmt.Sprintf("%s degraded to %s: %s", decision.Ranking.Objective, decision.Ranking.DegradedTo, decision.Ranking.Degradation))
+	}
+	decision.Reasoning = append(decision.Reasoning,
 		fmt.Sprintf("ranking metric: %s = %s (%s)", decision.Ranking.Metric.Name, FormatRankingMetricValue(decision.Ranking.Metric), decision.Ranking.Metric.Provenance),
 		fmt.Sprintf("decisive criterion: %s", decision.Ranking.DecisiveBy))
 	if tie := decision.Ranking.TieBreak; tie != nil {
 		tieLabel := "headline tied"
-		if decision.Ranking.Objective == models.PlacementObjectiveCapacity {
+		if effective == models.PlacementObjectiveCapacity {
 			tieLabel = "capacity tied"
 		}
 		decision.Reasoning = append(decision.Reasoning,
@@ -209,36 +231,26 @@ func buildSuccessDecision(best models.NodeFacts, ranked []models.NodeFacts, rank
 	// Runner-up comparison under the same headline metric, never FitScore.
 	if len(ranked) > 1 {
 		runnerUp := ranked[1]
-		obj, _ := ResolveObjective(reqs)
-		var ruMetric models.RankingMetric
-		if obj == models.PlacementObjectiveSpread && len(rankedKeys) > 1 {
-			ruMetric = models.RankingMetric{
-				Name:       RankingMetricReservationSkew,
-				Value:      rankedKeys[1].reservationSkew,
-				Unit:       RankingMetricUnitStddev,
-				Provenance: models.MetricProvenanceDerived,
-			}
-		} else if obj == models.PlacementObjectiveSpread {
-			ruMetric = SpreadMetric(runnerUp, ranked, reqs)
-		} else {
-			ruMetric = ObjectiveMetric(obj, runnerUp, ranked, reqs)
-		}
+		ruMetric := rankingMetricFor(effective, 1, ranked, rankedKeys, reqs)
 		bestShare := clusterReservationShare(best, ranked)
 		runnerShare := clusterReservationShare(runnerUp, ranked)
 		runnerObservation := empiricalObservation(runnerUp, reqs, st)
 		decision.Reasoning = append(decision.Reasoning,
 			fmt.Sprintf("selected from %d eligible nodes", len(ranked)))
-		if compareObservationPreference(bestObservation, runnerObservation) > 0 && bestObservation != nil {
-			decision.Reasoning = append(decision.Reasoning,
-				fmt.Sprintf("empirical history favored %q over runner-up %q", best.Name, runnerUp.Name))
-		}
-		if residentModelRank(best, reqs) > residentModelRank(runnerUp, reqs) && residentModelRank(best, reqs) > 0 {
-			decision.Reasoning = append(decision.Reasoning,
-				fmt.Sprintf("resident model locality favored %q over runner-up %q", best.Name, runnerUp.Name))
-		}
-		if bestShare < runnerShare {
-			decision.Reasoning = append(decision.Reasoning,
-				fmt.Sprintf("lower cluster reservation share favored: %.0f%% vs runner-up %.0f%%", bestShare*100, runnerShare*100))
+		// These comparators are not part of the fastest sort.
+		if effective != models.PlacementObjectiveFastest {
+			if compareObservationPreference(bestObservation, runnerObservation) > 0 && bestObservation != nil {
+				decision.Reasoning = append(decision.Reasoning,
+					fmt.Sprintf("empirical history favored %q over runner-up %q", best.Name, runnerUp.Name))
+			}
+			if residentModelRank(best, reqs) > residentModelRank(runnerUp, reqs) && residentModelRank(best, reqs) > 0 {
+				decision.Reasoning = append(decision.Reasoning,
+					fmt.Sprintf("resident model locality favored %q over runner-up %q", best.Name, runnerUp.Name))
+			}
+			if bestShare < runnerShare {
+				decision.Reasoning = append(decision.Reasoning,
+					fmt.Sprintf("lower cluster reservation share favored: %.0f%% vs runner-up %.0f%%", bestShare*100, runnerShare*100))
+			}
 		}
 		decision.Reasoning = append(decision.Reasoning,
 			fmt.Sprintf("runner-up %q ranking metric: %s = %s (%s)", runnerUp.Name, ruMetric.Name, FormatRankingMetricValue(ruMetric), ruMetric.Provenance))

@@ -57,7 +57,7 @@ func TestPlaceAndExplainAdvertiseOSArchAndHeadroom(t *testing.T) {
 			if osName == "" || archName == "" {
 				t.Fatalf("flags did not parse: os=%q arch=%q", osName, archName)
 			}
-			if !strings.Contains(usage, "headroom") || !strings.Contains(usage, "capacity (default)") || !strings.Contains(usage, "spread") {
+			if !strings.Contains(usage, "headroom") || !strings.Contains(usage, "capacity (default)") || !strings.Contains(usage, "spread") || !strings.Contains(usage, "fastest") {
 				t.Fatalf("objective help = %q", usage)
 			}
 		})

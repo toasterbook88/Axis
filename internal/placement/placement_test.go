@@ -2128,7 +2128,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 			// Property 1: total preorder via compareRankKeys + name fallback.
 			// For every pair (i,j) in ranked order, the comparator must not
 			// prefer j over i (i.e. the sort is consistent with the comparator).
-			steps := rankComparisonSteps(r)
+			steps := rankComparisonSteps(r, keys)
 			rankedKeys := keys // already aligned with ranked by rankCandidatesWithKeys
 			for i := range rankedKeys {
 				for j := i + 1; j < len(rankedKeys); j++ {
@@ -2166,7 +2166,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 			if len(ranked) < 2 {
 				continue
 			}
-			gotCriterion, gotTie := decisiveComparison(ranked[0], ranked[1], rankedKeys[0], rankedKeys[1], r)
+			gotCriterion, gotTie := decisiveComparison(ranked[0], ranked[1], rankedKeys, r)
 			wantCriterion := models.RankingCriterionNodeName
 			wantTieBreak := &models.RankingTieBreak{
 				Criterion:   models.RankingCriterionNodeName,

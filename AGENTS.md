@@ -110,8 +110,11 @@ Default objective is `capacity` (headline `allocatable_ram`, MB, derived); expli
 ranks by resulting cluster reservation-share stddev (`reservation_skew`, lower wins). Explicit `--os` and
 `--arch` drop a node whose observed value differs, or whose value was not observed; arch comparison treats
 `amd64`/`x86_64` and `arm64`/`aarch64` as the same machine. Explicit `--objective headroom` ranks by
-`post_placement_ram` (allocatable RAM minus the reservation, higher wins) and then by node name. FitScore (0–100) is
-diagnostic only, never the sort key (`docs/decisions/placement-selection-contract.md`). Capacity order:
+`post_placement_ram` (allocatable RAM minus the reservation, higher wins) and then by node name. Explicit
+`--objective fastest` ranks by `predicted_completion_time` (fresh successful exact-scope wall time, seconds,
+lower wins) and then by node name; if any feasible node lacks one, the whole set uses the capacity order and
+the decision states the degradation. FitScore (0–100) is diagnostic only, never the sort key
+(`docs/decisions/placement-selection-contract.md`). Capacity order:
 allocatable RAM → empirical observation → resident model locality → preferred backend → GPU score →
 effective headroom → TurboQuant → unified memory → pressure → model warmth → reservation ratio/share → node name.
 

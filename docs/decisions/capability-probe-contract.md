@@ -111,7 +111,7 @@ Capability observations feed the `fastest` objective in `docs/decisions/placemen
 
 - They **never** bypass or influence the feasibility filter.
 - They **never** appear as cluster truth in `axis facts` or `axis status`.
-- When absent, stale, or unstable, `fastest` degrades to `headroom` and states the degradation, per that contract's rule P6.
+- When absent, stale, or unstable, `fastest` degrades to `capacity` and states the degradation, per that contract's acceptance S4 and rule P6. The 2026-07-25 text named `headroom`.
 - A node that has never been probed is not penalized. It is ranked by the fallback and reported as unprobed.
 
 That last rule matters: penalizing unprobed nodes would create pressure to probe, which is a soft form of the automatic sweeping this contract forbids.
@@ -148,7 +148,7 @@ C11 is a direct regression of audit finding C3, where a test lacking `HOME` isol
 
 **Added.** One operator-invoked command, one local store, and a set of observations with explicit units and provenance. No new dependencies: measurement uses backends the fact plane already detects, via HTTP endpoints it already probes.
 
-**Coverage is partial by design.** Nodes without a local model, without a detected backend, on battery, or thermally stressed are unprobed — and stay unprobed until the operator chooses otherwise. `fastest` is therefore a best-effort objective, which is why `headroom` remains the default.
+**Coverage is partial by design.** Nodes without a local model, without a detected backend, on battery, or thermally stressed are unprobed — and stay unprobed until the operator chooses otherwise. `fastest` is therefore a best-effort objective, which is why `capacity` remains the default.
 
 **Cost.** Real but bounded: seconds per node, consuming actual compute. This is why it is explicit. An operator who never runs `axis probe` sees no change in AXIS's behavior.
 

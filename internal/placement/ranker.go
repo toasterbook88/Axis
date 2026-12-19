@@ -55,11 +55,13 @@ func isBlockingFailure(class models.FailureClass) bool {
 }
 
 const (
-	RankingMetricAllocRAM         = "allocatable_ram"
-	RankingMetricReservationSkew  = "reservation_skew"
-	RankingMetricPostPlacementRAM = "post_placement_ram"
-	RankingMetricUnitMB           = "MB"
-	RankingMetricUnitStddev       = "stddev"
+	RankingMetricAllocRAM                = "allocatable_ram"
+	RankingMetricReservationSkew         = "reservation_skew"
+	RankingMetricPostPlacementRAM        = "post_placement_ram"
+	RankingMetricPredictedCompletionTime = "predicted_completion_time"
+	RankingMetricUnitMB                  = "MB"
+	RankingMetricUnitStddev              = "stddev"
+	RankingMetricUnitSeconds             = "s"
 )
 
 func PostPlacementRAM(n models.NodeFacts, reqs models.TaskRequirements) int64 {
@@ -75,12 +77,28 @@ func PostPlacementMetric(n models.NodeFacts, reqs models.TaskRequirements) model
 	}
 }
 
+// CompletionTimeMetric is the fastest-objective ranking metric for a usable
+// observation: its recorded wall time, in seconds.
+func CompletionTimeMetric(obs *models.ExecutionObservation) models.RankingMetric {
+	return models.RankingMetric{
+		Name:       RankingMetricPredictedCompletionTime,
+		Value:      float64(usableWallTimeMS(obs)) / 1000,
+		Unit:       RankingMetricUnitSeconds,
+		Provenance: models.MetricProvenanceEmpirical,
+	}
+}
+
+// ObjectiveMetric returns the metric of an objective that needs no cluster
+// state. fastest does (CompletionTimeMetric), so it returns no metric here
+// rather than passing capacity off as a completion time.
 func ObjectiveMetric(obj models.PlacementObjective, n models.NodeFacts, nodes []models.NodeFacts, reqs models.TaskRequirements) models.RankingMetric {
 	switch obj {
 	case models.PlacementObjectiveSpread:
 		return SpreadMetric(n, nodes, reqs)
 	case models.PlacementObjectiveHeadroom:
 		return PostPlacementMetric(n, reqs)
+	case models.PlacementObjectiveFastest:
+		return models.RankingMetric{}
 	default:
 		return CapacityMetric(n)
 	}
@@ -166,6 +184,8 @@ func ResolveObjective(reqs models.TaskRequirements) (models.PlacementObjective, 
 		return models.PlacementObjectiveSpread, models.ObjectiveSourceExplicit
 	case models.PlacementObjectiveHeadroom:
 		return models.PlacementObjectiveHeadroom, models.ObjectiveSourceExplicit
+	case models.PlacementObjectiveFastest:
+		return models.PlacementObjectiveFastest, models.ObjectiveSourceExplicit
 	default:
 		return models.PlacementObjectiveCapacity, models.ObjectiveSourceDefault
 	}
@@ -183,13 +203,16 @@ func ParseObjective(raw string) (models.PlacementObjective, error) {
 		return models.PlacementObjectiveSpread, nil
 	case string(models.PlacementObjectiveHeadroom):
 		return models.PlacementObjectiveHeadroom, nil
+	case string(models.PlacementObjectiveFastest):
+		return models.PlacementObjectiveFastest, nil
 	default:
-		return "", fmt.Errorf("unknown placement objective %q (want capacity, spread, or headroom)", raw)
+		return "", fmt.Errorf("unknown placement objective %q (want capacity, spread, headroom, or fastest)", raw)
 	}
 }
 
 type rankKey struct {
 	idx                     int
+	node                    string
 	allocatableRAM          int64
 	empirical               *models.ExecutionObservation
 	residentModelRank       int
@@ -232,6 +255,11 @@ type rankKey struct {
 //  1. Highest post-placement residual RAM (allocatable minus this request)
 //  2. Node name ascending (stable tiebreak)
 //
+// Fastest priority order, when every candidate has a usable completion time
+// (otherwise the whole set uses the capacity order; see effectiveObjective):
+//  1. Lowest observed wall time
+//  2. Node name ascending (stable tiebreak)
+//
 // FitScore is intentionally not used as a sort key (placement-selection-contract §2).
 func buildRankKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) []rankKey {
 	// Precompute cluster-level constants once to avoid O(N) scans inside
@@ -271,6 +299,7 @@ func buildRankKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, 
 		// staleness boundary mid-sort, potentially violating strict weak ordering.
 		keys[i] = rankKey{
 			idx:                     i,
+			node:                    n.Name,
 			allocatableRAM:          allocatableRAM(n),
 			postPlacementRAM:        allocatableRAM(n) - requestMB,
 			empirical:               empiricalObservation(n, reqs, st),
@@ -323,17 +352,43 @@ var spreadHeadlineStep = comparisonStep{
 	render:    nil,
 }
 
-// rankComparisonSteps returns the ordered comparison pipeline for the active
-// objective. The TurboQuant step is included only for capacity when the request
+// effectiveObjective returns the objective that orders this feasible set, and
+// why when it is not the requested one. fastest needs a usable completion time
+// on every candidate; if any lacks one, the whole set ranks by capacity. The
+// sort, decisiveComparison and every reported metric take the decision from
+// here, so they cannot disagree.
+func effectiveObjective(reqs models.TaskRequirements, keys []rankKey) (models.PlacementObjective, string) {
+	obj, _ := ResolveObjective(reqs)
+	if obj != models.PlacementObjectiveFastest {
+		return obj, ""
+	}
+	var missing []string
+	for _, k := range keys {
+		if usableWallTimeMS(k.empirical) == 0 {
+			missing = append(missing, k.node)
+		}
+	}
+	if len(missing) == 0 {
+		return obj, ""
+	}
+	sort.Strings(missing)
+	return models.PlacementObjectiveCapacity,
+		"missing fresh successful exact-scope observation for " + strings.Join(missing, ", ")
+}
+
+// rankComparisonSteps returns the ordered comparison pipeline for the effective
+// objective of the feasible set. The TurboQuant step is included only for capacity when the request
 // prefers TurboQuant, so a gated step can never be reported as decisive (or
 // affect ordering) when it was not part of the sort.
-func rankComparisonSteps(reqs models.TaskRequirements) []comparisonStep {
-	obj, _ := ResolveObjective(reqs)
+func rankComparisonSteps(reqs models.TaskRequirements, keys []rankKey) []comparisonStep {
+	obj, _ := effectiveObjective(reqs, keys)
 	switch obj {
 	case models.PlacementObjectiveSpread:
 		return spreadComparisonSteps()
 	case models.PlacementObjectiveHeadroom:
 		return headroomComparisonSteps()
+	case models.PlacementObjectiveFastest:
+		return []comparisonStep{fastestHeadlineStep}
 	default:
 		return capacityComparisonSteps(reqs)
 	}
@@ -347,6 +402,16 @@ var headroomHeadlineStep = comparisonStep{
 	criterion: models.RankingCriterionPostPlacementRAM,
 	compare:   func(a, b rankKey) int { return cmpInt64(a.postPlacementRAM, b.postPlacementRAM) },
 	render:    nil,
+}
+
+// fastestHeadlineStep compares the integer milliseconds, not the rendered
+// seconds, so a one-millisecond gap still decides.
+var fastestHeadlineStep = comparisonStep{
+	criterion: models.RankingCriterionPredictedCompletionTime,
+	compare: func(a, b rankKey) int {
+		return -cmpInt64(usableWallTimeMS(a.empirical), usableWallTimeMS(b.empirical)) // lower wins
+	},
+	render: nil,
 }
 
 func spreadComparisonSteps() []comparisonStep {
@@ -482,7 +547,7 @@ func cmpFloat64(a, b float64) int {
 
 func rankCandidatesWithKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) ([]models.NodeFacts, []rankKey) {
 	keys := buildRankKeys(candidates, reqs, st)
-	steps := rankComparisonSteps(reqs)
+	steps := rankComparisonSteps(reqs, keys)
 
 	sort.SliceStable(keys, func(i, j int) bool {
 		if c := compareRankKeys(steps, keys[i], keys[j]); c != 0 {
@@ -505,14 +570,27 @@ func rankCandidatesWithKeys(candidates []models.NodeFacts, reqs models.TaskRequi
 }
 
 func RankCandidates(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) []models.NodeFacts {
+	ranked, _ := RankCandidatesWithMetrics(candidates, reqs, st)
+	return ranked
+}
+
+// RankCandidatesWithMetrics is RankCandidates plus the ranking metric of each
+// returned node, at the same index. The metrics come from the keys the sort
+// used, so a degraded fastest ranking reports capacity metrics throughout.
+func RankCandidatesWithMetrics(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) ([]models.NodeFacts, []models.RankingMetric) {
 	eligible := make([]models.NodeFacts, 0, len(candidates))
 	for _, n := range models.DecisionView(candidates, time.Now()) {
 		if n.CapacityEligible() {
 			eligible = append(eligible, n)
 		}
 	}
-	ranked, _ := rankCandidatesWithKeys(eligible, reqs, st)
-	return ranked
+	ranked, rankedKeys := rankCandidatesWithKeys(eligible, reqs, st)
+	obj, _ := effectiveObjective(reqs, rankedKeys)
+	metrics := make([]models.RankingMetric, len(ranked))
+	for i := range ranked {
+		metrics[i] = rankingMetricFor(obj, i, ranked, rankedKeys, reqs)
+	}
+	return ranked, metrics
 }
 
 // decisiveComparison walks the same ordered steps used by the sort and returns
@@ -520,8 +598,11 @@ func RankCandidates(candidates []models.NodeFacts, reqs models.TaskRequirements,
 // values for tie-break reporting. The headline step (allocatable RAM) reports
 // no tie-break because its value is already in PlacementRanking.Metric. If
 // every ranked step ties, the node-name terminal tiebreak is reported.
-func decisiveComparison(winner, runner models.NodeFacts, winnerKey, runnerKey rankKey, reqs models.TaskRequirements) (models.RankingCriterion, *models.RankingTieBreak) {
-	steps := rankComparisonSteps(reqs)
+//
+// rankedKeys is the whole ranked set, winner first: the steps depend on it.
+func decisiveComparison(winner, runner models.NodeFacts, rankedKeys []rankKey, reqs models.TaskRequirements) (models.RankingCriterion, *models.RankingTieBreak) {
+	winnerKey, runnerKey := rankedKeys[0], rankedKeys[1]
+	steps := rankComparisonSteps(reqs, rankedKeys)
 	for _, s := range steps {
 		if s.compare(winnerKey, runnerKey) == 0 {
 			continue
