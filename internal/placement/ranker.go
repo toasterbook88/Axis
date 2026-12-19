@@ -354,13 +354,19 @@ var spreadHeadlineStep = comparisonStep{
 
 // effectiveObjective returns the objective that orders this feasible set, and
 // why when it is not the requested one. fastest needs a usable completion time
-// on every candidate; if any lacks one, the whole set ranks by capacity. The
+// on every candidate; if any lacks one, the whole set ranks by capacity. An
+// unclassified workload has none: every unmatched description shares one scope,
+// so its recorded times may belong to other tasks. The
 // sort, decisiveComparison and every reported metric take the decision from
 // here, so they cannot disagree.
 func effectiveObjective(reqs models.TaskRequirements, keys []rankKey) (models.PlacementObjective, string) {
 	obj, _ := ResolveObjective(reqs)
-	if obj != models.PlacementObjectiveFastest {
+	if obj != models.PlacementObjectiveFastest || len(keys) == 0 {
 		return obj, ""
+	}
+	if reqs.Workload.Class == "" || reqs.Workload.Class == models.ClassUnknown {
+		return models.PlacementObjectiveCapacity,
+			"workload is unclassified, so recorded times may belong to other tasks"
 	}
 	var missing []string
 	for _, k := range keys {
@@ -373,7 +379,7 @@ func effectiveObjective(reqs models.TaskRequirements, keys []rankKey) (models.Pl
 	}
 	sort.Strings(missing)
 	return models.PlacementObjectiveCapacity,
-		"missing fresh successful exact-scope observation for " + strings.Join(missing, ", ")
+		"missing fresh successful completion time for " + strings.Join(missing, ", ")
 }
 
 // rankComparisonSteps returns the ordered comparison pipeline for the effective

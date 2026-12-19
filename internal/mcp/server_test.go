@@ -629,9 +629,10 @@ func TestSimulateWorkloadPlanFastestCandidateMetrics(t *testing.T) {
 			st := &state.ClusterState{}
 			for node, ms := range tc.times {
 				st.RecordObservation(models.ExecutionObservation{
-					Scope:       placement.ObservationScopeForRequirements(node, reqs, ""),
-					LastSuccess: true,
-					WallTimeMS:  ms,
+					Scope:          placement.ObservationScopeForRequirements(node, reqs),
+					LastSuccess:    true,
+					WallTimeMS:     ms,
+					LastWallTimeMS: ms,
 				})
 			}
 			restore := stubMCPRuntime(t, &runtimectx.Context{

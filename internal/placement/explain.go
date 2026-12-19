@@ -131,7 +131,7 @@ func evaluateCandidate(reqs models.TaskRequirements, n models.NodeFacts, st *sta
 }
 
 func empiricalObservedRAMExclusionReason(n models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState, nodeAllocatableMB int64, modelName string) (string, bool) {
-	tool := inferredToolForObservation(reqs, "")
+	tool := inferredToolForObservation(reqs)
 	obs, ok := freshObservationForScope(models.ObservationScope{
 		Node:      strings.TrimSpace(n.Name),
 		Workload:  reqs.Workload.Class,

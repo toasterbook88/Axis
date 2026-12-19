@@ -158,13 +158,16 @@ func recordExecutionOutcome(st *state.ClusterState, reqs models.TaskRequirements
 	if st == nil {
 		return
 	}
-	scope := placement.ObservationScopeForRequirements(resp.Node, reqs, resp.Tool)
+	// Infer the scope from the description, as a later placement of it will.
+	// The prepared requirements can carry a script's own tool list instead.
+	scope := placement.ObservationScopeForRequirements(resp.Node, placement.InferRequirements(reqs.Description))
 	observation := models.ExecutionObservation{
 		Scope:          scope,
 		ObservedAt:     time.Now().UTC(),
 		SampleCount:    1,
 		LastSuccess:    runErr == nil,
 		WallTimeMS:     durationMilliseconds(elapsed),
+		LastWallTimeMS: durationMilliseconds(elapsed),
 		ObservedRSSMB:  peakRAMMB,
 		ObservedVRAMMB: resp.ObservedVRAMMB,
 		ModelName:      scope.ModelName,

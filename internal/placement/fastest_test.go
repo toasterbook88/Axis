@@ -22,11 +22,12 @@ func fastestReqs() models.TaskRequirements {
 // normalizes a zero wall time to 1ms.
 func putObservation(st *state.ClusterState, node string, reqs models.TaskRequirements, wallMS int64, edit func(*models.ExecutionObservation)) {
 	obs := models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements(node, reqs, ""),
-		ObservedAt:  time.Now().UTC(),
-		SampleCount: 1,
-		LastSuccess: true,
-		WallTimeMS:  wallMS,
+		Scope:          ObservationScopeForRequirements(node, reqs),
+		ObservedAt:     time.Now().UTC(),
+		SampleCount:    1,
+		LastSuccess:    true,
+		WallTimeMS:     wallMS,
+		LastWallTimeMS: wallMS,
 	}
 	if edit != nil {
 		edit(&obs)
@@ -58,7 +59,7 @@ func requireDegraded(t *testing.T, decision models.PlacementDecision, names stri
 	if !decision.OK || decision.Ranking == nil {
 		t.Fatalf("decision = %#v", decision)
 	}
-	want := "missing fresh successful exact-scope observation for " + names
+	want := "missing fresh successful completion time for " + names
 	ranking := decision.Ranking
 	if ranking.Objective != models.PlacementObjectiveFastest || ranking.Source != models.ObjectiveSourceExplicit {
 		t.Fatalf("requested objective was lost: %#v", ranking)
@@ -357,5 +358,31 @@ func TestOtherObjectivesNeverDegrade(t *testing.T) {
 		reqs := fastestReqs()
 		reqs.Objective = objective
 		requireNotDegraded(t, SelectBestNode(reqs, nodes, nil))
+	}
+}
+
+// Every unmatched description shares one scope, so its history cannot predict
+// this task even when it is fresh and successful on every node.
+func TestFastestUnclassifiedWorkloadDegrades(t *testing.T) {
+	const want = "workload is unclassified, so recorded times may belong to other tasks"
+	nodes := []models.NodeFacts{nodeComplete("quick", 4000, "none", "git"), nodeComplete("roomy", 8000, "none", "git")}
+	for _, class := range []models.WorkloadClass{"", models.ClassUnknown} {
+		t.Run("class="+string(class), func(t *testing.T) {
+			reqs := fastestReqs()
+			reqs.Workload.Class = class
+			st := &state.ClusterState{}
+			putObservation(st, "quick", reqs, 100, nil)
+			putObservation(st, "roomy", reqs, 200, nil)
+			d := SelectBestNode(reqs, nodes, st)
+			if !d.OK || d.Node != "roomy" || d.Ranking.DegradedTo != models.PlacementObjectiveCapacity || d.Ranking.Degradation != want {
+				t.Fatalf("node=%q ranking=%#v", d.Node, d.Ranking)
+			}
+			reasoningLine(t, d.Reasoning, "fastest degraded to capacity: "+want)
+			for _, c := range ExplainPlacement(reqs, nodes, st).Eligible {
+				if c.Metric.Name != RankingMetricAllocRAM {
+					t.Fatalf("%s metric = %#v", c.Node, c.Metric)
+				}
+			}
+		})
 	}
 }

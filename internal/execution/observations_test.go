@@ -28,7 +28,7 @@ func TestRunGuardedPropagatesObservedRSSMBToObservation(t *testing.T) {
 	}
 	rt := testGuardedRuntime(t, []models.NodeFacts{node})
 	reqs := prepareRequirements("git status", ModeExec, Intent{})
-	scope := placement.ObservationScopeForRequirements("studio", reqs, "")
+	scope := placement.ObservationScopeForRequirements("studio", reqs)
 
 	// Stub RunLocalShell and StreamLocalShell to return a specific peak RSS (512 MB) so the test
 	// doesn't depend on real process state being populated in the test runner.
@@ -87,7 +87,7 @@ func TestRunGuardedRecordsObservationAndClearsMatchingFailuresOnSuccess(t *testi
 	rt := testGuardedRuntime(t, []models.NodeFacts{node})
 	rt.State.Failures = failures.NewStore()
 	reqs := prepareRequirements("git status", ModeExec, Intent{})
-	scope := placement.ObservationScopeForRequirements("studio", reqs, "")
+	scope := placement.ObservationScopeForRequirements("studio", reqs)
 	rt.State.Failures.Record(models.FailureTimeout, models.FailureScope{
 		Node:     "studio",
 		Workload: reqs.Workload.Class,

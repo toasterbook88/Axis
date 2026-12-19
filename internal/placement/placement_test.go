@@ -1691,7 +1691,7 @@ func TestFilter_NilStateSkipsFailureCheck(t *testing.T) {
 
 func freshInferenceObs(node string, reqs models.TaskRequirements, peakRAMMB int64) models.ExecutionObservation {
 	return models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements(node, reqs, ""),
+		Scope:         ObservationScopeForRequirements(node, reqs),
 		ObservedAt:    time.Now().UTC(),
 		SampleCount:   3,
 		LastSuccess:   true,
@@ -1760,7 +1760,7 @@ func TestFilterPassesNodeWhenEmpiricalPeakRAMIsZero(t *testing.T) {
 	}
 	st := &state.ClusterState{Observations: map[string]models.ExecutionObservation{}}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements("node", reqs, ""),
+		Scope:         ObservationScopeForRequirements("node", reqs),
 		ObservedAt:    time.Now().UTC(),
 		SampleCount:   1,
 		LastSuccess:   true,
@@ -1784,7 +1784,7 @@ func TestFilterIgnoresStaleEmpiricalPeakRAMObservation(t *testing.T) {
 	}
 	st := &state.ClusterState{Observations: map[string]models.ExecutionObservation{}}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements("node", reqs, ""),
+		Scope:         ObservationScopeForRequirements("node", reqs),
 		ObservedAt:    time.Now().UTC().Add(-(state.ObservationStaleAfter + time.Hour)),
 		SampleCount:   1,
 		LastSuccess:   true,

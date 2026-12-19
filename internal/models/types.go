@@ -738,6 +738,11 @@ type ExecutionObservation struct {
 	SampleCount int              `json:"sample_count" yaml:"sample_count"`
 	LastSuccess bool             `json:"last_success" yaml:"last_success"`
 	WallTimeMS  int64            `json:"wall_time_ms" yaml:"wall_time_ms"`
+	// LastWallTimeMS is the wall time of the latest guarded run, successful or
+	// not. WallTimeMS averages every run, failures included, so it is not a
+	// completion time. Zero means the latest sample was not a guarded run
+	// (axis model start) or predates this field.
+	LastWallTimeMS int64 `json:"last_wall_time_ms,omitempty" yaml:"last_wall_time_ms,omitempty"`
 	// ObservedRSSMB and ObservedVRAMMB are what the producer measured, in MB.
 	// A guarded task run records the process max RSS (rusage) and the highest
 	// VRAM attributed to its process tree by nvidia-smi per-process accounting;

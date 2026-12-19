@@ -20,14 +20,14 @@ func TestRankCandidatesPrefersFreshEmpiricalObservationWhenAllocatableTied(t *te
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("alpha", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("alpha", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 1,
 		LastSuccess: true,
 		WallTimeMS:  6000,
 	})
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("beta", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("beta", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 1,
 		LastSuccess: true,
@@ -51,7 +51,7 @@ func TestRankCandidatesIgnoresStaleObservations(t *testing.T) {
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("beta", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("beta", reqs),
 		ObservedAt:  time.Now().UTC().Add(-(state.ObservationStaleAfter + time.Minute)),
 		SampleCount: 1,
 		LastSuccess: true,
@@ -114,7 +114,7 @@ func TestSelectBestNodeReasoningMentionsEmpiricalAndResidentModelSignals(t *test
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("alpha", reqs, "ollama"),
+		Scope:       ObservationScopeForRequirements("alpha", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 2,
 		LastSuccess: true,

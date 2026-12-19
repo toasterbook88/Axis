@@ -99,6 +99,7 @@ func mergeObservation(existing, next models.ExecutionObservation) models.Executi
 	merged := existing
 	merged.ObservedAt = next.ObservedAt
 	merged.LastSuccess = next.LastSuccess
+	merged.LastWallTimeMS = next.LastWallTimeMS
 	merged.SampleCount = existing.SampleCount + next.SampleCount
 	merged.WallTimeMS = weightedAverage(existing.WallTimeMS, existing.SampleCount, next.WallTimeMS, next.SampleCount)
 	if next.ObservedRSSMB > merged.ObservedRSSMB {

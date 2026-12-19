@@ -267,6 +267,7 @@ Areas where the live repo has moved past the older docs/specs:
 - Facts and placement now carry additive unified-memory and runtime-pressure metadata instead of relying only on coarse free-RAM pressure guesses
 - Live and cached snapshot-bearing surfaces now expose the same typed discovery-freshness contract instead of relying only on free-form warnings
 - Placement now consumes fresh exact-scope empirical history and truth-backed resident-model locality as additive preferences instead of relying only on static heuristics
+- Guarded runs are recorded under the scope placement looks up for the same description, so multi-tool classes such as `go-build` now reach the empirical tie-break and the observed-RSS exclusion under the default objective too; the completion time `fastest` uses is the last guarded run of the same workload class, not an average
 - Empirical observation scopes are now keyed per model name so different models on the same node do not contaminate each other's observed RSS history
 - Placement hard-filters nodes before ranking when a fresh empirical `ObservedRSSMB` observation exceeds the node's current allocatable RAM, making the empirical arc load-bearing rather than advisory
 - Resident-model facts now include llama-server and MLX in addition to Ollama, making the resident-model view multiruntime
@@ -299,7 +300,7 @@ In practical terms:
   cluster reservation-share stddev (`reservation_skew`); `headroom` ranks by
   allocatable RAM remaining after placement (`post_placement_ram`); `fastest` ranks by
   fresh successful exact-scope wall time (`predicted_completion_time`) and degrades
-  the whole set to `capacity`, stating why, when any feasible node lacks one; default
+  the whole set to `capacity`, stating why, when any feasible node lacks one or the workload is unclassified; default
   remains `capacity` (`allocatable_ram`); spread deliberately ignores locality, model
   warmth and pressure ranking; `/v2/batch/place` reserves each placement before the next
 - placement should use those soft claims to spread memory pressure across the

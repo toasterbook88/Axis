@@ -13,7 +13,7 @@ import (
 
 func TestTextPrintersShowFastestDegradation(t *testing.T) {
 	const task = "analyze a git repo"
-	const clause = "degraded_to=capacity (missing fresh successful exact-scope observation for beta)"
+	const clause = "degraded_to=capacity (missing fresh successful completion time for beta)"
 	reqs := placement.InferRequirements(task)
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{
 		nodeComplete("alpha", 4096, "low", "git"),
@@ -31,9 +31,10 @@ func TestTextPrintersShowFastestDegradation(t *testing.T) {
 			st := &state.ClusterState{Nodes: map[string]state.NodeState{}}
 			for _, node := range tc.timed {
 				st.RecordObservation(models.ExecutionObservation{
-					Scope:       placement.ObservationScopeForRequirements(node, reqs, ""),
-					LastSuccess: true,
-					WallTimeMS:  100,
+					Scope:          placement.ObservationScopeForRequirements(node, reqs),
+					LastSuccess:    true,
+					WallTimeMS:     100,
+					LastWallTimeMS: 100,
 				})
 			}
 			restore := stubPlacementState(t, st, nil)
