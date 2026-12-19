@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,16 +360,29 @@ func TestForcedCompactionSkipsLoneSummary(t *testing.T) {
 
 // With a fixed part above 70% of a small budget, compaction does not run
 // every round: its own earlier summary does not count as freeable.
+//
+// The full-scope schemas fix 7,513 tokens (measured 2026-12-18, after
+// axis_place gained os, arch, and headroom). A 9,000-token budget has a
+// usable 7,875, and the protected tail stays 64 tokens over that even with
+// every summarizable message dropped, so compaction never runs. 9,400 tokens
+// has a usable 8,225: the fixed part is still over 70%, dropping those
+// messages can fit, and the 10% guard is 823 tokens. The 3,400-character
+// summary is about 860 tokens, so counting it would pass that guard and
+// compact again. Twenty rounds do not free that much after the one summary.
 func TestNoCompactionThrashAtSmallBudget(t *testing.T) {
 	var out bytes.Buffer
-	b := &budgetBackend{summary: strings.Repeat("s", 3000)}
-	a := newRoundAgent(t, 9000, AutonomyFull, b, &out)
+	b := &budgetBackend{summary: strings.Repeat("s", 3400)}
+	a := newRoundAgent(t, 9400, AutonomyFull, b, &out)
+	_, u := a.limitsOf(curBudget(a))
+	summaryTokens := (len(compactedSummaryPrefix) + len(b.summary)) / 4
+	if summaryTokens < int(math.Ceil(compactionGuard*float64(u))) {
+		t.Fatalf("summary is %d tokens, under the %d-token guard; counting it would not compact again", summaryTokens, int(math.Ceil(compactionGuard*float64(u))))
+	}
+	req := a.buildRequest("go", nil)
+	if fixed := fixedTokens(req, nil, 1); fixed < int(math.Ceil(compactionThreshold*float64(u))) {
+		t.Fatalf("fixed part is %d tokens, under 70%% of usable %d", fixed, u)
+	}
 	a.conv.Append(chat.Message{Role: chat.RoleUser, Content: "go"})
-	// The fixed part (about 7,310 tokens with the deferred-tool bridge and
-	// terminal tools) is over 70% of U (7,875), so the
-	// trigger is true every round. Compaction first runs at round 17, once
-	// enough is freeable; its 750-token summary alone passes the 10% guard,
-	// so counting it would compact again on every later round.
 	for range 20 {
 		addRound(a, "t", 400)
 		if _, err := a.sendRound(context.Background(), b, curBudget(a), "go", nil); err != nil {
