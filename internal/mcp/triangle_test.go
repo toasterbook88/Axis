@@ -121,6 +121,155 @@ func TestLeaseRequestRejectsLossyDefaults(t *testing.T) {
 	}
 }
 
+func stubLeaseSnapshot(t *testing.T, calls *int) func() {
+	t.Helper()
+	return stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		*calls++
+		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
+			{Name: "fixture", Status: models.StatusComplete, CollectedAt: time.Now(), Resources: &models.Resources{RAMTotalMB: 8192}},
+		}}, "cache", nil
+	})
+}
+
+// Decode the arguments as the server does, so each number keeps its spelling.
+func leaseRequestJSON(t *testing.T, fields string) mcpproto.CallToolRequest {
+	t.Helper()
+	var req mcpproto.CallToolRequest
+	raw := fmt.Sprintf(`{"method":"tools/call","params":{"name":"triangle_request_lease","arguments":{"node":"fixture","owner_exec_id":"exec","owner_surface":"test","ram_mb":64%s}}}`, fields)
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func TestLeaseDurationAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		want        time.Duration
+	}{
+		{"maximum", `,"duration_seconds":86400`, 24 * time.Hour},
+		{"zero", `,"duration_seconds":0`, 2 * time.Minute},
+		{"omitted", "", 2 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			var calls int
+			defer stubLeaseSnapshot(t, &calls)()
+			res, err := triangleRequestLeaseTool(t.Context(), leaseRequestJSON(t, tc.field), true, "stub")
+			if err != nil || res.IsError {
+				t.Fatalf("request refused: %v, %v", res, err)
+			}
+			rows, err := reservation.ReadDiskEntries()
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("stored leases: %v, %v", rows, err)
+			}
+			if got := rows[0].ExpiresAt.Sub(rows[0].CreatedAt); got != tc.want {
+				t.Fatalf("stored duration %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLeaseDurationRefused(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var calls int
+	defer stubLeaseSnapshot(t, &calls)()
+	seed := toolRequest(map[string]any{"node": "fixture", "owner_exec_id": "seed", "owner_surface": "test", "ram_mb": 64})
+	if res, err := triangleRequestLeaseTool(t.Context(), seed, true, "stub"); err != nil || res.IsError {
+		t.Fatalf("seed refused: %v, %v", res, err)
+	}
+	before, err := os.ReadFile(reservation.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = 0
+	const outOfRange = "duration_seconds must be between 0 and 86400"
+	const undecodable = "invalid lease field: duration_seconds"
+	for _, tc := range []struct{ value, want string }{
+		{"86401", outOfRange},
+		{"9223372037", outOfRange},
+		{"-1", outOfRange},
+		{"9223372036854775810", undecodable},
+		{"null", undecodable},
+		{"1.25", undecodable},
+		{`"60"`, undecodable},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			req := leaseRequestJSON(t, `,"id":"refused","duration_seconds":`+tc.value)
+			// The live path has no config here, so observing first would
+			// return a discovery error instead.
+			for _, useCache := range []bool{true, false} {
+				res, err := triangleRequestLeaseTool(t.Context(), req, useCache, "stub")
+				if err != nil || !res.IsError || toolResultText(t, res) != tc.want {
+					t.Fatalf("cache %v: got %v, %v, want %q", useCache, res, err, tc.want)
+				}
+			}
+			if after, err := os.ReadFile(reservation.Path()); err != nil || string(after) != string(before) {
+				t.Fatalf("refusal changed the ledger: %v", err)
+			}
+			if calls != 0 {
+				t.Fatalf("refusal ran discovery %d times", calls)
+			}
+		})
+	}
+}
+
+func TestLeaseHeartbeatKeepsExpiry(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var calls int
+	defer stubLeaseSnapshot(t, &calls)()
+	req := toolRequest(map[string]any{"node": "fixture", "id": "lease", "owner_exec_id": "exec", "owner_surface": "test", "ram_mb": 64, "duration_seconds": 60})
+	if res, err := triangleRequestLeaseTool(t.Context(), req, true, "stub"); err != nil || res.IsError {
+		t.Fatalf("request refused: %v, %v", res, err)
+	}
+	before, err := reservation.ReadDiskEntries()
+	if err != nil || len(before) != 1 {
+		t.Fatalf("stored leases: %v, %v", before, err)
+	}
+	if res, err := triangleHeartbeatLeaseTool(t.Context(), toolRequest(map[string]any{"id": "lease"})); err != nil || res.IsError {
+		t.Fatalf("heartbeat refused: %v, %v", res, err)
+	}
+	after, err := reservation.ReadDiskEntries()
+	if err != nil || len(after) != 1 {
+		t.Fatalf("stored leases: %v, %v", after, err)
+	}
+	if !after[0].LastHeartbeat.After(before[0].LastHeartbeat) {
+		t.Fatal("heartbeat did not refresh liveness")
+	}
+	if !after[0].ExpiresAt.Equal(before[0].ExpiresAt) {
+		t.Fatalf("heartbeat moved expiry from %v to %v", before[0].ExpiresAt, after[0].ExpiresAt)
+	}
+}
+
+func TestLeaseToolSchema(t *testing.T) {
+	tools := NewServer(true, "stub", nil).ListTools()
+	data, err := json.Marshal(tools["triangle_request_lease"].Tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tool struct {
+		InputSchema struct {
+			Properties map[string]struct {
+				Description      string
+				Minimum, Maximum *int64
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &tool); err != nil {
+		t.Fatal(err)
+	}
+	duration := tool.InputSchema.Properties["duration_seconds"]
+	if duration.Minimum == nil || *duration.Minimum != 0 || duration.Maximum == nil || *duration.Maximum != 86400 {
+		t.Errorf("duration_seconds bounds: %s", data)
+	}
+	if want := "Optional lease duration in seconds, 0–86400 (24 h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease with a fresh id for longer work."; duration.Description != want {
+		t.Errorf("duration_seconds description %q, want %q", duration.Description, want)
+	}
+	if got, want := tools["triangle_heartbeat_lease"].Tool.Description, "Refresh liveness for an active lease. Does not extend its expiry. Loads the ledger without reclaiming stale or expired siblings."; got != want {
+		t.Errorf("heartbeat description %q, want %q", got, want)
+	}
+}
+
 func TestLeaseVRAMJSONNumber(t *testing.T) {
 	defer stubCachedSnapshotFetcher(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) {
 		return &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{
@@ -272,7 +421,7 @@ func TestTriangleTools(t *testing.T) {
 }
 
 // Heartbeat must not reclaim unrelated stale siblings: destructiveHint=false
-// means TTL refresh only, so LoadReadOnly precedes Heartbeat.
+// means liveness refresh only, so LoadReadOnly precedes Heartbeat.
 func TestTriangleHeartbeatLease_DoesNotReclaimStaleSibling(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -15,6 +15,8 @@ import (
 	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
+const maxLeaseSeconds = int64(reservation.MaxLeaseTTL / time.Second)
+
 func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr string) {
 	s.AddTool(
 		mcpproto.NewTool(
@@ -51,7 +53,9 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 			),
 			mcpproto.WithInteger(
 				"duration_seconds",
-				mcpproto.Description("Optional lease duration in seconds (computed from now if specified)"),
+				mcpproto.Min(0),
+				mcpproto.Max(maxLeaseSeconds),
+				mcpproto.Description(fmt.Sprintf("Optional lease duration in seconds, 0–%d (%d h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease with a fresh id for longer work.", maxLeaseSeconds, reservation.MaxLeaseTTL/time.Hour)),
 			),
 			mcpproto.WithString(
 				"description",
@@ -82,7 +86,7 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 	s.AddTool(
 		mcpproto.NewTool(
 			"triangle_heartbeat_lease",
-			mcpproto.WithDescription("Send a heartbeat for an active resource lease (extends TTL only; loads the ledger without reclaiming stale/expired siblings)."),
+			mcpproto.WithDescription("Refresh liveness for an active lease. Does not extend its expiry. Loads the ledger without reclaiming stale or expired siblings."),
 			mcpproto.WithDestructiveHintAnnotation(false),
 			mcpproto.WithString(
 				"id",
@@ -132,8 +136,8 @@ func triangleRequestLeaseTool(ctx context.Context, req mcpproto.CallToolRequest,
 	if ramMB <= 0 {
 		return mcpproto.NewToolResultError("ram_mb must be a positive integer"), nil
 	}
-	if durationSeconds < 0 || durationSeconds > int64((1<<63-1)/time.Second) {
-		return mcpproto.NewToolResultError("invalid lease duration"), nil
+	if durationSeconds < 0 || durationSeconds > maxLeaseSeconds {
+		return mcpproto.NewToolResultError(fmt.Sprintf("duration_seconds must be between 0 and %d", maxLeaseSeconds)), nil
 	}
 	if durationSeconds == 0 {
 		durationSeconds = 120 // Default to 2 minutes
@@ -221,7 +225,7 @@ func triangleHeartbeatLeaseTool(ctx context.Context, req mcpproto.CallToolReques
 	defer ledger.UnlockFile()
 
 	// LoadReadOnly: do not reclaim unrelated stale/expired entries before the
-	// heartbeat write. Matches destructiveHint=false (TTL refresh only).
+	// heartbeat write. Matches destructiveHint=false (liveness refresh only).
 	if err := ledger.LoadReadOnly(); err != nil {
 		return mcpproto.NewToolResultError(fmt.Sprintf("failed to load ledger: %v", err)), nil
 	}

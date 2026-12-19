@@ -28,7 +28,7 @@ func (r LeaseTerms) valid() bool {
 	return r.ID != "" && strings.TrimSpace(r.ID) == r.ID && utf8.ValidString(r.ID) &&
 		!strings.ContainsRune(r.ID, '\uFFFD') && r.Node != "" && strings.TrimSpace(r.Node) == r.Node &&
 		utf8.ValidString(r.Node) && utf8.ValidString(r.Description) && r.RAMMB > 0 &&
-		r.VRAMMB == 0 && r.TTLSeconds >= 0 && r.TTLSeconds <= 86400
+		r.VRAMMB == 0 && r.TTLSeconds >= 0 && r.TTLSeconds <= int64(reservation.MaxLeaseTTL/time.Second)
 }
 
 type leaseIntent struct {
