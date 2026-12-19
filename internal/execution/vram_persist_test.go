@@ -57,7 +57,7 @@ func TestRunGuardedPersistsObservedVRAM(t *testing.T) {
 			}
 			rt := testGuardedRuntime(t, []models.NodeFacts{node})
 			reqs := prepareRequirements("git status", ModeExec, Intent{})
-			scope := placement.ObservationScopeForRequirements("studio", reqs, "")
+			scope := placement.ObservationScopeForRequirements("studio", reqs)
 
 			defer stubLocalShells(512, tc.runErr)()
 			defer stubTaskVRAMSampler(2048)()

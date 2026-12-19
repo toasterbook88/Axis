@@ -37,7 +37,7 @@ func TestRecordExecutionOutcomeReloadsVRAM(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := placement.ObservationScopeForRequirements(resp.Node, reqs, resp.Tool)
+			scope := placement.ObservationScopeForRequirements(resp.Node, reqs)
 			for name, got := range map[string]*state.ClusterState{"memory": st, "disk": loaded} {
 				if len(got.TaskHistory) != 1 || got.TaskHistory[0].ObservedVRAMMB != 2048 {
 					t.Errorf("%s task history = %+v, want one entry with 2048 MiB", name, got.TaskHistory)

@@ -544,6 +544,13 @@ type TaskRequirements struct {
 	// This is a placement-request preference carried with requirements through
 	// the existing pipeline; it is not a property of the task workload itself.
 	Objective PlacementObjective `json:"objective,omitempty" yaml:"objective,omitempty"`
+
+	// ObservationScope is the execution-history scope inferred from
+	// Description, without a node. Placement inference sets it once, so tools
+	// or backends a caller adds later, or a script's own tool list, constrain
+	// the node without changing which history belongs to the task. Nil derives
+	// the scope from the fields above. Shared by copies; do not modify.
+	ObservationScope *ObservationScope `json:"-" yaml:"-"`
 }
 
 // SatisfiesRequiredLabels reports whether node labels satisfy the
@@ -583,6 +590,7 @@ const (
 	PlacementObjectiveCapacity PlacementObjective = "capacity"
 	PlacementObjectiveSpread   PlacementObjective = "spread"
 	PlacementObjectiveHeadroom PlacementObjective = "headroom"
+	PlacementObjectiveFastest  PlacementObjective = "fastest"
 )
 
 type ObjectiveSource string
@@ -612,6 +620,7 @@ const (
 	RankingCriterionGPU                     RankingCriterion = "gpu"
 	RankingCriterionResidualHeadroom        RankingCriterion = "residual_headroom"
 	RankingCriterionPostPlacementRAM        RankingCriterion = "post_placement_ram"
+	RankingCriterionPredictedCompletionTime RankingCriterion = "predicted_completion_time"
 	RankingCriterionTurboQuant              RankingCriterion = "turboquant"
 	RankingCriterionUnifiedMemory           RankingCriterion = "unified_memory"
 	RankingCriterionPressure                RankingCriterion = "pressure"
@@ -644,6 +653,12 @@ type PlacementRanking struct {
 	Metric     RankingMetric      `json:"metric" yaml:"metric"`
 	DecisiveBy RankingCriterion   `json:"decisive_by" yaml:"decisive_by"`
 	TieBreak   *RankingTieBreak   `json:"tie_break,omitempty" yaml:"tie_break,omitempty"`
+
+	// DegradedTo and Degradation are set only when Objective could not be
+	// ranked: DegradedTo names the objective that ordered the candidates
+	// instead, and Degradation says why.
+	DegradedTo  PlacementObjective `json:"degraded_to,omitempty" yaml:"degraded_to,omitempty"`
+	Degradation string             `json:"degradation,omitempty" yaml:"degradation,omitempty"`
 }
 
 // PlacementDecision is the output of the placement engine.
@@ -730,6 +745,11 @@ type ExecutionObservation struct {
 	SampleCount int              `json:"sample_count" yaml:"sample_count"`
 	LastSuccess bool             `json:"last_success" yaml:"last_success"`
 	WallTimeMS  int64            `json:"wall_time_ms" yaml:"wall_time_ms"`
+	// LastWallTimeMS is the wall time of the latest guarded run, successful or
+	// not. WallTimeMS averages every run, failures included, so it is not a
+	// completion time. Zero means the latest sample was not a guarded run
+	// (axis model start) or predates this field.
+	LastWallTimeMS int64 `json:"last_wall_time_ms,omitempty" yaml:"last_wall_time_ms,omitempty"`
 	// ObservedRSSMB and ObservedVRAMMB are what the producer measured, in MB.
 	// A guarded task run records the process max RSS (rusage) and the highest
 	// VRAM attributed to its process tree by nvidia-smi per-process accounting;

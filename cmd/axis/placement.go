@@ -113,7 +113,7 @@ func newPlacementExplainCommand(use, short string) *cobra.Command {
 	cmd.Flags().BoolVar(&cachedOnly, "cached-only", false, "Require a fresh daemon publication; fail instead of falling back to a live sweep")
 	cmd.Flags().BoolVar(&live, "live", false, "Perform a live cluster discovery sweep instead of reading the daemon publication")
 	cmd.Flags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
-	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, or headroom")
+	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, headroom, or fastest")
 	cmd.Flags().StringVar(&osName, "os", "", "Required operating system, such as linux or darwin. Empty does not filter")
 	cmd.Flags().StringVar(&archName, "arch", "", "Required architecture. amd64 matches x86_64, and arm64 matches aarch64. Empty does not filter")
 	return cmd
@@ -208,8 +208,12 @@ func printPlacementExplanationText(destination io.Writer, explanation models.Pla
 		fmt.Fprintf(out, "\n%s\n", ui.Bold("Advisory Placement"))
 		if explanation.Decision.Ranking != nil {
 			ranking := explanation.Decision.Ranking
-			fmt.Fprintf(out, "%s objective=%s (%s); metric provenance=%s; decisive=%s\n",
+			fmt.Fprintf(out, "%s objective=%s (%s); metric provenance=%s; decisive=%s",
 				ui.Dim("Ranked by"), ranking.Objective, ranking.Source, ranking.Metric.Provenance, ranking.DecisiveBy)
+			if ranking.DegradedTo != "" {
+				fmt.Fprintf(out, "; degraded_to=%s (%s)", ranking.DegradedTo, ranking.Degradation)
+			}
+			fmt.Fprintln(out)
 		} else {
 			fmt.Fprintf(out, "%s unavailable\n", ui.Dim("Ranking"))
 		}

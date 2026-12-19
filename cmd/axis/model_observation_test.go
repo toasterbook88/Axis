@@ -65,7 +65,7 @@ func TestLlamaServerStartRecordsPeakAndContext(t *testing.T) {
 		t.Fatalf("warnings = %v", receipt.Warnings)
 	}
 	obs := loadedLlamaObservation(t, "storage", "a.gguf")
-	if obs.ObservedRSSMB != 40 || obs.ObservedVRAMMB != 7 || !obs.LastSuccess || obs.WallTimeMS < 1 {
+	if obs.ObservedRSSMB != 40 || obs.ObservedVRAMMB != 7 || !obs.LastSuccess || obs.WallTimeMS < 1 || obs.LastWallTimeMS != 0 {
 		t.Fatalf("observation = %+v", obs)
 	}
 	if obs.Scope.Backend != "llama.cpp" || obs.Scope.Tool != "llama-server" || obs.Scope.Workload != models.ClassLlamaServer {

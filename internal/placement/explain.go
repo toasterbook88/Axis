@@ -131,14 +131,18 @@ func evaluateCandidate(reqs models.TaskRequirements, n models.NodeFacts, st *sta
 }
 
 func empiricalObservedRAMExclusionReason(n models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState, nodeAllocatableMB int64, modelName string) (string, bool) {
-	tool := inferredToolForObservation(reqs, "")
-	obs, ok := freshObservationForScope(models.ObservationScope{
-		Node:      strings.TrimSpace(n.Name),
+	tool := inferredToolForObservation(reqs)
+	scope := models.ObservationScope{
 		Workload:  reqs.Workload.Class,
 		Backend:   observationBackend(reqs, tool),
 		Tool:      tool,
 		ModelName: modelName,
-	}, st)
+	}
+	if reqs.ObservationScope != nil {
+		scope = *reqs.ObservationScope
+	}
+	scope.Node = strings.TrimSpace(n.Name)
+	obs, ok := freshObservationForScope(scope, st)
 	if !ok || obs.ObservedRSSMB <= 0 || nodeAllocatableMB >= obs.ObservedRSSMB {
 		return "", false
 	}
@@ -185,7 +189,7 @@ func matchedRequiredTools(n models.NodeFacts, requiredTools []string) []string {
 	return matched
 }
 
-func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState, clusterReserved int64, eligible []models.NodeFacts) models.PlacementCandidateExplanation {
+func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState, clusterReserved int64, metric models.RankingMetric) models.PlacementCandidateExplanation {
 	reasoning := make([]string, 0, 4)
 
 	if reason := empiricalReason(empiricalObservation(n, reqs, st)); reason != "" {
@@ -290,9 +294,6 @@ func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, 
 		headroom = adjusted - minNeeded
 	}
 
-	obj, _ := ResolveObjective(reqs)
-	metric := ObjectiveMetric(obj, n, eligible, reqs)
-
 	return models.PlacementCandidateExplanation{
 		Node:       n.Name,
 		FitScore:   ComputeTaskFitScore(n, models.IsLocalNode(n), st, reqs), // diagnostic only
@@ -318,15 +319,15 @@ func ExplainPlacement(reqs models.TaskRequirements, nodes []models.NodeFacts, st
 		})
 	}
 
-	ranked := RankCandidates(eligibleNodes, reqs, st)
+	ranked, metrics := RankCandidatesWithMetrics(eligibleNodes, reqs, st)
 	// Canonical pressure population: the eligible (ranked) candidates. This is
 	// the same subset buildRankKeys sees, so explanation headroom matches
 	// ranking headroom for the same node — ineligible nodes' reservations must
 	// not inflate the explanation's cluster total relative to the ranking.
 	clusterReserved := totalReservedFromNodes(ranked)
 	eligible := make([]models.PlacementCandidateExplanation, 0, len(ranked))
-	for _, node := range ranked {
-		eligible = append(eligible, explainEligibleCandidate(node, reqs, st, clusterReserved, ranked))
+	for i, node := range ranked {
+		eligible = append(eligible, explainEligibleCandidate(node, reqs, st, clusterReserved, metrics[i]))
 	}
 
 	return models.PlacementExplanation{

@@ -1691,7 +1691,7 @@ func TestFilter_NilStateSkipsFailureCheck(t *testing.T) {
 
 func freshInferenceObs(node string, reqs models.TaskRequirements, peakRAMMB int64) models.ExecutionObservation {
 	return models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements(node, reqs, ""),
+		Scope:         ObservationScopeForRequirements(node, reqs),
 		ObservedAt:    time.Now().UTC(),
 		SampleCount:   3,
 		LastSuccess:   true,
@@ -1760,7 +1760,7 @@ func TestFilterPassesNodeWhenEmpiricalPeakRAMIsZero(t *testing.T) {
 	}
 	st := &state.ClusterState{Observations: map[string]models.ExecutionObservation{}}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements("node", reqs, ""),
+		Scope:         ObservationScopeForRequirements("node", reqs),
 		ObservedAt:    time.Now().UTC(),
 		SampleCount:   1,
 		LastSuccess:   true,
@@ -1784,7 +1784,7 @@ func TestFilterIgnoresStaleEmpiricalPeakRAMObservation(t *testing.T) {
 	}
 	st := &state.ClusterState{Observations: map[string]models.ExecutionObservation{}}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:         ObservationScopeForRequirements("node", reqs, ""),
+		Scope:         ObservationScopeForRequirements("node", reqs),
 		ObservedAt:    time.Now().UTC().Add(-(state.ObservationStaleAfter + time.Hour)),
 		SampleCount:   1,
 		LastSuccess:   true,
@@ -2128,7 +2128,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 			// Property 1: total preorder via compareRankKeys + name fallback.
 			// For every pair (i,j) in ranked order, the comparator must not
 			// prefer j over i (i.e. the sort is consistent with the comparator).
-			steps := rankComparisonSteps(r)
+			steps := rankComparisonSteps(r, keys)
 			rankedKeys := keys // already aligned with ranked by rankCandidatesWithKeys
 			for i := range rankedKeys {
 				for j := i + 1; j < len(rankedKeys); j++ {
@@ -2166,7 +2166,7 @@ func TestRankingStepsAreSingleSourceOfTruth(t *testing.T) {
 			if len(ranked) < 2 {
 				continue
 			}
-			gotCriterion, gotTie := decisiveComparison(ranked[0], ranked[1], rankedKeys[0], rankedKeys[1], r)
+			gotCriterion, gotTie := decisiveComparison(ranked[0], ranked[1], rankedKeys, r)
 			wantCriterion := models.RankingCriterionNodeName
 			wantTieBreak := &models.RankingTieBreak{
 				Criterion:   models.RankingCriterionNodeName,

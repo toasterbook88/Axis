@@ -67,13 +67,17 @@ func printExecutionRanking(w io.Writer, ranking *models.PlacementRanking) {
 		fmt.Fprintln(w, "  Ranking: unavailable")
 		return
 	}
-	fmt.Fprintf(w, "  Ranking: objective=%s (%s), %s=%s, provenance=%s, decisive=%s\n",
+	fmt.Fprintf(w, "  Ranking: objective=%s (%s), %s=%s, provenance=%s, decisive=%s",
 		ranking.Objective,
 		ranking.Source,
 		ranking.Metric.Name,
 		placement.FormatRankingMetricValue(ranking.Metric),
 		ranking.Metric.Provenance,
 		ranking.DecisiveBy)
+	if ranking.DegradedTo != "" {
+		fmt.Fprintf(w, ", degraded_to=%s (%s)", ranking.DegradedTo, ranking.Degradation)
+	}
+	fmt.Fprintln(w)
 	if tie := ranking.TieBreak; tie != nil {
 		fmt.Fprintf(w, "  Tie-break: %s (%s vs %s)\n", tie.Criterion, tie.WinnerValue, tie.RunnerValue)
 	}
@@ -261,7 +265,7 @@ func taskPlaceCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&live, "live", false, "Perform a live cluster discovery sweep instead of reading the daemon publication")
 	cmd.Flags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
 	cmd.Flags().StringArrayVar(&requireLabels, "require-label", nil, "required node label k=v (repeatable; ALL must match — conjunction)")
-	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, or headroom")
+	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, headroom, or fastest")
 	cmd.Flags().StringVar(&osName, "os", "", "Required operating system, such as linux or darwin. Empty does not filter")
 	cmd.Flags().StringVar(&archName, "arch", "", "Required architecture. amd64 matches x86_64, and arm64 matches aarch64. Empty does not filter")
 	return cmd

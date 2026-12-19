@@ -34,10 +34,7 @@ func observationBackend(reqs models.TaskRequirements, tool string) string {
 	}
 }
 
-func inferredToolForObservation(reqs models.TaskRequirements, selectedTool string) string {
-	if strings.TrimSpace(selectedTool) != "" {
-		return strings.TrimSpace(selectedTool)
-	}
+func inferredToolForObservation(reqs models.TaskRequirements) string {
 	if len(reqs.RequiredTools) == 1 {
 		return strings.TrimSpace(reqs.RequiredTools[0])
 	}
@@ -61,8 +58,16 @@ func inferredToolForObservation(reqs models.TaskRequirements, selectedTool strin
 // for inference-related workload classes. Non-inference workloads leave ModelName
 // empty — preserving backward compatibility and avoiding false positives from
 // flags like -m in git commit messages.
-func ObservationScopeForRequirements(node string, reqs models.TaskRequirements, selectedTool string) models.ObservationScope {
-	tool := inferredToolForObservation(reqs, selectedTool)
+//
+// Requirements from InferRequirements carry their scope, and only the node is
+// added to it.
+func ObservationScopeForRequirements(node string, reqs models.TaskRequirements) models.ObservationScope {
+	if reqs.ObservationScope != nil {
+		scope := *reqs.ObservationScope
+		scope.Node = strings.TrimSpace(node)
+		return scope
+	}
+	tool := inferredToolForObservation(reqs)
 	return models.ObservationScope{
 		Node:      strings.TrimSpace(node),
 		Workload:  reqs.Workload.Class,
@@ -89,7 +94,7 @@ func freshObservation(n models.NodeFacts, reqs models.TaskRequirements, st *stat
 	if st == nil {
 		return nil, false
 	}
-	obs, ok := st.Observation(ObservationScopeForRequirements(n.Name, reqs, ""))
+	obs, ok := st.Observation(ObservationScopeForRequirements(n.Name, reqs))
 	if !ok || obs == nil || !state.ObservationIsFresh(*obs, time.Now().UTC()) {
 		return nil, false
 	}
@@ -117,6 +122,15 @@ func empiricalObservation(n models.NodeFacts, reqs models.TaskRequirements, st *
 		return nil
 	}
 	return obs
+}
+
+// usableWallTimeMS returns the latest run's wall time when it counts as a
+// completion time (that run succeeded, time recorded), and 0 when it does not.
+func usableWallTimeMS(obs *models.ExecutionObservation) int64 {
+	if obs == nil || !obs.LastSuccess || obs.LastWallTimeMS <= 0 {
+		return 0
+	}
+	return obs.LastWallTimeMS
 }
 
 func compareOptionalLower(a, b int64) int {

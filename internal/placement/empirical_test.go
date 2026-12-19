@@ -20,14 +20,14 @@ func TestRankCandidatesPrefersFreshEmpiricalObservationWhenAllocatableTied(t *te
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("alpha", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("alpha", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 1,
 		LastSuccess: true,
 		WallTimeMS:  6000,
 	})
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("beta", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("beta", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 1,
 		LastSuccess: true,
@@ -51,7 +51,7 @@ func TestRankCandidatesIgnoresStaleObservations(t *testing.T) {
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("beta", reqs, "git"),
+		Scope:       ObservationScopeForRequirements("beta", reqs),
 		ObservedAt:  time.Now().UTC().Add(-(state.ObservationStaleAfter + time.Minute)),
 		SampleCount: 1,
 		LastSuccess: true,
@@ -114,7 +114,7 @@ func TestSelectBestNodeReasoningMentionsEmpiricalAndResidentModelSignals(t *test
 		Observations: map[string]models.ExecutionObservation{},
 	}
 	st.RecordObservation(models.ExecutionObservation{
-		Scope:       ObservationScopeForRequirements("alpha", reqs, "ollama"),
+		Scope:       ObservationScopeForRequirements("alpha", reqs),
 		ObservedAt:  time.Now().UTC(),
 		SampleCount: 2,
 		LastSuccess: true,
@@ -165,5 +165,25 @@ func TestRankCandidatesPrefersLlamaCppBackendResidentModelLocality(t *testing.T)
 	ranked := RankCandidates([]models.NodeFacts{cold, warm}, reqs, nil)
 	if ranked[0].Name != "warm" {
 		t.Fatalf("expected llama.cpp preferred backend to surface resident model locality, got %s", ranked[0].Name)
+	}
+}
+
+// axis_place appends " local" for prefer_local. "ollama run local" would then
+// read as a model name, and the exclusion would look up another scope than the
+// one the run was recorded under.
+func TestObservedRSSExclusionUsesTheInferredScope(t *testing.T) {
+	node := nodeComplete("solo", 30000, "none", "ollama")
+	reqs := InferRequirements("run inference via ollama run")
+	st := &state.ClusterState{}
+	st.RecordObservation(models.ExecutionObservation{
+		Scope: ObservationScopeForRequirements("solo", reqs), LastSuccess: true, ObservedRSSMB: 900000,
+	})
+	for _, suffix := range []string{"", " local"} {
+		changed := reqs
+		changed.Description += suffix
+		reason, blocked := empiricalObservedRAMExclusionReason(node, changed, st, 30000, inferenceModelName(changed))
+		if !blocked {
+			t.Errorf("suffix %q: recorded RSS did not exclude the node (reason %q)", suffix, reason)
+		}
 	}
 }

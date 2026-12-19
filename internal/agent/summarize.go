@@ -7,6 +7,7 @@ import (
 
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/placement"
 )
 
 // summarizeSnapshot returns a comprehensive human-readable summary of cluster state
@@ -142,7 +143,7 @@ func summarizePlacementDecision(dec models.PlacementDecision) string {
 	}
 	var b strings.Builder
 	if dec.Ranking != nil {
-		fmt.Fprintf(&b, "Placement: %s (%s = %.0f%s, provenance: %s", dec.Node, dec.Ranking.Metric.Name, dec.Ranking.Metric.Value, dec.Ranking.Metric.Unit, dec.Ranking.Metric.Provenance)
+		fmt.Fprintf(&b, "Placement: %s (%s = %s, provenance: %s", dec.Node, dec.Ranking.Metric.Name, placement.FormatRankingMetricValue(dec.Ranking.Metric), dec.Ranking.Metric.Provenance)
 	} else {
 		fmt.Fprintf(&b, "Placement: %s (diagnostic suitability: %d/100", dec.Node, dec.FitScore)
 	}
@@ -184,7 +185,7 @@ func summarizePlacementExplanation(exp models.PlacementExplanation) string {
 		if len(runnerUps) > 0 {
 			b.WriteString("\nRunner-up candidates:\n")
 			for _, r := range runnerUps {
-				line := fmt.Sprintf("- %s: %s = %.0f%s (suitability: %d/100", r.Node, r.Metric.Name, r.Metric.Value, r.Metric.Unit, r.FitScore)
+				line := fmt.Sprintf("- %s: %s = %s (suitability: %d/100", r.Node, r.Metric.Name, placement.FormatRankingMetricValue(r.Metric), r.FitScore)
 				if r.IsLocal {
 					line += ", local"
 				}
