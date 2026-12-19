@@ -56,6 +56,7 @@ func evaluateCandidate(reqs models.TaskRequirements, n models.NodeFacts, st *sta
 	if ok, labelReasons := n.SatisfiesRequiredLabels(reqs.RequiredLabels); !ok {
 		eval.ExclusionReasons = append(eval.ExclusionReasons, labelReasons...)
 	}
+	eval.ExclusionReasons = appendPlatformConstraints(eval.ExclusionReasons, reqs, n)
 
 	if blocksForRuntimePressure(reqs, n) {
 		if n.Resources != nil && n.Resources.MemoryPSIFullAvg10 > 70.0 {
@@ -290,10 +291,7 @@ func explainEligibleCandidate(n models.NodeFacts, reqs models.TaskRequirements, 
 	}
 
 	obj, _ := ResolveObjective(reqs)
-	metric := CapacityMetric(n)
-	if obj == models.PlacementObjectiveSpread {
-		metric = SpreadMetric(n, eligible, reqs)
-	}
+	metric := ObjectiveMetric(obj, n, eligible, reqs)
 
 	return models.PlacementCandidateExplanation{
 		Node:       n.Name,

@@ -176,7 +176,15 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 			),
 			mcpproto.WithString(
 				"objective",
-				mcpproto.Description("Placement ranking objective: capacity (default) or spread"),
+				mcpproto.Description("Placement ranking objective: capacity (default), spread, or headroom"),
+			),
+			mcpproto.WithString(
+				"os",
+				mcpproto.Description("Optional operating system the node must match. Empty does not filter."),
+			),
+			mcpproto.WithString(
+				"arch",
+				mcpproto.Description("Optional architecture. amd64 matches x86_64 and arm64 matches aarch64. Empty does not filter."),
 			),
 		),
 		func(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
@@ -216,7 +224,15 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 			),
 			mcpproto.WithString(
 				"objective",
-				mcpproto.Description("Placement ranking objective: capacity (default) or spread"),
+				mcpproto.Description("Placement ranking objective: capacity (default), spread, or headroom"),
+			),
+			mcpproto.WithString(
+				"os",
+				mcpproto.Description("Optional operating system the node must match. Empty does not filter."),
+			),
+			mcpproto.WithString(
+				"arch",
+				mcpproto.Description("Optional architecture. amd64 matches x86_64 and arm64 matches aarch64. Empty does not filter."),
 			),
 		),
 		func(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
@@ -439,8 +455,7 @@ func placementDecisionTool(ctx context.Context, req mcpproto.CallToolRequest, ca
 	}
 
 	snapCopy := placementSnapshot(snap, st)
-	reqs := placement.InferRequirements(desc)
-	reqs.Objective = obj
+	reqs := placement.ApplyExplicitConstraints(placement.InferRequirements(desc), obj, req.GetString("os", ""), req.GetString("arch", ""))
 	decision := placement.SelectBestNode(reqs, snapCopy.Nodes, st)
 	decision.Reasoning = runtimectx.PrependWarningReasoning(decision.Reasoning, snapCopy.Warnings)
 	return mcpproto.NewToolResultJSON(decision)
@@ -502,8 +517,7 @@ func simulateWorkloadPlanTool(ctx context.Context, req mcpproto.CallToolRequest,
 	if objErr != nil {
 		return mcpproto.NewToolResultError(objErr.Error()), nil
 	}
-	reqs := placement.InferRequirements(desc)
-	reqs.Objective = obj
+	reqs := placement.ApplyExplicitConstraints(placement.InferRequirements(desc), obj, req.GetString("os", ""), req.GetString("arch", ""))
 	best := placement.SelectBestNode(reqs, snapCopy.Nodes, st)
 
 	// Build the ranked candidate list under the same ranking metric as
@@ -514,10 +528,7 @@ func simulateWorkloadPlanTool(ctx context.Context, req mcpproto.CallToolRequest,
 	objResolved, _ := placement.ResolveObjective(reqs)
 	explained := make([]map[string]any, 0, len(ranked))
 	for _, n := range ranked {
-		metric := placement.CapacityMetric(n)
-		if objResolved == models.PlacementObjectiveSpread {
-			metric = placement.SpreadMetric(n, ranked, reqs)
-		}
+		metric := placement.ObjectiveMetric(objResolved, n, ranked, reqs)
 		explained = append(explained, map[string]any{
 			"node":           n.Name,
 			"ranking_metric": metric,

@@ -53,7 +53,7 @@ func rankingMetricFor(obj models.PlacementObjective, best models.NodeFacts, rank
 		}
 		return SpreadMetric(best, ranked, reqs)
 	}
-	return CapacityMetric(best)
+	return ObjectiveMetric(obj, best, ranked, reqs)
 }
 
 // FormatRankingMetricValue renders the ranking metric with units. Capacity uses
@@ -221,7 +221,7 @@ func buildSuccessDecision(best models.NodeFacts, ranked []models.NodeFacts, rank
 		} else if obj == models.PlacementObjectiveSpread {
 			ruMetric = SpreadMetric(runnerUp, ranked, reqs)
 		} else {
-			ruMetric = CapacityMetric(runnerUp)
+			ruMetric = ObjectiveMetric(obj, runnerUp, ranked, reqs)
 		}
 		bestShare := clusterReservationShare(best, ranked)
 		runnerShare := clusterReservationShare(runnerUp, ranked)

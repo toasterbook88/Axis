@@ -55,11 +55,36 @@ func isBlockingFailure(class models.FailureClass) bool {
 }
 
 const (
-	RankingMetricAllocRAM        = "allocatable_ram"
-	RankingMetricReservationSkew = "reservation_skew"
-	RankingMetricUnitMB          = "MB"
-	RankingMetricUnitStddev      = "stddev"
+	RankingMetricAllocRAM         = "allocatable_ram"
+	RankingMetricReservationSkew  = "reservation_skew"
+	RankingMetricPostPlacementRAM = "post_placement_ram"
+	RankingMetricUnitMB           = "MB"
+	RankingMetricUnitStddev       = "stddev"
 )
+
+func PostPlacementRAM(n models.NodeFacts, reqs models.TaskRequirements) int64 {
+	return allocatableRAM(n) - ReservationMBForRequirements(reqs)
+}
+
+func PostPlacementMetric(n models.NodeFacts, reqs models.TaskRequirements) models.RankingMetric {
+	return models.RankingMetric{
+		Name:       RankingMetricPostPlacementRAM,
+		Value:      float64(PostPlacementRAM(n, reqs)),
+		Unit:       RankingMetricUnitMB,
+		Provenance: models.MetricProvenanceDerived,
+	}
+}
+
+func ObjectiveMetric(obj models.PlacementObjective, n models.NodeFacts, nodes []models.NodeFacts, reqs models.TaskRequirements) models.RankingMetric {
+	switch obj {
+	case models.PlacementObjectiveSpread:
+		return SpreadMetric(n, nodes, reqs)
+	case models.PlacementObjectiveHeadroom:
+		return PostPlacementMetric(n, reqs)
+	default:
+		return CapacityMetric(n)
+	}
+}
 
 func CapacityMetric(n models.NodeFacts) models.RankingMetric {
 	return models.RankingMetric{
@@ -139,6 +164,8 @@ func ResolveObjective(reqs models.TaskRequirements) (models.PlacementObjective, 
 		return models.PlacementObjectiveCapacity, models.ObjectiveSourceExplicit
 	case models.PlacementObjectiveSpread:
 		return models.PlacementObjectiveSpread, models.ObjectiveSourceExplicit
+	case models.PlacementObjectiveHeadroom:
+		return models.PlacementObjectiveHeadroom, models.ObjectiveSourceExplicit
 	default:
 		return models.PlacementObjectiveCapacity, models.ObjectiveSourceDefault
 	}
@@ -154,8 +181,10 @@ func ParseObjective(raw string) (models.PlacementObjective, error) {
 		return models.PlacementObjectiveCapacity, nil
 	case string(models.PlacementObjectiveSpread):
 		return models.PlacementObjectiveSpread, nil
+	case string(models.PlacementObjectiveHeadroom):
+		return models.PlacementObjectiveHeadroom, nil
 	default:
-		return "", fmt.Errorf("unknown placement objective %q (want capacity or spread)", raw)
+		return "", fmt.Errorf("unknown placement objective %q (want capacity, spread, or headroom)", raw)
 	}
 }
 
@@ -167,6 +196,7 @@ type rankKey struct {
 	preferredBackendRank    int
 	gpuScore                int
 	headroom                int64
+	postPlacementRAM        int64
 	turboQuantRank          int
 	unifiedMemoryRank       int
 	pressureRank            int
@@ -197,6 +227,10 @@ type rankKey struct {
 //  2. Highest allocatable RAM
 //  3. Lowest cluster reservation share
 //  4. Node name ascending (stable tiebreak)
+//
+// Headroom priority order:
+//  1. Highest post-placement residual RAM (allocatable minus this request)
+//  2. Node name ascending (stable tiebreak)
 //
 // FitScore is intentionally not used as a sort key (placement-selection-contract §2).
 func buildRankKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, st *state.ClusterState) []rankKey {
@@ -238,6 +272,7 @@ func buildRankKeys(candidates []models.NodeFacts, reqs models.TaskRequirements, 
 		keys[i] = rankKey{
 			idx:                     i,
 			allocatableRAM:          allocatableRAM(n),
+			postPlacementRAM:        allocatableRAM(n) - requestMB,
 			empirical:               empiricalObservation(n, reqs, st),
 			residentModelRank:       residentModelRank(n, reqs),
 			preferredBackendRank:    preferredBackendRank(n, reqs),
@@ -294,10 +329,24 @@ var spreadHeadlineStep = comparisonStep{
 // affect ordering) when it was not part of the sort.
 func rankComparisonSteps(reqs models.TaskRequirements) []comparisonStep {
 	obj, _ := ResolveObjective(reqs)
-	if obj == models.PlacementObjectiveSpread {
+	switch obj {
+	case models.PlacementObjectiveSpread:
 		return spreadComparisonSteps()
+	case models.PlacementObjectiveHeadroom:
+		return headroomComparisonSteps()
+	default:
+		return capacityComparisonSteps(reqs)
 	}
-	return capacityComparisonSteps(reqs)
+}
+
+func headroomComparisonSteps() []comparisonStep {
+	return []comparisonStep{headroomHeadlineStep}
+}
+
+var headroomHeadlineStep = comparisonStep{
+	criterion: models.RankingCriterionPostPlacementRAM,
+	compare:   func(a, b rankKey) int { return cmpInt64(a.postPlacementRAM, b.postPlacementRAM) },
+	render:    nil,
 }
 
 func spreadComparisonSteps() []comparisonStep {

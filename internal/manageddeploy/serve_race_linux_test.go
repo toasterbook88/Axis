@@ -171,7 +171,7 @@ func TestManagedServeLoopsDoNotCommitConflictingState(t *testing.T) {
 
 func listenTempSocket(t *testing.T, name string) (*net.UnixListener, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
+	path := filepath.Join(protectedTemp(t), name)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)

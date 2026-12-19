@@ -52,6 +52,63 @@ func runBatchPlaceWithState(t *testing.T, snap *models.ClusterSnapshot, st *stat
 	return out.Results
 }
 
+func TestV2BatchPlaceOSOverrideAndWhitespaceObjective(t *testing.T) {
+	linuxNode := batchNode("linux-a", 4000)
+	linuxNode.OS = "linux"
+	darwinNode := batchNode("darwin-b", 9000)
+	darwinNode.OS = "darwin"
+	snap := &models.ClusterSnapshot{Status: models.SnapshotHealthy, Nodes: []models.NodeFacts{darwinNode, linuxNode}}
+
+	kept := runBatchPlace(t, snap, `{"os":"linux","tasks":[{"id":"1","description":"small task","os":" "}]}`)
+	if len(kept) != 1 || !kept[0].Decision.OK || kept[0].Decision.Node != "linux-a" {
+		t.Fatalf("whitespace task os = %#v", kept)
+	}
+	replaced := runBatchPlace(t, snap, `{"os":"linux","tasks":[{"id":"1","description":"small task","os":"darwin"}]}`)
+	if len(replaced) != 1 || !replaced[0].Decision.OK || replaced[0].Decision.Node != "darwin-b" {
+		t.Fatalf("task os override = %#v", replaced)
+	}
+
+	objective := runBatchPlace(t, snap, `{"objective":"headroom","tasks":[{"id":"1","description":"small task","objective":" "}]}`)
+	if len(objective) != 1 || objective[0].Decision.Ranking == nil {
+		t.Fatalf("whitespace objective = %#v", objective)
+	}
+	if objective[0].Decision.Ranking.Objective != models.PlacementObjectiveCapacity || objective[0].Decision.Ranking.Source != models.ObjectiveSourceDefault {
+		t.Fatalf("whitespace task objective kept request objective: %#v", objective[0].Decision.Ranking)
+	}
+}
+
+func TestV2DryRunOSQueryWinsOverJSON(t *testing.T) {
+	linuxNode := batchNode("linux-a", 4000)
+	linuxNode.OS = "linux"
+	darwinNode := batchNode("darwin-b", 9000)
+	darwinNode.OS = "darwin"
+	snap := &models.ClusterSnapshot{Status: models.SnapshotHealthy, Nodes: []models.NodeFacts{darwinNode, linuxNode}}
+
+	prev := loadLiveRuntime
+	loadLiveRuntime = func(context.Context) (*runtimectx.Context, error) {
+		return &runtimectx.Context{State: &state.ClusterState{}}, nil
+	}
+	t.Cleanup(func() { loadLiveRuntime = prev })
+	mux := http.NewServeMux()
+	registerRoutes(mux, &fakeCache{meta: daemon.Metadata{Ready: true}, snap: snap}, "test-token")
+
+	query := httptest.NewRequest(http.MethodPost, "/v2/placement/dry-run?description=task&os=linux", strings.NewReader(`{"os":"darwin"}`))
+	query.Header.Set("Authorization", "Bearer test-token")
+	queryRec := httptest.NewRecorder()
+	mux.ServeHTTP(queryRec, query)
+	if queryRec.Code != http.StatusOK || !strings.Contains(queryRec.Body.String(), `"node":"linux-a"`) {
+		t.Fatalf("query os did not win: %d %s", queryRec.Code, queryRec.Body.String())
+	}
+
+	body := httptest.NewRequest(http.MethodPost, "/v2/placement/dry-run", strings.NewReader(`{"description":"task","os":"darwin"}`))
+	body.Header.Set("Authorization", "Bearer test-token")
+	bodyRec := httptest.NewRecorder()
+	mux.ServeHTTP(bodyRec, body)
+	if bodyRec.Code != http.StatusOK || !strings.Contains(bodyRec.Body.String(), `"node":"darwin-b"`) {
+		t.Fatalf("json os was ignored: %d %s", bodyRec.Code, bodyRec.Body.String())
+	}
+}
+
 func TestV2BatchPlaceSpreadSplitsAcrossIdenticalNodes(t *testing.T) {
 	snap := &models.ClusterSnapshot{Status: models.SnapshotHealthy,
 		Nodes: []models.NodeFacts{batchNode("node-a", 8000), batchNode("node-b", 8000)}}
