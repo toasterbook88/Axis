@@ -163,3 +163,20 @@ Questions:
 - Capability-probe contract C9 still wants an unprobed node reported as unprobed. verified: the corrected spec leaves that sentence for the probe producer and names missing exact-scope observations instead.
 
 Note: Cross-family review was not run. agy usage at 2026-12-19T02:17:24Z reported Claude and GPT weekly remaining 0, reset 2026-12-19T18:34:39Z, and Gemini weekly remaining under 1 percent, level critical. This block is fresh Grok session 01a28c17-69b4-7d91-9bed-ae5cfaff8655, the authoring family.
+
+Kind: spec
+Reviewer: fresh-context Claude subagent
+Model: Anthropic Claude (same family as the author of this amendment)
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: 38928dace3a15f10e072222fa2ad59a5b30b6d46
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Major: an empty selected tool fixes `go-build` but loses script-mode `git` and `docker` history that placement finds today, because `prepareRequirements` replaces the inferred tools. fixed in 9221be50 (the recorder infers the scope from the description; a script-mode test is required).
+2. Minor: the degradation sentence said an observation was missing when only its completion time was. fixed in 9221be50 (it names the completion time).
+3. Minor: the effect on the default objective had no test and no docs entry. fixed in 9221be50 (both required).
+
+Questions:
+- Is one last run per class a good enough prediction? open: it needs same-class variance over real recorded runs, which is operator state. The non-goals and docs say the time is the last run of the class.
+- Is the new `last_wall_time_ms` key in `axis observations list --format json` intended? verified: yes, the non-goals now say so.
+- Does any surface emit these records as YAML? verified: `cmd/axis/main.go` marshals output with `yaml.Marshal`, so the field carries a `yaml` tag.
