@@ -58,7 +58,6 @@ func (p *PreparedExecution) reserve(ctx context.Context, execID string) error {
 		ID: execID, Node: node.Name, TargetStableID: node.ReservationTargetID,
 		OwnerExecID: execID, OwnerSurface: p.Owner.Surface, OwnerPID: os.Getpid(),
 		OwnerOrigin: p.Owner.Origin, RAMMB: p.ReservationMB, Description: p.Request.Description,
-		ExpiresAt: time.Now().UTC().Add(5 * time.Minute),
 	})
 	return err
 }
