@@ -40,7 +40,7 @@ func (p *reservationPost) decode(data []byte) bool {
 		case "id", "node", "ram_mb", "vram_mb", "description":
 			allowed = p.Action == "" || p.Action == "prepare"
 		case "ttl_seconds":
-			allowed = p.Action == "prepare" && p.TTLSeconds >= 0 && p.TTLSeconds <= 86400
+			allowed = p.Action == "prepare" && p.TTLSeconds >= 0 && p.TTLSeconds <= int64(reservation.MaxLeaseTTL/time.Second)
 		case "lease_id", "operation_id":
 			allowed = p.Action == "grant" || p.Action == "cancel" || p.Action == "status"
 		}

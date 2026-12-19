@@ -213,6 +213,21 @@ func TestReservationReplayStrictActions(t *testing.T) {
 	}
 }
 
+func TestLeaseTTLBounds(t *testing.T) {
+	for ttl, want := range map[int64]bool{0: true, 86400: true, 86401: false, -1: false} {
+		terms := trialTerms()
+		terms.TTLSeconds = ttl
+		if got := terms.valid(); got != want {
+			t.Errorf("terms with TTL %d: valid %v, want %v", ttl, got, want)
+		}
+		var p reservationPost
+		body := fmt.Sprintf(`{"action":"prepare","node":"one","ram_mb":128,"ttl_seconds":%d}`, ttl)
+		if got := p.decode([]byte(body)); got != want {
+			t.Errorf("replay with TTL %d: accepted %v, want %v", ttl, got, want)
+		}
+	}
+}
+
 func TestReservationReplayRequiresToken(t *testing.T) {
 	_, issuer := replayIssuer(t, replayStore(t))
 	unauth := http.NewServeMux()

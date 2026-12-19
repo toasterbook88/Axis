@@ -45,9 +45,9 @@ go run ./cmd/axis mcp serve
 
 **Advisory lease tools (3, not marked read-only — they write to the local reservation ledger; request/release carry `destructiveHint: true`, heartbeat `false`):**
 
-- Tool: `triangle_request_lease`
+- Tool: `triangle_request_lease` (`duration_seconds` is at most 86400, 24 h; 0 or omitted gives 120 s; request a new lease for longer work)
 - Tool: `triangle_release_lease`
-- Tool: `triangle_heartbeat_lease` (TTL refresh only: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
+- Tool: `triangle_heartbeat_lease` (liveness refresh; does not extend expiry: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 
 Registrations live in `internal/mcp/server.go` (`registerTools`), `internal/mcp/inference_route.go`, `internal/mcp/model_catalog.go`, `internal/mcp/network_audit.go`, `internal/mcp/reservations.go` (2 read tools), `internal/mcp/terminals.go` (3 read tools), and `internal/mcp/triangle.go` (`registerTriangleTools`, 3).
 

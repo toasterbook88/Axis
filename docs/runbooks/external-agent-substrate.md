@@ -40,8 +40,13 @@ CLI/HTTP/MCP fact plane instead.
   policy; they are not an execution bypass.
 - `list_reservations` / `inspect_reservation` read the ledger with
   `LoadReadOnly` (no reclaim). `triangle_heartbeat_lease` also loads with
-  `LoadReadOnly` before writing the heartbeat so a TTL refresh does not
-  reclaim unrelated stale/expired siblings (`destructiveHint: false`).
+  `LoadReadOnly` before writing the heartbeat (liveness refresh; does not
+  extend expiry), so it does not reclaim unrelated stale/expired siblings
+  (`destructiveHint: false`).
+- `triangle_request_lease` accepts `duration_seconds` up to 86400 (24 h) and
+  refuses more; 0 or omitted gives 120 s. A lease cannot be extended. Request
+  a new lease for longer work. If both do not fit on the node, release the
+  first; another requester can take the capacity in between.
 - `placement_decision` returns the selected node; `simulate_workload_plan`
   returns the ranked candidate list. Cache behavior is serve-time `--cached` /
   session cache — there is no per-call `cached` argument on simulate.

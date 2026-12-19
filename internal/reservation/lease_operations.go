@@ -18,8 +18,11 @@ const (
 	maxPreparations     = 256
 	maxPreparationBytes = 8 << 10
 	preparationTTL      = 30 * time.Second
-	maxLeaseTTL         = 24 * time.Hour
 )
+
+// MaxLeaseTTL bounds how far after admission an ordinary grant can set its
+// hard expiry. A grant without an expiry is not bounded by it.
+const MaxLeaseTTL = 24 * time.Hour
 
 var ErrReconcile = errors.New("reservation: unknown or consumed operation, reconciliation required")
 
@@ -93,7 +96,7 @@ func (a *leaseAttempt) valid(now time.Time) bool {
 
 func (l *Ledger) PrepareLease(ctx context.Context, req Entry, ttl time.Duration) (LeasePreparation, error) {
 	var empty LeasePreparation
-	if !l.IsIssuer() || ttl < 0 || ttl > maxLeaseTTL || req.RAMMB <= 0 || req.VRAMMB != 0 ||
+	if !l.IsIssuer() || ttl < 0 || ttl > MaxLeaseTTL || req.RAMMB <= 0 || req.VRAMMB != 0 ||
 		strings.TrimSpace(req.Node) == "" || req.Managed != (ManagedHold{}) ||
 		!req.ExpiresAt.IsZero() || !req.LastHeartbeat.IsZero() || !req.CreatedAt.IsZero() {
 		return empty, errors.New("reservation: invalid isolated lease request")
