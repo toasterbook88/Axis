@@ -24,10 +24,11 @@ The uncapped MCP range predates #748. On main before it, MCP read the field with
 ## Design
 
 1. **One exported constant.** Rename the unexported `maxLeaseTTL` to `reservation.MaxLeaseTTL` (24 h). Derive every bound from it: the MCP check, its error text and the schema maximum. The two `86400` literals in `internal/api` (`LeaseTerms.valid()` and the replay `ttl_seconds` check) switch to `int64(reservation.MaxLeaseTTL / time.Second)`.
-2. **Ledger check for ordinary grants.** In `reserve()`'s ordinary-grant block (no managed admission), after `ExpiresAt` is final (`now + ttl` for a relative TTL, or the caller's value), refuse `!req.ExpiresAt.IsZero() && req.ExpiresAt.Sub(now) > MaxLeaseTTL`. This happens before any state change.
+2. **Ledger check for ordinary grants.** In `reserve()`'s ordinary-grant block (no managed admission), refuse a relative TTL above `MaxLeaseTTL`, or a caller-set `ExpiresAt` with `req.ExpiresAt.Sub(now) > MaxLeaseTTL`. This happens before any state change.
+   - The check runs before the lease ID is spent, because `spendLease` writes durable history. `now + ttl` is only computed after that, so the TTL is compared directly.
    - It covers both entry points: `ReserveFromSnapshot` with a TTL, and `ReserveContext` or `ReserveFromSnapshot` with a caller-set `ExpiresAt`.
    - Zero-expiry HTTP leases are untouched, per the non-goal.
-   - Current callers stay within the bound: guarded execution uses 5 min, prepared grants at most 24 h, and the MCP default 120 s.
+   - Current callers stay within the bound: guarded execution sets no expiry since #753, prepared grants at most 24 h, and the MCP default 120 s.
    - Also keep the cheap early refusal in `ReserveFromSnapshot`'s TTL branch: `ttl > MaxLeaseTTL` fails before the ledger is loaded.
 3. **MCP boundary.** In `triangleRequestLeaseTool`, replace the overflow bound with `durationSeconds < 0 || durationSeconds > maxSeconds`, where `maxSeconds` is derived from `MaxLeaseTTL`. Return `duration_seconds must be between 0 and 86400`, with the number derived, not typed.
    - This runs before snapshot observation, so a bad request costs no discovery.
@@ -105,7 +106,7 @@ Verdict: approve-with-changes
 6. The cited prior art bounds renewal intervals, not total lifetime, and the handover gap was unstated. Fixed in 3936afbd (Research reframed, Vault's explicit max TTL cited, a renewable-TTL alternative added, and the handover gap accepted in Non-goals).
 
 Questions:
-- Guarded execution grants `ExpiresAt` now+5m and only heartbeats afterwards, so a task running past five minutes may lose its charge. open: outside this spec's inputs; it needs its own probe, a synctest running guarded execution past five minutes, and is tracked as a separate follow-up.
+- Guarded execution grants `ExpiresAt` now+5m and only heartbeats afterwards, so a task running past five minutes may lose its charge. verified: #753 (8ccaa519) removed the fixed five-minute `ExpiresAt` from guarded execution and added `TestRunningTaskKeepsReservation`, which holds the charge through a simulated one-hour task.
 - Do deployed MCP clients request `duration_seconds` above 86400 today? open: answering it needs real agent configs or live ledger entries, which are operator state outside this review.
 
 Note: The reviewer ran the api lease-recovery test and the mcp triangle tests at Head through hack/hermetic-go-test.sh, all passing, including TestPopulateLedgerCapacityAppliesNodeSystemReserve for the handover gap; it checked mcp-go v1.9.0 for Min and Max, fetched the Consul page and read the Kubernetes and Vault docs through Context7. A probe-test write into its clone was blocked by the repo-confinement guard, so the heartbeat and ReserveContext findings rest on static reading, which the author re-checked against the code at Head.
