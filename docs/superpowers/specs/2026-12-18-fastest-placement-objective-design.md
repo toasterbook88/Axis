@@ -10,7 +10,7 @@ The contract says `fastest` ranks by predicted completion time, in seconds. With
 
 What the tree has today is a different use of the same observation. `empiricalObservation` loads a fresh exact-scope `ExecutionObservation`, and the capacity tie-break prefers a successful run, then lower observed RSS, then lower observed VRAM, then lower `WallTimeMS`, then a higher sample count (`compareObservationPreference` in `internal/placement/empirical.go`). That comparator runs only after allocatable RAM ties. It is not a completion-time ranking, and RSS and VRAM are not completion time.
 
-There is no probe producer. `origin/main` has no `internal/capability` package, no `cmd/axis/probe.go`, and no reader of `capabilities.json`. The only `capabilities.json` mentions are in `docs/decisions/capability-probe-contract.md`. A modeled estimate from probes cannot be computed in this tree.
+There is no probe producer. `internal/capability` on `d7c169cb` is the evidence journal for `axis capability`. It records pass, fail, and inconclusive trust levels. It is not a completion-time store, and nothing in AXIS reads a level to allow or refuse an action (`internal/capability/doc.go`). `cmd/axis/probe.go` is absent at that commit, and no Go file there contains `capabilities.json`. The only `capabilities.json` mentions are in `docs/decisions/capability-probe-contract.md`. A modeled estimate from probes cannot be computed in this tree. Do not wire `fastest` to those trust levels.
 
 The capability probe contract says that absent, stale, or unstable records make `fastest` degrade to `headroom`, and that `headroom` remains the default. That cites rule P6. P6 says a degradation is stated. It does not name `headroom`. Acceptance S4 of the placement contract says a cluster with no probes degrades to `capacity` and states that. In this tree the default objective is `capacity`, and `headroom` is the live `post_placement_ram` objective. This spec follows S4.
 
@@ -40,11 +40,11 @@ The ranking metric name is `predicted_completion_time`, unit `s`, provenance `em
 
 ### When the time order is total
 
-The time order is total when every feasible node has a usable completion time. Feasibility is unchanged: an observation does not exclude a node, and a missing observation does not exclude one.
+The time order is total when every feasible node has a usable completion time. This slice does not change `empiricalObservedRAMExclusionReason`. A fresh exact-scope observation whose `ObservedRSSMB` is greater than allocatable RAM still excludes that node, and the excluded node is outside the feasible set. A missing wall time does not exclude a node.
 
 `rankComparisonSteps` for that case returns one step, `RankingCriterionPredictedCompletionTime` (`predicted_completion_time`), with `render: nil`, the same shape as the headroom headline. The existing terminal sort, node name ascending, stays outside that step list. When times differ, `decisive_by` is `predicted_completion_time` and `TieBreak` is nil. When they tie, the existing node-name path reports the two names. Capacity's later keys do not run. A slower node with more RAM, a GPU, a resident model, or a lower reservation share loses.
 
-`rankingMetricFor`, each `ExplainPlacement` candidate's `Metric`, and the runner-up line in `buildSuccessDecision` all use that completion-time metric, for the winner and the runner-up. `ObjectiveMetric` does not take cluster state and must not grow a silent branch that returns capacity for `fastest`. The completion-time metric is a separate helper that takes the usable observation.
+`rankingMetricFor`, each `ExplainPlacement` candidate's `Metric`, the runner-up line in `buildSuccessDecision`, and every `ranked_candidates[].ranking_metric` from `simulateWorkloadPlanTool` (`internal/mcp/server.go`, the loop that calls `ObjectiveMetric` after `RankCandidates`) use that completion-time metric, for the winner, the runner-up, and each ranked candidate. `ObjectiveMetric` does not take cluster state and must not grow a silent branch that returns capacity for `fastest`. The completion-time metric is a separate helper that takes the usable observation. On the degraded path the same call sites use the capacity metric, including each simulate candidate.
 
 On a non-degraded fastest decision, omit the capacity-era prose that says a tie-break favored the winner: `empirical history favored`, `resident model locality favored`, and `lower cluster reservation share favored`. Those comparators are not the sort. Keep the objective line, the metric line, the decisive-criterion line, the runner-up metric line, and the diagnostic suitability line.
 
@@ -60,6 +60,13 @@ The requested objective stays `fastest` and the source stays `explicit`, so the 
 On this path `DegradedTo` is `capacity`. `Degradation` is `missing fresh successful exact-scope observation for <names>`, where `<names>` is the feasible nodes that lack a usable time, sorted by node name ascending, joined with a comma and a space. The metric is the capacity metric (`allocatable_ram`, MB, derived), for the winner, the runner-up, and every eligible explanation row. `decisive_by` follows the capacity steps. A single feasible node still reports `only_candidate`. It still sets `DegradedTo` and `Degradation` when that node lacks a usable time, and it still uses the completion-time metric when the node has one.
 
 `buildSuccessDecision` adds one reasoning line, immediately after the objective line: `fastest degraded to capacity: <Degradation>`. The capacity-era favored sentences stay on this path, because the sort is the capacity sort. Decisions for `capacity`, `spread`, and `headroom` leave both new fields empty.
+
+`axis task place` text prints every reasoning line, so that sentence is visible there. Two other text printers do not print reasoning unless it has a `warning:` prefix, or they print objective and metric without the degradation fields. On a degraded decision both must show the degradation:
+
+- `printPlacementExplanationText` (`cmd/axis/placement.go`) adds `degraded_to=<objective> (<Degradation>)` to the Ranked-by line when `DegradedTo` is set.
+- `printExecutionRanking` (`cmd/axis/task.go`) adds the same clause to its Ranking line when `DegradedTo` is set.
+
+JSON already carries the struct. This is not a new input on task context, the TUI, or execution prepare.
 
 The degradation decision is one function of the feasible rank keys, used by the sort, by `decisiveComparison`, and by `ExplainPlacement`. `rankComparisonSteps` today sees only the requirements. It has to see this decision too, or the reported criterion can drift from the sort.
 
@@ -81,9 +88,9 @@ Update the placement paragraph in `AGENTS.md` so it names `fastest`: a fresh suc
 
 In `docs/current-state.md`, add `fastest` to the `axis task place` and `axis placement explain` objective lists, to the `internal/placement` maturity row, and to the RAM-sharing bullet that lists `spread` and `headroom`. Item 4 says the empirical tier of `fastest` is live, the probe estimate is not, and `local` and `preserve` remain before workload taxonomy.
 
-In the placement contract objective table, change the `fastest` note to the live rule: fresh successful exact-scope wall time when every feasible node has one; otherwise `capacity`, stated. Say the probed estimate is not implemented. Leave the section 5 introduction. S4 already matches this degradation.
+In the placement contract, change two `fastest` sentences and leave the section 5 introduction. The introduction is the pair that says the first implementation exposes only `capacity`, and that `PlacementObjective` belongs on the placement request rather than on `TaskRequirements`. The other paragraph, `fastest` degrades explicitly, currently says that capability probes with no observation use a modeled estimate. Change that paragraph so a missing fresh successful exact-scope wall time on any feasible node degrades the whole set to `capacity` and says so, and that the probed estimate is not implemented. Change the objective-table note to the same rule. S4 already matches this degradation.
 
-In the capability probe contract, replace the §8 sentence that degrades `fastest` to `headroom` and the §11 sentence that calls `headroom` the default. The degradation target is `capacity`, per S4, and the default objective is `capacity`. Add one sentence that the 2026-07-25 text named `headroom`. Do not implement probes in this change.
+In the capability probe contract, replace the §8 sentence that degrades `fastest` to `headroom` and the §11 sentence that calls `headroom` the default. The degradation target is `capacity`, per S4, and the default objective is `capacity`. Add one sentence that the 2026-07-25 text named `headroom`. Leave C9 and the §8 sentence that an unprobed node is reported as unprobed. This slice has no probe record, so it does not say `unprobed`. Its degradation string names missing exact-scope observations. The unprobed report arrives with the probe producer. Do not implement probes in this change.
 
 ## Alternatives
 
@@ -101,7 +108,7 @@ The rule is the placement selection contract, sections 5, 7, and 8, plus accepta
 
 `empiricalObservation` and `ObservationScopeForRequirements` are in `internal/placement/empirical.go`. `ObservationStaleAfter` is 7 days and `ObservationIsFresh` compares `ObservedAt` to that window (`internal/state/observations.go`). `WallTimeMS` is the weighted average written by `internal/state/observations.go`. `rankComparisonSteps` selects capacity, spread, or headroom and does not take the candidate set (`internal/placement/ranker.go`). `FormatRankingMetricValue` prints non-stddev metrics with `%.0f` (`internal/placement/selector.go`), which would round distinct sub-second gaps to the same whole number.
 
-Checked on `d7c169cb`: `git ls-tree` of `internal/` has no capability package, and `git log origin/main -- docs/superpowers/specs/*fastest*` plus `git log --all --diff-filter=A -- docs/superpowers/specs/*fastest*` printed no path. That is this clone's history for that path, not a search of uncommitted notes outside the repository.
+Checked on `d7c169cb`: `git cat-file -e` finds `internal/capability` and does not find `cmd/axis/probe.go` (exit 128). `git grep capabilities.json` over `*.go` at that commit prints nothing. `git log origin/main -- docs/superpowers/specs/*fastest*` and `git log --all --diff-filter=A -- docs/superpowers/specs/*fastest*` printed no path. That is this clone's history for that path, not a search of uncommitted notes outside the repository.
 
 No throughput change is claimed. The sort stays one comparison pipeline over the feasible set. The test below is the measurement: the node with the lower wall time wins while holding less allocatable RAM.
 
@@ -119,5 +126,7 @@ Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 - An ineligible node's observation does not count. The feasible set is what the degradation decision sees.
 - `capacity`, `spread`, and `headroom` decisions still leave `degraded_to` and `degradation` empty, and the existing spread and headroom tests still pass.
 - The objective help strings listed above contain `fastest`. `TestNoCompactionThrashAtSmallBudget` still sees exactly one summarizer call.
+- With `fastest` and a usable time on every feasible node, each `simulate_workload_plan` `ranked_candidates[].ranking_metric` name equals the decision metric name, `predicted_completion_time`. With one feasible node missing a time, those candidate metrics and the decision metric are `allocatable_ram`.
+- Degraded `axis placement explain` text contains `degraded_to=capacity` and the degradation sentence. `printExecutionRanking` text contains the same clause. A non-degraded decision prints neither.
 
 ## Review
