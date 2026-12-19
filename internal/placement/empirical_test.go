@@ -167,3 +167,23 @@ func TestRankCandidatesPrefersLlamaCppBackendResidentModelLocality(t *testing.T)
 		t.Fatalf("expected llama.cpp preferred backend to surface resident model locality, got %s", ranked[0].Name)
 	}
 }
+
+// axis_place appends " local" for prefer_local. "ollama run local" would then
+// read as a model name, and the exclusion would look up another scope than the
+// one the run was recorded under.
+func TestObservedRSSExclusionUsesTheInferredScope(t *testing.T) {
+	node := nodeComplete("solo", 30000, "none", "ollama")
+	reqs := InferRequirements("run inference via ollama run")
+	st := &state.ClusterState{}
+	st.RecordObservation(models.ExecutionObservation{
+		Scope: ObservationScopeForRequirements("solo", reqs), LastSuccess: true, ObservedRSSMB: 900000,
+	})
+	for _, suffix := range []string{"", " local"} {
+		changed := reqs
+		changed.Description += suffix
+		reason, blocked := empiricalObservedRAMExclusionReason(node, changed, st, 30000, inferenceModelName(changed))
+		if !blocked {
+			t.Errorf("suffix %q: recorded RSS did not exclude the node (reason %q)", suffix, reason)
+		}
+	}
+}
