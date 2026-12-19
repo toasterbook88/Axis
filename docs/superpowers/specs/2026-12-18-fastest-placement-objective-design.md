@@ -214,3 +214,18 @@ Verdict: revise
 Questions:
 - Does a full guarded `go-build` run store the key the probe assumed? open: no full `RunGuarded` `go-build` was run. `TestRecordedMultiToolRunsRankFastest` covers the real recorder with the tool placement selects.
 - Does the llama-server scope of `axis model start` match the lookup? verified: by reading. The profile requires only `llama-server`, so the lookup infers that tool and the `llama.cpp` backend.
+
+Kind: diff
+Reviewer: second fresh-context Claude subagent
+Model: Anthropic Claude
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: a9eebe5de68bb4d055ce6ecd8ea55efdcab70712
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Major: `axis_place` with `required_tools` or `require_gpu` looked up a scope no run is stored under, so `fastest` reported recorded times as missing. fixed in 3c7e12f6 (the inferred scope is carried on the requirements; `TestPlaceFastestKeepsHistoryWithAddedConstraints`).
+2. Minor: `docs/authority-observations.md` called observations only a tie-breaker and omitted the `LastWallTimeMS` merge rule. fixed in 3c7e12f6.
+
+Questions:
+- What failed in the reviewer's first `make coverage` run? open: the output was not kept and the rerun passed. `make ci-preflight`, which includes the coverage gate, passed on a9eebe5d.
+- Is the last run of a class a good enough prediction? open: it needs same-class variance over real recorded runs, which is operator state.
