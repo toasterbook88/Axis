@@ -1,20 +1,49 @@
 ## v0.35.0 (2026-12-19)
 
+### Read before upgrading
+
+* Lease and reservation IDs are single-use, even after release, expiry or a
+  restart. A request without an ID that is identical to an earlier one is
+  refused as a duplicate, over MCP and HTTP. Send a fresh ID for new work
+  (#748).
+* Spent IDs are recorded in `ledger.json.lock`. Do not delete or truncate it,
+  and do not let an older AXIS write the same ledger. A ledger records up to
+  65,536 entries (one per grant, two without an ID), then refuses new grants
+  (#748).
+* Resource readings expire: capacity after 90 seconds, and tools, GPUs and
+  model findings after 120 seconds. Placement, new grants, guarded runs and
+  `axis model start` and `resume` do not use expired readings. A daemon refresh
+  interval above 90 seconds leaves gaps with no eligible node (#748).
+* Partial nodes are never selected. Previously an Ollama task could be placed
+  on a partial node with Ollama installed (#748).
+* MCP lease requests longer than 24 hours are refused, and so are negative
+  durations and wrongly typed fields. Heartbeats do not extend a lease
+  (#748, #754).
+* `AXIS_LEASE_STALENESS_THRESHOLD` above 90 seconds no longer extends how old
+  a snapshot a lease can use (#748).
+* `POST /v2/reservations` refuses unknown, null and duplicate fields, and IDs
+  with `/ \ % ? #`, control characters, surrounding spaces or a reserved
+  prefix (#748).
+
 ### Features
 
-* `--os` and `--arch` filter nodes in `axis task place` and
-  `axis placement explain`. A node whose value differs, or was not observed,
-  is excluded. `amd64` matches `x86_64`, and `arm64` matches `aarch64` (#751).
-* `--objective headroom` ranks nodes by the RAM left after placement (#751).
-* `--objective fastest` ranks nodes by the time of the last guarded run of the
-  same workload class, if that run succeeded within 7 days. If any eligible
-  node has no such time, or the workload is unclassified, the default order
-  applies and the output says why (#755).
+* `--os` and `--arch` filter nodes. A node whose value differs, or was not
+  observed, is excluded. Values are case-sensitive, such as `linux` or
+  `darwin`. `amd64` matches `x86_64`, and `arm64` matches `aarch64` (#751).
+* `--objective headroom` ranks nodes by the RAM left after placement. Every
+  node is charged the same request, so it differs from the default order only
+  when allocatable RAM ties, which then goes by node name (#751).
+* `--objective fastest` ranks nodes by the time of the last guarded run of a
+  matching task (same workload class, tool, backend and model), if that run
+  succeeded within 7 days. If any eligible node has no such time, or the
+  workload is unclassified, the default order applies and the output says why
+  (#755).
+* The same filters and objectives work with `axis task place`,
+  `axis placement explain`, the MCP placement tools, the HTTP placement routes
+  and the agent's `axis_place` tool (#751, #755).
 
 ### Behavior changes
 
-* MCP lease requests longer than 24 hours are refused. Heartbeats do not extend
-  a lease; request a new lease with a fresh ID for longer work (#754).
 * New ordinary reservations refuse a nonzero VRAM amount, because the request
   does not name a GPU (#745).
 * Nodes with conflicting identities get no capacity, so AXIS does not count
@@ -30,18 +59,19 @@
 * A guarded task keeps its RAM reservation while it runs. Previously the
   reservation could be dropped after five minutes and the RAM granted again
   (#753).
-* In timed interactive turns, a tool call written as XML-style text is no
-  longer shown as the final answer. In other rounds it runs as a tool call,
-  with the usual approvals (#752).
-* When no node is eligible, `axis task context` lists each observed node and
-  why it was excluded, including expired observations (#746, #749).
+* In the final answer round of a timed interactive turn, a tool call written as
+  XML-style text is no longer shown as the answer. In other rounds, a
+  well-formed call to a directly offered tool now runs, with the usual
+  approvals (#752).
+* When no node is eligible, the text output of `axis task context` lists up to
+  10 observed nodes and why each was excluded (#746, #749).
 * Gossip goes only to configured nodes that are not known to be dead, and pauses
   when the configuration changes until the new one validates (#745).
 
 ### Maintenance
 
-* Added issuer safety and recovery checks to the managed-deployment code. The
-  same-call grant pilot stays disabled (#748).
+* Added a disabled issuer trial and recovery checks to the reservation ledger,
+  API client and daemon. No command or service turns them on (#748).
 * Updated the installation and security guidance for v0.34.0 (#750).
 * Added a spell-checker word list (#747).
 
