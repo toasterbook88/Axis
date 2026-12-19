@@ -130,3 +130,21 @@ Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 - Degraded `axis placement explain` text contains `degraded_to=capacity` and the degradation sentence. `printExecutionRanking` text contains the same clause. A non-degraded decision prints neither.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent (01a28c17-69b4-7d91-9bed-ae5cfaff8655)
+Model: xAI Grok
+Base: d7c169cb78488063b25256e0a8a011322cc7b513
+Head: 046941dca9329b42846d74d913749a20a43e6c5e
+Date: 2026-12-18
+Verdict: approve-with-changes
+
+1. Major: simulate_workload_plan still calls ObjectiveMetric, so a fastest candidate metric stays allocatable_ram, and the explain text printer drops reasoning that lacks a warning prefix, so a degradation is invisible there. Point the simulate loop at the same helper and print degraded_to on the Ranked-by line and in printExecutionRanking. Fixed in 6dd07be102a02b1b90f28ea61ba4e02e82a51d05.
+2. Minor: the spec said an observation does not exclude a node. empiricalObservedRAMExclusionReason still drops a node whose fresh ObservedRSSMB exceeds allocatable RAM. This slice leaves that filter in place, and a missing wall time still does not exclude. Fixed in 6dd07be102a02b1b90f28ea61ba4e02e82a51d05.
+3. Minor: the research line said this tree has no capability package. internal/capability is the axis capability evidence journal, not a completion-time store. cmd/axis/probe.go is absent and no Go file reads capabilities.json. Fixed in 6dd07be102a02b1b90f28ea61ba4e02e82a51d05.
+4. Minor: the objective-table edit left the paragraph that still requires a modeled estimate when probes exist and no observation does. Change that paragraph in the same doc edit. The section 5 introduction stays. Fixed in 6dd07be102a02b1b90f28ea61ba4e02e82a51d05.
+
+Questions:
+- Capability-probe contract C9 still wants an unprobed node reported as unprobed. verified: the corrected spec leaves that sentence for the probe producer and names missing exact-scope observations instead.
+
+Note: Cross-family review was not run. agy usage at 2026-12-19T02:17:24Z reported Claude and GPT weekly remaining 0, reset 2026-12-19T18:34:39Z, and Gemini weekly remaining under 1 percent, level critical. This block is fresh Grok session 01a28c17-69b4-7d91-9bed-ae5cfaff8655, the authoring family.
