@@ -32,6 +32,8 @@ func TestTaskPlaceTurboQuantJSONGolden(t *testing.T) {
 		"run 128k ollama inference",
 		nil,
 		"",
+		"",
+		"",
 		&models.ClusterSnapshot{Nodes: []models.NodeFacts{goldenTurboQuantNode()}},
 		"daemon-cache",
 		"",

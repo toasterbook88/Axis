@@ -116,6 +116,8 @@ func taskPlaceCmd() *cobra.Command {
 	var cacheAddr string
 	var requireLabels []string
 	var objective string
+	var osName string
+	var archName string
 
 	cmd := &cobra.Command{
 		Use:   "place [description]",
@@ -159,7 +161,7 @@ func taskPlaceCmd() *cobra.Command {
 				return err
 			}
 			explanation, source, age, err := explainPlacementFromSnapshot(
-				ctx, desc, labelReq, obj, read.snap, read.source, read.age,
+				ctx, desc, labelReq, obj, osName, archName, read.snap, read.source, read.age,
 			)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -259,7 +261,9 @@ func taskPlaceCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&live, "live", false, "Perform a live cluster discovery sweep instead of reading the daemon publication")
 	cmd.Flags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
 	cmd.Flags().StringArrayVar(&requireLabels, "require-label", nil, "required node label k=v (repeatable; ALL must match — conjunction)")
-	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default) or spread")
+	cmd.Flags().StringVar(&objective, "objective", "", "Placement ranking objective: capacity (default), spread, or headroom")
+	cmd.Flags().StringVar(&osName, "os", "", "Required operating system, such as linux or darwin. Empty does not filter")
+	cmd.Flags().StringVar(&archName, "arch", "", "Required architecture. amd64 matches x86_64, and arm64 matches aarch64. Empty does not filter")
 	return cmd
 }
 

@@ -533,6 +533,12 @@ type TaskRequirements struct {
 	// follow SAM's X-Sam-Required-Labels: one check, all predicates ANDed.
 	RequiredLabels map[string]string `json:"required_labels,omitempty" yaml:"required_labels,omitempty"`
 
+	// OS and Arch are explicit feasibility constraints. Empty means the
+	// filter does not apply. Arch treats amd64/x86_64 and arm64/aarch64
+	// as the same machine; every other spelling must match exactly.
+	OS   string `json:"os,omitempty" yaml:"os,omitempty"`
+	Arch string `json:"arch,omitempty" yaml:"arch,omitempty"`
+
 	// Objective is the operator-selected ranking policy for feasible nodes.
 	// Empty means the default capacity objective (placement-selection-contract).
 	// This is a placement-request preference carried with requirements through
@@ -576,6 +582,7 @@ type PlacementObjective string
 const (
 	PlacementObjectiveCapacity PlacementObjective = "capacity"
 	PlacementObjectiveSpread   PlacementObjective = "spread"
+	PlacementObjectiveHeadroom PlacementObjective = "headroom"
 )
 
 type ObjectiveSource string
@@ -604,6 +611,7 @@ const (
 	RankingCriterionPreferredBackend        RankingCriterion = "preferred_backend"
 	RankingCriterionGPU                     RankingCriterion = "gpu"
 	RankingCriterionResidualHeadroom        RankingCriterion = "residual_headroom"
+	RankingCriterionPostPlacementRAM        RankingCriterion = "post_placement_ram"
 	RankingCriterionTurboQuant              RankingCriterion = "turboquant"
 	RankingCriterionUnifiedMemory           RankingCriterion = "unified_memory"
 	RankingCriterionPressure                RankingCriterion = "pressure"
