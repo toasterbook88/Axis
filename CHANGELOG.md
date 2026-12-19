@@ -1,3 +1,50 @@
+## v0.35.0 (2026-12-19)
+
+### Features
+
+* `--os` and `--arch` filter nodes in `axis task place` and
+  `axis placement explain`. A node whose value differs, or was not observed,
+  is excluded. `amd64` matches `x86_64`, and `arm64` matches `aarch64` (#751).
+* `--objective headroom` ranks nodes by the RAM left after placement (#751).
+* `--objective fastest` ranks nodes by the time of the last guarded run of the
+  same workload class, if that run succeeded within 7 days. If any eligible
+  node has no such time, or the workload is unclassified, the default order
+  applies and the output says why (#755).
+
+### Behavior changes
+
+* MCP lease requests longer than 24 hours are refused. Heartbeats do not extend
+  a lease; request a new lease with a fresh ID for longer work (#754).
+* New ordinary reservations refuse a nonzero VRAM amount, because the request
+  does not name a GPU (#745).
+* Nodes with conflicting identities get no capacity, so AXIS does not count
+  the same machine twice. Their measurements stay visible with the reason
+  (#746).
+* Guarded runs are recorded under the scope placement looks up. The default
+  order can now use history for multi-tool tasks such as Go builds, so they may
+  move to another node, or fit none if an earlier run used more RAM than is
+  available (#755).
+
+### Fixes
+
+* A guarded task keeps its RAM reservation while it runs. Previously the
+  reservation could be dropped after five minutes and the RAM granted again
+  (#753).
+* In timed interactive turns, a tool call written as XML-style text is no
+  longer shown as the final answer. In other rounds it runs as a tool call,
+  with the usual approvals (#752).
+* When no node is eligible, `axis task context` lists each observed node and
+  why it was excluded, including expired observations (#746, #749).
+* Gossip goes only to configured nodes that are not known to be dead, and pauses
+  when the configuration changes until the new one validates (#745).
+
+### Maintenance
+
+* Added issuer safety and recovery checks to the managed-deployment code. The
+  same-call grant pilot stays disabled (#748).
+* Updated the installation and security guidance for v0.34.0 (#750).
+* Added a spell-checker word list (#747).
+
 ## v0.34.0 (2026-12-17)
 
 ### Interactive agent
