@@ -117,7 +117,16 @@ func (a *Agent) sendAnswer(ctx context.Context, backend ChatBackend, bud budgetS
 	if err != nil {
 		return chat.Message{}, nil, err
 	}
-	resp, err := a.stream(WithDisableThinking(ctx), backend, req, estimateWith(req, factorOf(bud)))
+	a.noteRequest(estimateWith(req, factorOf(bud)))
+	cw := NewColorWriter(a.output)
+	defer cw.Close()
+	out := &markupHold{ColorWriter: cw}
+	resp, err := backend.ChatStream(WithDisableThinking(ctx), req.msgs, req.defs, out)
+	// Keep only a rejected call's markup off the screen. After a stream error
+	// or for any other text, show what arrived.
+	if err != nil || validateAnswer(resp, visible) == nil {
+		_ = out.Flush()
+	}
 	return resp, visible, err
 }
 

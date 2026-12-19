@@ -54,6 +54,8 @@ func ExtractFallbackToolCalls(content string, toolDefs []ToolDef) ([]ToolCall, s
 			raw := strings.TrimSpace(match[1])
 			if tc, _, ok := parseSingleToolJSON(raw, validTools, len(extracted)+1); ok {
 				extracted = append(extracted, tc)
+			} else if tc, ok := parseXMLToolCall(raw, toolDefs, len(extracted)+1); ok {
+				extracted = append(extracted, tc)
 			}
 		}
 	}
