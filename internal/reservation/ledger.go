@@ -330,7 +330,7 @@ type grantWindow struct {
 func ReserveFromSnapshot(ctx context.Context, req Entry, snap *models.ClusterSnapshot, maxAge time.Duration, ttl ...time.Duration) (*Entry, error) {
 	var window grantWindow
 	if len(ttl) != 0 {
-		if len(ttl) != 1 || ttl[0] <= 0 || !req.ExpiresAt.IsZero() {
+		if len(ttl) != 1 || ttl[0] <= 0 || ttl[0] > MaxLeaseTTL || !req.ExpiresAt.IsZero() {
 			return nil, errors.New("invalid lease duration")
 		}
 		var err error
@@ -608,6 +608,11 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			return nil, errors.New("reservation: source measurement missing, incomplete, stale or from the future")
 		}
 		if managedAdmission == nil {
+			// Refuse before the ID is spent. The caller's expiry is checked
+			// again at admission, in case the clock steps back in between.
+			if window.ttl > MaxLeaseTTL || (!req.ExpiresAt.IsZero() && req.ExpiresAt.Sub(l.now()) > MaxLeaseTTL) {
+				return nil, fmt.Errorf("reservation: lease expiry exceeds the %v maximum", MaxLeaseTTL)
+			}
 			// Keep readers free during durable history I/O. Both writer locks
 			// and the capacity read lock still fence changes to admission.
 			l.mu.Unlock()
@@ -644,6 +649,9 @@ func (l *Ledger) reserve(ctx context.Context, path string, req Entry, window gra
 			}
 			if window.ttl > 0 {
 				req.ExpiresAt = now.Add(window.ttl)
+			}
+			if !req.ExpiresAt.IsZero() && req.ExpiresAt.Sub(now) > MaxLeaseTTL {
+				return nil, l.refuseIssuerSpend(fmt.Errorf("reservation: lease expiry exceeds the %v maximum", MaxLeaseTTL))
 			}
 			if l.IsIssuer() && !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(now) {
 				return nil, l.refuseIssuerSpend(errors.New("reservation: grant expiry must follow admission"))
