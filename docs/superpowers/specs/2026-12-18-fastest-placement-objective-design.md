@@ -229,3 +229,19 @@ Verdict: approve-with-changes
 Questions:
 - What failed in the reviewer's first `make coverage` run? open: the output was not kept and the rerun passed. `make ci-preflight`, which includes the coverage gate, passed on a9eebe5d.
 - Is the last run of a class a good enough prediction? open: it needs same-class variance over real recorded runs, which is operator state.
+
+Kind: diff
+Reviewer: third fresh-context Claude subagent
+Model: Anthropic Claude
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: 16a5091e8e62c4cdfb4b582f8bc42dc9d511a601
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Minor: the observed-RSS exclusion replaced the carried scope's model name with one re-read from a description that `prefer_local` changes, so it could miss recorded history. fixed in b7c2c7c4 (`TestObservedRSSExclusionUsesTheInferredScope`).
+
+Questions:
+- Is the last run of a class a good enough prediction? open: it needs same-class variance over real recorded runs, which is operator state.
+- Does SSH overhead in a remote run's wall time matter for sub-second tasks? open: it needs the same short task timed on real local and remote nodes.
+
+Note: The reviewer ran a `go-build` and a script task through `RunGuarded` with stubbed shells, reloaded the state from disk, and confirmed that `fastest` ranked both without degradation. That settles the earlier question about a full guarded `go-build` run, for local runs.
