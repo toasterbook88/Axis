@@ -1,3 +1,87 @@
+## v0.35.0 (2026-12-19)
+
+### Read before upgrading
+
+* After upgrading, restart the AXIS daemon and every `axis mcp serve` process.
+  An older daemon's cached snapshot is read as having no current tools or GPUs,
+  and older processes do not record spent IDs (#748).
+* Lease and reservation IDs are single-use, even after release, expiry or a
+  restart. A request without an ID that is identical to an earlier one is
+  refused as a duplicate, over MCP and HTTP. Send a fresh ID for new work
+  (#748).
+* Spent IDs are recorded in `ledger.json.lock`. Do not delete or truncate it,
+  and do not let an older AXIS write the same ledger. A ledger records up to
+  65,536 entries (one per grant, two without an ID), then refuses new grants
+  (#748).
+* Resource readings expire: capacity after 90 seconds, and tools, GPUs and
+  model findings after 120 seconds. Placement, new grants, guarded runs and
+  `axis model start` and `resume` do not use expired readings. A daemon refresh
+  interval above 90 seconds leaves gaps with no eligible node (#748).
+* Partial nodes are never selected. Previously an Ollama task could be placed
+  on a partial node with Ollama installed (#746).
+* `axis model start` and `resume` refuse a node whose collection was partial or
+  whose identity conflicts, even when you name it (#746, #748).
+* MCP lease requests longer than 24 hours are refused, and so are negative
+  durations and wrongly typed fields. Heartbeats do not extend a lease
+  (#748, #754).
+* `AXIS_LEASE_STALENESS_THRESHOLD` above 90 seconds no longer extends how old
+  a snapshot a lease can use (#748).
+* `POST /v2/reservations` refuses unknown, null and duplicate fields (#748).
+* Lease and reservation IDs cannot be `.` or `..`, or contain `/ \ % ? #`,
+  control characters, surrounding spaces or a reserved prefix, over MCP and
+  HTTP (#748).
+
+### Features
+
+* `--os` and `--arch` filter nodes. A node whose value differs, or was not
+  observed, is excluded. Values are case-sensitive, such as `linux` or
+  `darwin`. `amd64` matches `x86_64`, and `arm64` matches `aarch64` (#751).
+* `--objective headroom` ranks nodes by the RAM left after placement. Every
+  node is charged the same request, so it differs from the default order only
+  when allocatable RAM ties, which then goes by node name (#751).
+* `--objective fastest` ranks nodes by the time of the last guarded run of a
+  matching task (same workload class, tool, backend and model), if that run
+  succeeded within 7 days. If any eligible node has no such time, or the
+  workload is unclassified, the default order applies and the output says why
+  (#755).
+* The same filters and objectives work with `axis task place`,
+  `axis placement explain`, the MCP placement tools, the HTTP placement routes
+  and the agent's `axis_place` tool (#751, #755).
+
+### Behavior changes
+
+* New ordinary reservations refuse a nonzero VRAM amount, because the request
+  does not name a GPU (#745).
+* Nodes with conflicting identities get no capacity, so AXIS does not count
+  the same machine twice. Their measurements stay visible with the reason
+  (#746).
+* Guarded runs are recorded under the scope placement looks up. The default
+  order can now use history for multi-tool tasks such as Go builds, so they may
+  move to another node, or fit none if an earlier run used more RAM than is
+  available (#755).
+
+### Fixes
+
+* A guarded task keeps its RAM reservation while it runs. Previously the
+  reservation could be dropped after five minutes and the RAM granted again
+  (#753).
+* In the final answer round of a timed interactive turn, a well-formed
+  XML-style `<tool_call>` naming a known tool is no longer shown as the answer.
+  In other rounds, such a call to a directly offered tool now runs, with the
+  usual approvals (#752).
+* When no node has usable capacity (none is complete, current and free of
+  identity conflicts), the text output of `axis task context` lists up to 10
+  observed nodes and why (#746, #749).
+* Gossip goes only to configured nodes that are not known to be dead, and pauses
+  when the configuration changes until the new one validates (#745).
+
+### Maintenance
+
+* Added a disabled issuer trial and recovery checks to the reservation ledger,
+  API client and daemon. No command or service turns them on (#748).
+* Updated the installation and security guidance for v0.34.0 (#750).
+* Added a spell-checker word list (#747).
+
 ## v0.34.0 (2026-12-17)
 
 ### Interactive agent

@@ -11,7 +11,7 @@ Truth rule: no generated output may present itself as cluster truth unless it is
 Refresh this section with `./hack/refresh-current-state.sh`.
 
 <!-- BEGIN GENERATED CURRENT STATE FACTS -->
-- Repo version: `0.34.0`
+- Repo version: `0.35.0`
 <!-- END GENERATED CURRENT STATE FACTS -->
 
 ## Executive Summary
@@ -231,10 +231,10 @@ Refresh this section with `./hack/refresh-current-state.sh`.
   - Coverage gates:
     - `./hack/coverage-check.sh`
     - `coverage gate passed: internal/knowledge 100.0% >= 90.0%`
-    - `coverage gate passed: internal/api 74.1% >= 65.0%`
-    - `coverage gate passed: internal/mcp 83.6% >= 70.0%`
+    - `coverage gate passed: internal/api 79.4% >= 65.0%`
+    - `coverage gate passed: internal/mcp 83.4% >= 70.0%`
     - `coverage gate passed: internal/ui 91.7% >= 80.0%`
-    - `coverage gate passed: total 78.9% >= 65.0%`
+    - `coverage gate passed: total 79.3% >= 65.0%`
 <!-- END GENERATED CURRENT STATE VERIFICATION -->
 
 ## Degraded-State Matrix
