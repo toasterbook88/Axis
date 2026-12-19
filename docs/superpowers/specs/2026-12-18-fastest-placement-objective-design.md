@@ -16,7 +16,7 @@ The capability probe contract says that absent, stale, or unstable records make 
 
 ## Non-goals
 
-`local` and `preserve` stay unimplemented. Workload taxonomy does not grow, and this slice does not change `ObservationScopeForRequirements` or which workload classes extract a model name. The model-fit filter stays unimplemented. `spread`, `headroom`, and default `capacity` stay on their current comparison steps. `Headroom()` and `PlacementCandidateExplanation.HeadroomMB` keep their pressure-adjusted meaning.
+`local` and `preserve` stay unimplemented. Workload taxonomy does not grow, and this slice does not change the fields of an observation scope or which workload classes extract a model name. Tasks of one matched class still share a scope: two different `go-build` tasks on one node are one history. `axis observations` output gains no new column. The model-fit filter stays unimplemented. `spread`, `headroom`, and default `capacity` stay on their current comparison steps. `Headroom()` and `PlacementCandidateExplanation.HeadroomMB` keep their pressure-adjusted meaning.
 
 No `axis probe` command, no `capabilities.json` store, and no reader of one. No modeled completion time. No estimate from `Resources`, `GPUInfo`, RAM, GPU score, resident-model locality, warmth, or reservation share. No automatic, scheduled, or placement-triggered probe. No hardware-specification table.
 
@@ -32,11 +32,17 @@ Add `PlacementObjectiveFastest = "fastest"`. `ParseObjective` accepts it after t
 
 ### Usable completion time
 
-A usable completion time is the ledger's `WallTimeMS` for the exact scope, and only that.
+A usable completion time is the ledger's `LastWallTimeMS` for the exact scope, and only that.
 
-The scope is `ObservationScopeForRequirements(node, reqs, "")`, the same call `empiricalObservation` makes. The lookup is `empiricalObservation`, so a record older than `ObservationStaleAfter` (7 days, `ObservationIsFresh`) is absent. On top of that helper, the record counts only when `LastSuccess` is true and `WallTimeMS > 0`. A fresh record whose last run failed, or whose wall time is zero or negative, is not a completion time. The stored `WallTimeMS` is the ledger's weighted average of recorded runs. This slice uses that stored integer. It does not reweight, and it does not read sample count, RSS, or VRAM as part of the order.
+The scope is `ObservationScopeForRequirements(node, reqs, "")`, the same call `empiricalObservation` makes, and the lookup is `empiricalObservation`, so a record older than `ObservationStaleAfter` (7 days, `ObservationIsFresh`) is absent. Three rules make that record a completion time:
 
-The ranking metric name is `predicted_completion_time`, unit `s`, provenance `empirical`. Its value is `float64(WallTimeMS) / 1000`. Lower wins. The sort key is the integer `WallTimeMS`, not the float, so a one-millisecond gap cannot collapse. `FormatRankingMetricValue` prints unit `s` with three fractional digits (`1.500s`). Other units keep today's `%.0f` rendering, so capacity and headroom text stay whole MB. The agent `axis_place` summary (`internal/agent/summarize.go`) formats metrics with its own `%.0f`, which would print 0.1 s and 0.2 s both as `0s`, so it calls `FormatRankingMetricValue` instead. That also gives its spread values their fractional digits.
+1. **The recorder uses the lookup's scope.** Today `recordExecutionOutcome` (`internal/execution/guarded.go`) passes the selected tool into the scope and the lookup passes none. They agree when one tool is required. `go-build` requires `go` and `git`, so its runs are stored under tool `go` and looked up under an empty tool, and no amount of history is ever found. The recorder passes an empty tool too, so both sides derive the scope from the requirements alone, and the `selectedTool` parameter goes away. Records already stored under the old key were never read by placement; they stay in the file, unmigrated. Newly matched records also reach the capacity tie-break and the observed-RSS exclusion, which were meant to read them.
+2. **The time is one successful run, not the average.** `WallTimeMS` averages every run, failures included, so a node with nine 10 ms failures and one 60 s success reports about 6 s. `ExecutionObservation` gains `LastWallTimeMS` (`json:"last_wall_time_ms,omitempty"`): the wall time of the most recent guarded run. `recordExecutionOutcome` sets it on success and on failure, and `mergeObservation` always takes the newer sample's value, including zero. It counts only when `LastSuccess` is true, so it is then the time of that successful run, and `ObservedAt` is that run's own time. `axis model start` records how long a server took to start, not how long a task took, so it leaves the field zero, and such a record is not a completion time. A record written before this field is missing until the next guarded run. `WallTimeMS` keeps its meaning for its existing readers.
+3. **The workload is classified.** A description that matches no class shares one scope per node with every other unmatched description, so its history belongs to unrelated tasks. When `reqs.Workload.Class` is empty or `unknown`, no feasible node has a usable completion time.
+
+The stored milliseconds are used as they are. Sample count, RSS, and VRAM are not part of the order.
+
+The ranking metric name is `predicted_completion_time`, unit `s`, provenance `empirical`. Its value is `float64(LastWallTimeMS) / 1000`. Lower wins. The sort key is the integer `LastWallTimeMS`, not the float, so a one-millisecond gap cannot collapse. `FormatRankingMetricValue` prints unit `s` with three fractional digits (`1.500s`). Other units keep today's `%.0f` rendering, so capacity and headroom text stay whole MB. The agent `axis_place` summary (`internal/agent/summarize.go`) formats metrics with its own `%.0f`, which would print 0.1 s and 0.2 s both as `0s`, so it calls `FormatRankingMetricValue` instead. That also gives its spread values their fractional digits.
 
 ### When the time order is total
 
@@ -57,7 +63,7 @@ The requested objective stays `fastest` and the source stays `explicit`, so the 
 - `DegradedTo PlacementObjective` (`json:"degraded_to,omitempty"`)
 - `Degradation string` (`json:"degradation,omitempty"`)
 
-On this path `DegradedTo` is `capacity`. `Degradation` is `missing fresh successful exact-scope observation for <names>`, where `<names>` is the feasible nodes that lack a usable time, sorted by node name ascending, joined with a comma and a space. The metric is the capacity metric (`allocatable_ram`, MB, derived), for the winner, the runner-up, and every eligible explanation row. `decisive_by` follows the capacity steps. A single feasible node still reports `only_candidate`. It still sets `DegradedTo` and `Degradation` when that node lacks a usable time, and it still uses the completion-time metric when the node has one.
+On this path `DegradedTo` is `capacity`. `Degradation` is `missing fresh successful exact-scope observation for <names>`, where `<names>` is the feasible nodes that lack a usable time, sorted by node name ascending, joined with a comma and a space. For an unclassified workload `Degradation` is instead `workload is unclassified, so recorded times may belong to other tasks`, because running the task again would not help. The metric is the capacity metric (`allocatable_ram`, MB, derived), for the winner, the runner-up, and every eligible explanation row. `decisive_by` follows the capacity steps. A single feasible node still reports `only_candidate`. It still sets `DegradedTo` and `Degradation` when that node lacks a usable time, and it still uses the completion-time metric when the node has one.
 
 `buildSuccessDecision` adds one reasoning line, immediately after the objective line: `fastest degraded to capacity: <Degradation>`. The capacity-era favored sentences stay on this path, because the sort is the capacity sort. Decisions for `capacity`, `spread`, and `headroom` leave both new fields empty.
 
@@ -100,6 +106,8 @@ Degrading to `headroom` follows the capability contract's §8 wording and contra
 
 Shipping `axis probe` and a modeled estimate in this spec would add a command and a state file, and would have to invent the arithmetic before any probe record exists. The placement contract forbids presenting an estimate the data cannot support. The probe command stays on the capability probe contract until an operator-invoked producer exists.
 
+Passing the selected tool into the lookup as well would also make the scopes agree, but the tool is chosen per node after ranking, so the lookup would have to predict it. An average over successes only would smooth noise, at the cost of a second counter and of old runs weighing as much as recent ones; the last run is one field, and its age is the record's own `ObservedAt`. Excluding the unmatched class at recording time would also take its history from the capacity tie-break and the observed-RSS exclusion.
+
 Reusing `compareObservationPreference` would let RSS and VRAM outrank wall time. The contract's metric is completion time.
 
 ## Research
@@ -117,10 +125,15 @@ No throughput change is claimed. The sort stays one comparison pipeline over the
 Use `./hack/hermetic-go-test.sh` on the packages touched. Cover at least:
 
 - `ParseObjective` accepts `fastest`, `FASTEST`, and a padded `fastest`. `local` and `preserve` still fail, and the error lists `capacity, spread, headroom, or fastest`. An empty objective still resolves to default capacity. `spread` and `headroom` still resolve as they do now.
-- Two feasible nodes, same request, both with a fresh successful exact-scope observation. The lower `WallTimeMS` wins even though that node has less allocatable RAM and no GPU. `DegradedTo` and `Degradation` are empty. The metric name is `predicted_completion_time`, the unit is `s`, the provenance is `empirical`, and the value is the milliseconds divided by 1000. `decisive_by` is `predicted_completion_time`. The runner-up line uses the same metric. The rendered value for 1500 ms is `1.500s`.
+- Two feasible nodes, same request, both with a fresh successful exact-scope observation. The lower `LastWallTimeMS` wins even though that node has less allocatable RAM and no GPU. `DegradedTo` and `Degradation` are empty. The metric name is `predicted_completion_time`, the unit is `s`, the provenance is `empirical`, and the value is the milliseconds divided by 1000. `decisive_by` is `predicted_completion_time`. The runner-up line uses the same metric. The rendered value for 1500 ms is `1.500s`.
 - Equal wall times select the earlier node name, including when the later name has the GPU. `TieBreak` is the node-name tie-break.
 - One feasible node lacks a usable time and has more allocatable RAM. The other has a usable time and less RAM. The winner is the larger-RAM node, the same node `capacity` selects. A sort that preferred nodes with a wall time would select the other node, and this test fails on that sort. `DegradedTo` is `capacity`. `Degradation` names only the node that lacks the time. The winner, the runner-up, and every eligible explanation metric are `allocatable_ram`. The reasoning contains `fastest degraded to capacity:`.
-- A fresh observation with `LastSuccess` false, a fresh observation with `WallTimeMS` of 0, and an observation older than 7 days are each missing. A set where every feasible node is missing degrades, and the reason lists every feasible name in ascending order.
+- Through `recordExecutionOutcome`, not a hand-built scope: record one successful `go-build` run on each of two nodes, then rank with `fastest`. The faster node wins with no degradation. This fails while the recorder passes the selected tool.
+- Through `recordExecutionOutcome`: one node has nine 10 ms failures and then a 60 s success, the other has one 10 s success. The second node wins, and the first reports `60.000s`.
+- A failure after a success makes the node missing. A later `axis model start` sample for the same scope also makes it missing.
+- `class` `unknown` and an empty class degrade with the unclassified reason even when every feasible node has a fresh successful record in that scope.
+- A state file without `last_wall_time_ms` loads, and its records are missing for `fastest` while the capacity tie-break still reads them.
+- A fresh observation with `LastSuccess` false, a fresh observation with `LastWallTimeMS` of 0, and an observation older than 7 days are each missing. A set where every feasible node is missing degrades, and the reason lists every feasible name in ascending order.
 - One feasible node with a usable time reports `only_candidate` and the completion-time metric, with no degradation. One feasible node without a usable time reports `only_candidate`, the capacity metric, and the degradation.
 - A non-degraded fastest decision does not contain `empirical history favored`, `resident model locality favored`, or `lower cluster reservation share favored`.
 - An ineligible node's observation does not count. The feasible set is what the degradation decision sees.
