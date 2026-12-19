@@ -133,3 +133,35 @@ Questions:
 - Is the legacy POST without an expiry intended? open: the maintainer's intent decides it; this spec records it as a non-goal and leaves a ledger-wide lifetime cap to a separate spec.
 
 Note: The reviewer traced the code at Head, ran verify-specs, verify-public-boundary and verify-doc-facts in a clone, checked mcp-go v1.9.0 and the encoding/json overflow rule, grepped the heartbeat text and every 86400 literal, and fetched the Consul and Kubernetes pages; the guard blocked its probe tests, so F1 to F3, F5 and F7 rest on static reading, which the author re-checked against the code at Head. The author fetched the Vault page cited in the revision and confirmed the explicit max TTL quote.
+
+Kind: diff
+Reviewer: fresh-context headless Grok session
+Model: xAI Grok
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: 3495845f527b0077d7d2117489f7ab0445b5069e
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Minor: a caller-set expiry was checked against one clock reading and admitted against a later one, so a clock step back in between could store more than 24 h. fixed in af7d8c9b (rechecked at admission; `TestCallerExpiryBoundSurvivesClockStep` fails without it).
+2. Minor: the documentation grep in Verification matched the specs themselves. fixed in af7d8c9b (narrowed to the runbooks, the reservations guide and `internal`).
+
+Questions:
+- Can an isolated issuer also store more than 24 h after a backward clock step? verified: by reading. The recheck in af7d8c9b is not limited to standalone ledgers, so it covers an issuer grant too; no issuer probe was run.
+- Do deployed MCP clients request `duration_seconds` above 86400? open: needs client configs or live ledger entries, which are operator state.
+
+Note: The reviewer ran the mcp, reservation and api tests in a clone, probed Base and Head, and confirmed that `TestLeaseDurationRefused` fails when the handler cap is removed. It did not re-fetch the Consul, Kubernetes and Vault pages.
+
+Kind: diff
+Reviewer: fresh-context Claude subagent
+Model: Anthropic Claude
+Base: 8ccaa519089bb0d8d49b70cee88c33c2f1096528
+Head: 3495845f527b0077d7d2117489f7ab0445b5069e
+Date: 2026-12-19
+Verdict: approve-with-changes
+
+1. Minor: the advice to request a new lease omitted the fresh ID that a second grant needs, so a caller that released and repeated its request was refused as a duplicate. fixed in 5568871d (tool description, both runbooks and the reservations guide).
+2. Minor: the documentation grep could not pass as written. fixed in af7d8c9b.
+
+Questions: none.
+
+Note: The reviewer ran the full suite, race tests on the three changed packages, lint and the repo gates in a clone. Seven of its eight single-change mutations were caught. Removing only the relative-TTL operand in `reserve()` was not, because `ReserveFromSnapshot` and `PrepareLease` check it first.
