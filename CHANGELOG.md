@@ -2,6 +2,9 @@
 
 ### Read before upgrading
 
+* After upgrading, restart the AXIS daemon and every `axis mcp serve` process.
+  An older daemon's cached snapshot is read as having no current tools or GPUs,
+  and older processes do not record spent IDs (#748).
 * Lease and reservation IDs are single-use, even after release, expiry or a
   restart. A request without an ID that is identical to an earlier one is
   refused as a duplicate, over MCP and HTTP. Send a fresh ID for new work
@@ -15,15 +18,18 @@
   `axis model start` and `resume` do not use expired readings. A daemon refresh
   interval above 90 seconds leaves gaps with no eligible node (#748).
 * Partial nodes are never selected. Previously an Ollama task could be placed
-  on a partial node with Ollama installed (#748).
+  on a partial node with Ollama installed (#746).
+* `axis model start` and `resume` refuse a node whose collection was partial or
+  whose identity conflicts, even when you name it (#746, #748).
 * MCP lease requests longer than 24 hours are refused, and so are negative
   durations and wrongly typed fields. Heartbeats do not extend a lease
   (#748, #754).
 * `AXIS_LEASE_STALENESS_THRESHOLD` above 90 seconds no longer extends how old
   a snapshot a lease can use (#748).
-* `POST /v2/reservations` refuses unknown, null and duplicate fields, and IDs
-  with `/ \ % ? #`, control characters, surrounding spaces or a reserved
-  prefix (#748).
+* `POST /v2/reservations` refuses unknown, null and duplicate fields (#748).
+* Lease and reservation IDs cannot be `.` or `..`, or contain `/ \ % ? #`,
+  control characters, surrounding spaces or a reserved prefix, over MCP and
+  HTTP (#748).
 
 ### Features
 
@@ -59,12 +65,13 @@
 * A guarded task keeps its RAM reservation while it runs. Previously the
   reservation could be dropped after five minutes and the RAM granted again
   (#753).
-* In the final answer round of a timed interactive turn, a tool call written as
-  XML-style text is no longer shown as the answer. In other rounds, a
-  well-formed call to a directly offered tool now runs, with the usual
-  approvals (#752).
-* When no node is eligible, the text output of `axis task context` lists up to
-  10 observed nodes and why each was excluded (#746, #749).
+* In the final answer round of a timed interactive turn, a well-formed
+  XML-style `<tool_call>` naming a known tool is no longer shown as the answer.
+  In other rounds, such a call to a directly offered tool now runs, with the
+  usual approvals (#752).
+* When no node has usable capacity (none is complete, current and free of
+  identity conflicts), the text output of `axis task context` lists up to 10
+  observed nodes and why (#746, #749).
 * Gossip goes only to configured nodes that are not known to be dead, and pauses
   when the configuration changes until the new one validates (#745).
 
