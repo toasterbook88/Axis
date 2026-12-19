@@ -45,7 +45,7 @@ go run ./cmd/axis mcp serve
 
 **Advisory lease tools (3, not marked read-only — they write to the local reservation ledger; request/release carry `destructiveHint: true`, heartbeat `false`):**
 
-- Tool: `triangle_request_lease` (`duration_seconds` is at most 86400, 24 h; 0 or omitted gives 120 s; request a new lease for longer work)
+- Tool: `triangle_request_lease` (`duration_seconds` is at most 86400, 24 h; 0 or omitted gives 120 s; request a new lease with a fresh `id` for longer work)
 - Tool: `triangle_release_lease`
 - Tool: `triangle_heartbeat_lease` (liveness refresh; does not extend expiry: `LoadReadOnly` then `Heartbeat`; does not reclaim unrelated stale/expired siblings)
 

@@ -127,7 +127,7 @@ Reservations are liveness-sensitive. Each reservation carries a `LastHeartbeat` 
 
 If a reservation misses heartbeats for longer than the **stale window** (default **2 minutes**, `HeartbeatStaleWindow` in `internal/reservation/ledger.go`), it is considered stale and eligible for reclamation.
 
-Reservations may also carry an optional hard `ExpiresAt`. When that time passes, the reservation is unconditionally expired regardless of heartbeats. An ordinary grant that sets one can place it at most 24 hours after admission (`MaxLeaseTTL` in `internal/reservation/lease_operations.go`). Heartbeats do not extend it; request a new lease for longer work.
+Reservations may also carry an optional hard `ExpiresAt`. When that time passes, the reservation is unconditionally expired regardless of heartbeats. An ordinary grant that sets one can place it at most 24 hours after admission (`MaxLeaseTTL` in `internal/reservation/lease_operations.go`). Heartbeats do not extend it; request a new lease with a fresh ID for longer work.
 
 ## 4. Reservations vs. execution
 

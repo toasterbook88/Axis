@@ -37,7 +37,7 @@ The uncapped MCP range predates #748. On main before it, MCP read the field with
    - `null` is still refused, and zero still means 120.
 4. **Schema and descriptions.** The pinned mcp-go v1.9.0 provides `mcpproto.Min` and `mcpproto.Max` for `WithInteger`. Add `Min(0)` and `Max(maxSeconds)` to `duration_seconds`. Do not use `Min(1)`, because 0 is the documented default.
    - The server does not enable input-schema validation, so the bound is advisory to clients and the handler check stays authoritative.
-   - New `duration_seconds` description: "Optional lease duration in seconds, 0–86400 (24 h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease for longer work."
+   - New `duration_seconds` description: "Optional lease duration in seconds, 0–86400 (24 h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease with a fresh id for longer work."
    - New `triangle_heartbeat_lease` description: "Refresh liveness for an active lease. Does not extend its expiry. Loads the ledger without reclaiming stale or expired siblings."
 5. **Docs.** State the 24 h maximum and the request-a-new-lease rule where MCP clients read about leases:
    - `docs/runbooks/external-agent-substrate.md`, the doc AGENTS.md names for MCP clients

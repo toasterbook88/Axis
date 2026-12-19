@@ -55,7 +55,7 @@ func registerTriangleTools(s *mcpserver.MCPServer, useCache bool, cacheAddr stri
 				"duration_seconds",
 				mcpproto.Min(0),
 				mcpproto.Max(maxLeaseSeconds),
-				mcpproto.Description(fmt.Sprintf("Optional lease duration in seconds, 0–%d (%d h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease for longer work.", maxLeaseSeconds, reservation.MaxLeaseTTL/time.Hour)),
+				mcpproto.Description(fmt.Sprintf("Optional lease duration in seconds, 0–%d (%d h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease with a fresh id for longer work.", maxLeaseSeconds, reservation.MaxLeaseTTL/time.Hour)),
 			),
 			mcpproto.WithString(
 				"description",

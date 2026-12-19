@@ -262,7 +262,7 @@ func TestLeaseToolSchema(t *testing.T) {
 	if duration.Minimum == nil || *duration.Minimum != 0 || duration.Maximum == nil || *duration.Maximum != 86400 {
 		t.Errorf("duration_seconds bounds: %s", data)
 	}
-	if want := "Optional lease duration in seconds, 0–86400 (24 h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease for longer work."; duration.Description != want {
+	if want := "Optional lease duration in seconds, 0–86400 (24 h). 0 or omitted gives the 120 s default. Heartbeats do not extend it; request a new lease with a fresh id for longer work."; duration.Description != want {
 		t.Errorf("duration_seconds description %q, want %q", duration.Description, want)
 	}
 	if got, want := tools["triangle_heartbeat_lease"].Tool.Description, "Refresh liveness for an active lease. Does not extend its expiry. Loads the ledger without reclaiming stale or expired siblings."; got != want {

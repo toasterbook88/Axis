@@ -45,8 +45,9 @@ CLI/HTTP/MCP fact plane instead.
   (`destructiveHint: false`).
 - `triangle_request_lease` accepts `duration_seconds` up to 86400 (24 h) and
   refuses more; 0 or omitted gives 120 s. A lease cannot be extended. Request
-  a new lease for longer work. If both do not fit on the node, release the
-  first; another requester can take the capacity in between.
+  a new lease with a fresh `id` for longer work; repeating the first request is
+  refused as a duplicate, even after release. If both do not fit on the node,
+  release the first; another requester can take the capacity in between.
 - `placement_decision` returns the selected node; `simulate_workload_plan`
   returns the ranked candidate list. Cache behavior is serve-time `--cached` /
   session cache — there is no per-call `cached` argument on simulate.
