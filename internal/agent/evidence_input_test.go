@@ -164,3 +164,27 @@ func TestEvidenceRepeatedTies(t *testing.T) {
 		chunks[0], chunks[1] = chunks[1], chunks[0]
 	}
 }
+
+func TestEvidenceRoundingBoundary(t *testing.T) {
+	makechunk := func(a, b, x int) string {
+		return strings.Repeat("a ", a) + strings.Repeat("b ", b) + strings.Repeat("x ", x)
+	}
+	chunks := []string{makechunk(14, 47, 49), makechunk(23, 23, 64)}
+	for range 10 {
+		chunks = append(chunks, "a b")
+	}
+	for range 12 {
+		chunks = append(chunks, makechunk(0, 0, 18))
+	}
+	for range 24 {
+		chunks = append(chunks, makechunk(0, 0, 17))
+	}
+	for range 2 {
+		input, _ := json.Marshal(map[string]any{"question": "a b", "chunks": chunks, "keep": 1})
+		got, err := EvidencePrompt(strings.NewReader(string(input)))
+		if err != nil || !strings.Contains(got, "\"index\":0") {
+			t.Errorf("first doc has %d a's, expected index 0, got %s err=%v", strings.Count(chunks[0], "a"), got, err)
+		}
+		chunks[0], chunks[1] = chunks[1], chunks[0]
+	}
+}

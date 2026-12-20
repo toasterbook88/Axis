@@ -7,11 +7,13 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/agent"
+	"github.com/toasterbook88/axis/internal/chat"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
@@ -104,6 +106,76 @@ func TestEvidenceDoesNotReopenPicker(t *testing.T) {
 		p := agentStartupBackendParams{In: startupSelectionInput(consumed), Out: os.Stdout}
 		if startupPickerWanted(p, false) == consumed {
 			t.Fatalf("picker when consumed=%v", consumed)
+		}
+	}
+}
+
+type evidenceRecordingBackend struct{ request string }
+
+func (b *evidenceRecordingBackend) ChatStream(_ context.Context, messages []chat.Message, _ []chat.ToolDef, w io.Writer) (chat.Message, error) {
+	for _, msg := range messages {
+		if msg.Role == chat.RoleUser {
+			b.request += msg.Content
+		}
+	}
+	return answer("OK"), nil
+}
+func TestEvidenceStdinRoundTrip(t *testing.T) {
+	prevSetup, prevLoad := agentStartupBackendFn, loadAgentShellRuntime
+	t.Cleanup(func() { agentStartupBackendFn, loadAgentShellRuntime = prevSetup, prevLoad })
+	t.Setenv("AXIS_HOME", t.TempDir())
+	path := chat.PersistPath("agent")
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(path, []byte("persist-canary"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	loadAgentShellRuntime = func(context.Context) (*runtimectx.Context, error) { return readyRuntime(), nil }
+	var emptyRequest string
+	for _, tc := range []struct {
+		input      string
+		keep       string
+		positional bool
+	}{
+		{"{\"chunks\":[\"omit-canary\",\"retain-canary\"],\"question\":\"query\",\"keep\":1,\"semantic\":[1]}", "retain-canary", false},
+		{"{\"chunks\":[],\"question\":\"query\"}", "query", false},
+		{"", "query", true},
+	} {
+		backend := &evidenceRecordingBackend{}
+		agentStartupBackendFn = func(p agentStartupBackendParams) (agentStartupBackendResult, error) {
+			if (p.In != nil) != tc.positional {
+				t.Error("startup picker input")
+			}
+			return agentStartupBackendResult{ActiveTarget: ModelChoice{Model: "fixture", SecurityClass: agent.BackendRemote, Protocol: agent.ProtocolCloud}, Backend: backend}, nil
+		}
+		cmd := newRootCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(io.Discard)
+		cmd.SetIn(strings.NewReader(tc.input))
+		last := "--evidence-stdin"
+		if tc.positional {
+			last = "query"
+		}
+		if e := executeRoot(cmd, []string{"agent", "-p", "--format", "json", last}); e != nil {
+			t.Fatal(e)
+		}
+		if !decodeAgentDoc(t, buf.String()).OK {
+			t.Fatal(buf.String())
+		}
+		if !strings.Contains(backend.request, tc.keep) || strings.Contains(backend.request, "omit-canary") || strings.Contains(backend.request, "persist-canary") {
+			t.Fatal(backend.request)
+		}
+		if tc.positional && backend.request != emptyRequest {
+			t.Fatal("empty evidence changed the user request")
+		}
+		if !tc.positional && tc.keep == "query" {
+			emptyRequest = backend.request
+		}
+		b, e := os.ReadFile(path)
+		if e != nil || string(b) != "persist-canary" {
+			t.Fatal(string(b), e)
 		}
 	}
 }
