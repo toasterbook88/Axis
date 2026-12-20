@@ -64,7 +64,11 @@ func setupAgentStartupBackend(p agentStartupBackendParams) (agentStartupBackendR
 		hasDefaultModel = true
 	}
 
-	choices := collectModelChoices(p.RT)
+	ref := strings.TrimSpace(p.StartupRequestedModel)
+	if strings.EqualFold(strings.TrimSpace(p.Provider), "cloud") || strings.TrimSpace(p.CloudModel) != "" {
+		ref = ""
+	}
+	choices := collectRequestedChoices(p.RT, ref)
 	var explicitTarget *ModelChoice
 	provider := p.Provider
 	cloudModel := p.CloudModel
@@ -132,7 +136,13 @@ func setupAgentStartupBackend(p agentStartupBackendParams) (agentStartupBackendR
 		(mode == "" || mode == "auto" || mode == "local") {
 		choices = appendExplicitAIModelChoice(p.Ctx, p.Model, p.RT, choices)
 	}
-	activeTarget, cloudOpts, readiness, err := resolveReadyStartupModelTarget(p.Ctx, p.StartupRequestedModel, provider, cloudModel, explicitTarget, p.RT, choices, p.Model != "", p.ErrOut)
+	if p.Ctx == nil {
+		p.Ctx = context.Background()
+	}
+	var staged stagedModelTunnel
+	defer staged.discard()
+	resolveCtx := withStartupTunnelInstaller(p.Ctx, staged.capture)
+	activeTarget, cloudOpts, readiness, err := resolveReadyStartupModelTarget(resolveCtx, p.StartupRequestedModel, provider, cloudModel, explicitTarget, p.RT, choices, p.Model != "", p.ErrOut)
 	if err != nil {
 		return agentStartupBackendResult{}, ExitCodeError{Code: ExitErrConfigLoad, Message: err.Error()}
 	}
@@ -166,6 +176,10 @@ func setupAgentStartupBackend(p agentStartupBackendParams) (agentStartupBackendR
 		}
 	}
 
+	if err := checkManagedPolicy(p.Ctx, p.RT, activeTarget); err != nil {
+		return agentStartupBackendResult{}, ExitCodeError{Code: ExitErrConfigLoad, Message: err.Error()}
+	}
+	staged.transfer(startupTunnelInstaller(p.Ctx))
 	return agentStartupBackendResult{
 		ActiveTarget: activeTarget,
 		Backend:      backend,
@@ -273,6 +287,11 @@ func cloudOptsForTarget(ctx context.Context, loadRT func(context.Context) (*runt
 	var opts agent.CloudBackendOptions
 	if target == nil {
 		return opts, fmt.Errorf("cloud target is nil")
+	}
+	if target.Managed != nil {
+		key, err := managedKey(target.Managed)
+		opts.APIKey = key
+		return opts, err
 	}
 	if target.Protocol == agent.ProtocolOpenAI {
 		if key := apiKeyForAIBackend(target.ProviderName, target.Endpoint); key != "" {
@@ -565,8 +584,12 @@ func effectiveStartupRequestedModel(flag string, rt *runtimectx.Context) string 
 		}
 	}
 	if rt != nil && rt.Snapshot != nil {
+		now := time.Now()
 		var allInstalled []string
 		for _, node := range rt.Snapshot.Nodes {
+			if !pickerEvidenceCurrent(now, rt.Snapshot.Timestamp, node) {
+				continue
+			}
 			for _, m := range node.ResidentModels {
 				allInstalled = append(allInstalled, m.Name)
 			}
@@ -650,9 +673,12 @@ func findModelTargetByRef(choices []ModelChoice, ref string) (ModelChoice, error
 		return ModelChoice{}, fmt.Errorf("model name is empty")
 	}
 	for _, c := range choices {
-		if c.ID == ref && !c.Disabled {
+		if c.ID == ref && !c.Disabled && !strings.HasPrefix(ref, "managed:") {
 			return c, nil
 		}
+	}
+	if c, ok, err := managedRef(choices, ref); ok {
+		return c, err
 	}
 	var matches []ModelChoice
 	for _, c := range choices {
@@ -728,6 +754,15 @@ func resolveStartupModelTarget(
 		return cloudOptsForTarget(context.Background(), func(context.Context) (*runtimectx.Context, error) { return rt, nil }, &c)
 	}
 
+	if providerMode != "cloud" && cloudReq == "" {
+		if c, ok, err := managedRef(choices, reqModel); ok {
+			if err != nil {
+				return ModelChoice{}, agent.CloudBackendOptions{}, err
+			}
+			opts, err := optsForChoice(c)
+			return c, opts, err
+		}
+	}
 	switch providerMode {
 	case "cloud":
 		// Only --cloud-model is an explicit cloud model request. When empty, select the

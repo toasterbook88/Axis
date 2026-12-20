@@ -26,12 +26,35 @@ import (
 // local llama.cpp/MLX residents get a localhost check, so a stale port on
 // this machine is not offered as selectable.
 func collectModelChoices(rt *runtimectx.Context) []ModelChoice {
+	return collectRequestedChoices(rt, "")
+}
+
+func collectRequestedChoices(rt *runtimectx.Context, ref string) []ModelChoice {
 	if rt == nil {
-		return nil
+		rt = &runtimectx.Context{}
 	}
-	choices := catalogModelChoices(rt.Snapshot)
+	cfg, err := loadPickerPolicy()
+	if err != nil {
+		return []ModelChoice{{ID: policyErrorID, Model: "Invalid routing policy", Disabled: true, DisabledReason: err.Error()}}
+	}
+	// A durable ID may outlive its policy. Reject it before catalog probes.
+	if strings.HasPrefix(ref, "managed:") {
+		found := false
+		if cfg != nil {
+			for _, b := range cfg.Bindings {
+				if ref == "managed:"+b.ID {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	choices := pickerCatalog(rt.Snapshot, rt.Config, cfg, time.Now())
 	choices = append(choices, cloudProviderChoices(rt.Config)...)
-	choices = append(choices, modelChoicesFromAIConfig(rt.Config)...)
+	choices = append(choices, roleChoices(cfg, rt.Config, choices)...)
 	localizeChoiceNodes(choices, rt.Snapshot)
 
 	sort.Slice(choices, func(i, j int) bool {
@@ -47,8 +70,12 @@ func collectModelChoices(rt *runtimectx.Context) []ModelChoice {
 }
 
 func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
+	return pickerCatalog(snap, nil, nil, time.Now())
+}
+
+func pickerCatalog(snap *models.ClusterSnapshot, nodeCfg *config.Config, cfg *config.AIConfig, now time.Time) []ModelChoice {
 	if snap == nil {
-		return nil
+		snap = &models.ClusterSnapshot{}
 	}
 	nodes := make(map[string]models.NodeFacts, len(snap.Nodes))
 	for _, n := range snap.Nodes {
@@ -56,12 +83,23 @@ func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
 	}
 
 	var choices []ModelChoice
+	if cfg != nil {
+		for _, binding := range cfg.Bindings {
+			choices = append(choices, managedChoice(cfg, nodeCfg, binding))
+		}
+	}
+	managedCount := len(choices)
+	matches := make(map[string]int)
 	usedIDs := map[string]bool{}
 	for _, e := range modelinventory.Catalog(snap, "").Entries {
 		if embeddingOnly(e.Capabilities) {
 			continue
 		}
 		n := nodes[e.Node]
+		stale := !pickerEvidenceCurrent(now, snap.Timestamp, n)
+		if attachResident(choices[:managedCount], matches, e, stale) {
+			continue
+		}
 		local := models.IsLocalNode(n)
 		// The pre-catalog ID, so saved defaults and /model <id> still match;
 		// a second entry for the same model on another port gains the port.
@@ -85,6 +123,7 @@ func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
 			UnknownLocality: e.Locality == models.ModelLocalityUnknown,
 			Capabilities:    append([]string(nil), e.Capabilities...),
 			Port:            e.Port,
+			LoopbackOnly:    e.LoopbackOnly,
 			ContextWindow:   e.ContextWindow,
 		}
 		if e.Engine == "ollama" {
@@ -92,6 +131,13 @@ func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
 			if n.Ollama != nil && e.Port <= 0 { // a second Ollama carries its own port
 				choice.Port = n.Ollama.Port
 			}
+		}
+		if stale {
+			choice.Loaded, choice.Loading, choice.Listed = false, false, false
+			choice.Port, choice.ContextWindow, choice.Capabilities = 0, 0, nil
+			choice.Disabled, choice.DisabledReason = true, "stale inventory observation"
+			choices = append(choices, choice)
+			continue
 		}
 		if local && e.Locality == models.ModelLocalityOnNode {
 			choice.SecurityClass = agent.BackendLocal
@@ -101,7 +147,7 @@ func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
 		} else {
 			choice.Disabled, choice.DisabledReason = true, "no valid endpoint"
 		}
-		if e.Engine != "ollama" && choice.Port <= 0 {
+		if e.Engine != "ollama" && (choice.Port <= 0 || choice.Port > 65535) {
 			choice.Disabled, choice.DisabledReason = true, "no valid endpoint"
 		}
 		switch {
@@ -109,7 +155,7 @@ func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
 			choice.Disabled, choice.DisabledReason = true, "runs in-process; no HTTP endpoint"
 		case e.State == models.ModelCatalogDown:
 			choice.Disabled, choice.DisabledReason = true, "server not answering"
-		case e.LoopbackOnly && !local:
+		case e.LoopbackOnly && !local && !tunnelCapable(nodeCfg, e.Node):
 			choice.Disabled, choice.DisabledReason = true, "bound to loopback on its node"
 		}
 		choices = append(choices, choice)
@@ -130,6 +176,19 @@ func modelChoiceDetail(c ModelChoice) string {
 		parts = append(parts, "this node", c.ProviderName)
 	default:
 		parts = append(parts, "node "+c.Node, c.ProviderName)
+	}
+	if c.Managed != nil {
+		m := c.Managed.Binding
+		parts = append(parts, "managed "+m.ID, m.Transport)
+		if m.Quantization != "" {
+			parts = append(parts, m.Quantization)
+		}
+		if m.ReplicaID != "" {
+			parts = append(parts, "replica "+m.ReplicaID)
+		}
+		if !c.Loaded && !c.Loading {
+			parts = append(parts, "load unknown")
+		}
 	}
 	if c.Loaded {
 		parts = append(parts, "loaded")
@@ -178,7 +237,7 @@ func embeddingOnly(capabilities []string) bool {
 func probeLocalResidentChoices(choices []ModelChoice, nodes map[string]models.NodeFacts) {
 	targets := map[string][]int{}
 	for i, c := range choices {
-		if c.Disabled || c.Loading || c.Protocol != agent.ProtocolOpenAI || !models.IsLocalNode(nodes[c.Node]) {
+		if c.Managed != nil || c.Disabled || c.Loading || c.Protocol != agent.ProtocolOpenAI || !models.IsLocalNode(nodes[c.Node]) {
 			continue
 		}
 		url := c.Endpoint + "/v1/models"

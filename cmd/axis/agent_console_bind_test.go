@@ -135,8 +135,14 @@ func TestLauncher_StartupTunnelYieldsToOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	install := startupTunnelInstaller(withStartupTunnelInstaller(context.Background(), l.startupTunnelInstall(gen)))
-	install(func() { startupClosed.Store(true) })
+	var staged stagedModelTunnel
+	startupTunnelInstaller(withStartupTunnelInstaller(t.Context(), staged.capture))(func() { startupClosed.Store(true) })
+	l.finishStartupModel(gen, func(current bool) {
+		if current {
+			staged.transfer(installModelTunnel)
+		}
+	})
+	staged.discard()
 	if !startupClosed.Load() {
 		t.Fatal("a stale startup tunnel must be closed")
 	}

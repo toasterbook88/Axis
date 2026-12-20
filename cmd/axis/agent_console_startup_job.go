@@ -395,6 +395,8 @@ func (j *consoleStartupJob) resolveModel(ctx context.Context, a *agent.Agent, rt
 		}
 		fmt.Fprintf(&notes, "Resolved model: %s\n", label)
 	}
+	var staged stagedModelTunnel
+	defer staged.discard()
 	res, err := j.setup(agentStartupBackendParams{
 		StartupRequestedModel: requested,
 		Provider:              j.in.provider,
@@ -402,7 +404,7 @@ func (j *consoleStartupJob) resolveModel(ctx context.Context, a *agent.Agent, rt
 		CheapModel:            j.in.cheapModel,
 		Verbose:               j.in.verbose,
 		RT:                    rt,
-		Ctx:                   withStartupTunnelInstaller(ctx, j.launcher.startupTunnelInstall(gen)),
+		Ctx:                   withStartupTunnelInstaller(ctx, staged.capture),
 		Out:                   &notes,
 		ErrOut:                &notes,
 		HideRoutingTrace:      true,
@@ -428,21 +430,24 @@ func (j *consoleStartupJob) resolveModel(ctx context.Context, a *agent.Agent, rt
 	// Decide and report under modelMu, so an operator switch is either
 	// fully before this (and wins) or fully after (and its Ready follows).
 	j.launcher.finishStartupModel(gen, func(current bool) {
+		if current && err == nil && !down {
+			err = checkManagedPolicy(ctx, rt, res.ActiveTarget)
+		}
 		switch {
 		case !current:
+			staged.discard()
 			// The operator chose a model meanwhile; theirs stands.
 			j.settleModel(console.ModelReady, console.StatusLine{Key: "model", State: console.StatusInfo, Text: consoleKeptModel})
 		case err != nil:
-			installModelTunnel(nil) // close any tunnel the failed resolution opened
+			staged.discard()
 			j.note(console.StatusFailed, err.Error())
 			j.settleNoModel()
 		case down:
-			// Its readiness check may have installed a tunnel; nothing will
-			// use it. Still the startup generation, so it is not the operator's.
-			installModelTunnel(nil)
+			staged.discard()
 			j.settleNoModel()
 		default:
 			bindAgentModelChoice(a, res.ActiveTarget, res.Backend, j.loader, window)
+			staged.transfer(installModelTunnel)
 			j.settleModel(console.ModelReady, startupModelLine(res.ActiveTarget, res.Readiness))
 		}
 	})

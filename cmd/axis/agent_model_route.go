@@ -18,7 +18,10 @@ import (
 // model's tunnel is closed only once the switch has succeeded; a failed
 // switch closes the new tunnel instead and leaves the current model working.
 func switchAgentToModelChoice(session *agentREPLSession, choice ModelChoice) error {
-	ctx := context.Background()
+	return switchAgentModelContext(context.Background(), session, choice)
+}
+
+func switchAgentModelContext(ctx context.Context, session *agentREPLSession, choice ModelChoice) error {
 	var rt *runtimectx.Context
 	var rtErr error
 	if session.Runtime != nil {
@@ -44,6 +47,9 @@ func switchAgentToModelChoice(session *agentREPLSession, choice ModelChoice) err
 	}
 	window := modelWindowLimit(ctx, routed, rt, session.Agent.ConfiguredTokenLimit())
 	apply := func() error {
+		if err := checkManagedPolicy(ctx, rt, routed); err != nil {
+			return err
+		}
 		applyModelChoice(session, routed, backend, window)
 		installModelTunnel(tunnel)
 		tunnel = nil
@@ -53,7 +59,6 @@ func switchAgentToModelChoice(session *agentREPLSession, choice ModelChoice) err
 		return session.commitModel(apply)
 	}
 	return apply()
-
 }
 
 var routeProbeFn = func(url string) bool { return probeEndpointFn(url) }
@@ -103,6 +108,18 @@ func installModelTunnel(closeFn func()) {
 // services bound only to the node's loopback. Local, cloud, and ai.yaml
 // choices are returned unchanged.
 func resolveModelRoute(ctx context.Context, rt *runtimectx.Context, choice ModelChoice) (ModelChoice, func(), error) {
+	if choice.Disabled {
+		return choice, nil, fmt.Errorf("model disabled: %s", choice.DisabledReason)
+	}
+	if choice.Managed != nil {
+		return resolveManagedRoute(ctx, rt, choice)
+	}
+	if err := checkManagedPolicy(ctx, rt, choice); err != nil {
+		return choice, nil, err
+	}
+	if choice.Port > 65535 || choice.Port < 0 || choice.Port == 0 && (choice.LoopbackOnly || choice.ProviderName == "llama.cpp" || choice.ProviderName == "mlx") {
+		return choice, nil, fmt.Errorf("invalid model port %d", choice.Port)
+	}
 	if choice.ProviderKind != "local" || choice.Node == "" || choice.Port <= 0 {
 		return choice, nil, nil
 	}
@@ -124,7 +141,7 @@ func resolveModelRoute(ctx context.Context, rt *runtimectx.Context, choice Model
 	if rt != nil && rt.Config != nil {
 		node, ok = rt.Config.FindNode(choice.Node)
 	}
-	if !ok {
+	if !ok || choice.LoopbackOnly && !tunnelCapable(rt.Config, choice.Node) {
 		return choice, nil, fmt.Errorf("model %q on node %q is not reachable: tried %s; no SSH config for the node to tunnel through", choice.Model, choice.Node, strings.Join(tried, ", "))
 	}
 	port, closeFn, err := openModelTunnelFn(ctx, node, choice.Port)
@@ -144,6 +161,9 @@ func resolveModelRoute(ctx context.Context, rt *runtimectx.Context, choice Model
 // directRouteCandidates lists base URLs to try without SSH: the listed
 // endpoint, then the node name and its observed hostname.
 func directRouteCandidates(rt *runtimectx.Context, choice ModelChoice) []string {
+	if choice.LoopbackOnly {
+		return nil
+	}
 	seen := map[string]bool{}
 	var out []string
 	add := func(base string) {

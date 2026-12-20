@@ -71,7 +71,10 @@ func resolveReadyStartupModelTarget(
 		target, opts, err := resolveStartupModelTarget(requestedModel, providerFlag, cloudModelFlag, explicit, rt, choices)
 		if err == nil && pinned && explicit == nil && requestedModel != "" && target.ProviderKind != "cloud" &&
 			!strings.EqualFold(target.Model, requestedModel) {
-			return ModelChoice{}, agent.CloudBackendOptions{}, modelUnchecked, pinnedModelUnavailable(requestedModel, choices)
+			match, ok, matchErr := managedRef(choices, requestedModel)
+			if !ok || matchErr != nil || match.ID != target.ID {
+				return ModelChoice{}, agent.CloudBackendOptions{}, modelUnchecked, pinnedModelUnavailable(requestedModel, choices)
+			}
 		}
 		if err != nil || target.Protocol == agent.ProtocolCloud || target.CloudProxy {
 			return target, opts, modelUnchecked, err
@@ -83,6 +86,21 @@ func resolveReadyStartupModelTarget(
 		ctx, cancel := context.WithTimeout(parent, startupReadyTimeout+5*time.Second)
 		verdict, reason := modelDown, ""
 		routed, tunnel, routeErr := startupRouteFn(ctx, rt, target)
+		if target.Managed != nil || target.LoopbackOnly || errors.Is(routeErr, errRoutePolicy) {
+			// Never fall through to the implicit-default retry loop after a protected selection.
+			if routeErr == nil {
+				routeErr = checkManagedPolicy(ctx, rt, routed)
+			}
+			cancel()
+			if routeErr != nil {
+				if tunnel != nil {
+					tunnel()
+				}
+				return target, opts, modelDown, routeErr
+			}
+			startupTunnelInstaller(parent)(tunnel)
+			return routed, opts, modelUnchecked, nil
+		}
 		if routeErr != nil {
 			reason = routeErr.Error()
 		} else {
@@ -143,6 +161,32 @@ func resolveReadyStartupModelTarget(
 			fmt.Fprintf(notes, "Warning: model %q is not answering (%s).\n", target.Model, reason)
 		}
 		return target, opts, verdict, nil
+	}
+}
+
+// A staged tunnel belongs to its resolver until the backend can be
+// committed. On cancellation or supersession, only the staged tunnel closes.
+type stagedModelTunnel struct {
+	stop     func()
+	received bool
+}
+
+func (s *stagedModelTunnel) capture(stop func()) {
+	s.discard()
+	s.stop, s.received = stop, true
+}
+
+func (s *stagedModelTunnel) discard() {
+	if s.stop != nil {
+		s.stop()
+	}
+	s.stop, s.received = nil, false
+}
+
+func (s *stagedModelTunnel) transfer(install func(func())) {
+	if s.received {
+		install(s.stop)
+		s.stop, s.received = nil, false
 	}
 }
 

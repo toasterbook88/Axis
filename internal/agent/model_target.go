@@ -2,6 +2,8 @@ package agent
 
 import (
 	"fmt"
+	"github.com/toasterbook88/axis/internal/config"
+	"net/http"
 	"strings"
 	"time"
 
@@ -15,11 +17,27 @@ const (
 	ProtocolCloud  = "cloud"  // cloud provider (OpenAI-compatible or Anthropic)
 )
 
+// ManagedRoute keeps the approved route distinct from the resident's runtime port.
+// No credential values are retained in a selectable target.
+type ManagedRoute struct {
+	Binding         config.ModelBinding
+	Revision        string
+	ApprovedURL     string
+	ServingNode     string
+	TunnelPort      int
+	BackendKind     string
+	KeyEnv, KeyFile string
+}
+
 // ModelTarget is the canonical identity of a selectable model: name plus the
 // protocol, provider, node, and endpoint that will receive requests.
 // Every picker/slash-command path must resolve to a ModelTarget before
 // constructing a ChatBackend.
 type ModelTarget struct {
+	Managed        *ManagedRoute `json:"-" yaml:"-"`
+	ManagedAliases []string      `json:"-" yaml:"-"`
+	LoopbackOnly   bool          `json:"-" yaml:"-"`
+
 	ID                    string
 	Model                 string
 	Protocol              string // ProtocolOllama | ProtocolOpenAI | ProtocolCloud
@@ -80,9 +98,17 @@ func BuildBackend(target ModelTarget, opts CloudBackendOptions) (ChatBackend, er
 		if endpoint == "" {
 			return nil, fmt.Errorf("openai-compatible model %q has empty endpoint", target.Model)
 		}
-		b, err := NewOpenAICompatibleBackend(endpoint, target.Model, opts.APIKey)
+		wire := target.Model
+		if target.Managed != nil {
+			wire = target.Managed.Binding.WireModel
+		}
+		b, err := NewOpenAICompatibleBackend(endpoint, wire, opts.APIKey)
 		if err != nil {
 			return nil, err
+		}
+		if target.Managed != nil {
+			b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			b.managed = true
 		}
 		b.applyOptions(opts)
 		return b, nil

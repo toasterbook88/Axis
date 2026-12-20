@@ -67,6 +67,7 @@ func nodeCatalogEntries(node models.NodeFacts) []models.ModelCatalogEntry {
 	var order []string
 	add := func(key string, e models.ModelCatalogEntry) *models.ModelCatalogEntry {
 		if existing, ok := byKey[key]; ok {
+			existing.LoopbackOnly = existing.LoopbackOnly || e.LoopbackOnly
 			return existing
 		}
 		byKey[key] = &e
