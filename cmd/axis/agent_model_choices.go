@@ -97,7 +97,7 @@ func pickerCatalog(snap *models.ClusterSnapshot, nodeCfg *config.Config, cfg *co
 		}
 		n := nodes[e.Node]
 		stale := !pickerEvidenceCurrent(now, snap.Timestamp, n)
-		if attachResident(choices[:managedCount], matches, e, stale) {
+		if attachResident(choices[:managedCount], matches, e, n, stale) {
 			continue
 		}
 		local := models.IsLocalNode(n)

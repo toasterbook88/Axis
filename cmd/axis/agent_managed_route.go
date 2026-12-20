@@ -14,6 +14,7 @@ import (
 	"github.com/toasterbook88/axis/internal/agent"
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/llmrouter"
+	"github.com/toasterbook88/axis/internal/modelinventory"
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/runtimectx"
 	"github.com/toasterbook88/axis/internal/secrets"
@@ -81,9 +82,43 @@ func managedChoice(cfg *config.AIConfig, nodes *config.Config, m config.ModelBin
 	return c
 }
 
+// The public catalog combines Ollama installations and residents by model.
+// Check process ports too, before accepting any one merged row.
+func conflictingResident(n models.NodeFacts, e models.ModelCatalogEntry) bool {
+	for _, r := range n.ResidentModels {
+		if strings.EqualFold(strings.TrimSpace(r.Runtime), e.Engine) && r.Name == e.Model && r.Port != e.Port && r.Port > 0 && e.Port > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Rejoin without probing unrelated choices. The operator can leave a picker
+// open while a snapshot expires or another replica appears.
+func refreshManagedEvidence(c *ModelChoice, rt *runtimectx.Context) {
+	c.Loaded, c.Loading, c.Port, c.ContextWindow, c.Capabilities = false, false, 0, 0, nil
+	if rt == nil || rt.Snapshot == nil {
+		return
+	}
+	now := time.Now()
+	rows := []ModelChoice{*c}
+	matches := map[string]int{}
+	for _, n := range rt.Snapshot.Nodes {
+		if !strings.EqualFold(n.Name, c.Managed.Binding.Node) || !pickerEvidenceCurrent(now, rt.Snapshot.Timestamp, n) {
+			continue
+		}
+		for _, e := range modelinventory.Catalog(&models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}, "").Entries {
+			if !embeddingOnly(e.Capabilities) {
+				attachResident(rows, matches, e, n, false)
+			}
+		}
+	}
+	*c = rows[0]
+}
+
 // Match the exact observed selector. Neither the port nor descriptive labels
 // can disambiguate two instances with the same selector.
-func attachResident(choices []ModelChoice, counts map[string]int, e models.ModelCatalogEntry, stale bool) bool {
+func attachResident(choices []ModelChoice, counts map[string]int, e models.ModelCatalogEntry, n models.NodeFacts, stale bool) bool {
 	for i := range choices {
 		c := &choices[i]
 		m := c.Managed.Binding
@@ -94,7 +129,7 @@ func attachResident(choices []ModelChoice, counts map[string]int, e models.Model
 			return true
 		}
 		counts[c.ID]++
-		if counts[c.ID] > 1 {
+		if counts[c.ID] > 1 || conflictingResident(n, e) {
 			c.Disabled, c.DisabledReason = true, "ambiguous runtime selector"
 			c.Loaded, c.Loading, c.Port, c.ContextWindow = false, false, 0, 0
 			c.Capabilities = nil
@@ -186,6 +221,7 @@ func checkManagedPolicy(ctx context.Context, rt *runtimectx.Context, c ModelChoi
 				continue
 			}
 			current := managedChoice(cfg, nodes, m)
+			refreshManagedEvidence(&current, rt)
 			if !current.Disabled && *current.Managed == *c.Managed && current.ID == c.ID && current.Model == c.Model && current.ProviderName == c.ProviderName && current.Protocol == c.Protocol {
 				return ctx.Err()
 			}
@@ -238,6 +274,13 @@ func resolveManagedRoute(ctx context.Context, rt *runtimectx.Context, c ModelCho
 			closeTunnel()
 		}
 		return c, nil, err
+	}
+	refreshManagedEvidence(&c, rt)
+	if c.Disabled {
+		if closeTunnel != nil {
+			closeTunnel()
+		}
+		return c, nil, fmt.Errorf("%w: %s", errRoutePolicy, c.DisabledReason)
 	}
 	return c, closeTunnel, nil
 }

@@ -597,3 +597,36 @@ func TestManagedStaleStartup(t *testing.T) {
 		t.Fatalf("configured choice %+v %v", got.ActiveTarget, err)
 	}
 }
+
+func TestManagedRejoinBeforeActivation(t *testing.T) {
+	for _, engine := range []string{"ollama", "llama.cpp"} {
+		t.Run(engine, func(t *testing.T) {
+			f := pickerPolicy(t, false)
+			f.cfg.Bindings[0].Engine = engine
+			n := &f.rt.Snapshot.Nodes[0]
+			n.ResidentModels[0].Runtime = engine
+			selected := f.choice(t)
+			other := n.ResidentModels[0]
+			other.Port++
+			other.ContextWindow = 4096
+			other.State = models.ModelCatalogLoading
+			n.ResidentModels = append(n.ResidentModels, other)
+			row := collectModelChoices(f.rt)[0]
+			if !row.Disabled || row.Port != 0 || row.Loaded || row.Loading || row.ContextWindow != 0 {
+				t.Fatalf("ambiguous %+v", row)
+			}
+			if err := switchAgentToModelChoice(f.session, selected); err == nil || f.calls != 0 {
+				t.Fatalf("ambiguous switch %v, calls %d", err, f.calls)
+			}
+			f.intact(t)
+			n.RuntimeEvidence.ObservedAt = time.Now().Add(-models.RuntimeMaxAge)
+			if err := switchAgentToModelChoice(f.session, selected); err != nil {
+				t.Fatal(err)
+			}
+			got := f.session.ActiveTarget
+			if got.Loaded || got.Loading || got.Port != 0 || got.ContextWindow != 0 || f.calls != 1 {
+				t.Fatalf("expired %+v calls %d", got, f.calls)
+			}
+		})
+	}
+}
