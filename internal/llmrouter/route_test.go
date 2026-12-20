@@ -163,3 +163,15 @@ func TestResolveRole_RequireModelListed_ErrorsWhenMissing(t *testing.T) {
 		t.Fatalf("expected ErrModelUnlisted, got %v", err)
 	}
 }
+
+func TestResolveRoleAllSkipped(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := &config.AIConfig{Backends: []config.AIBackendConfig{{Name: "inference", Kind: config.AIBackendOpenAICompatible, BaseURL: "https://inference.example.com/v1"}}}
+	for _, strict := range []bool{false, true} {
+		d, err := llmrouter.ResolveRole(ctx, cfg, llmrouter.ResolveRoleOptions{Model: "example", RequireModelListed: strict})
+		if d.Probed || d.Healthy || len(d.Probes) != 1 || !d.Probes[0].Skipped || (err != nil) != strict || (!strict && d.Backend != "inference") {
+			t.Errorf("strict=%t: expected unprobed route with unchanged fallback policy, got %+v err=%v", strict, d, err)
+		}
+	}
+}

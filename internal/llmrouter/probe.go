@@ -24,6 +24,7 @@ type BackendProbe struct {
 	// Preserve the response classification even if the body is truncated.
 	// Text rendering only. The JSON/YAML contract and routing use OK as before.
 	httpStatus int
+	canceled   bool
 
 	Backend   string `json:"backend" yaml:"backend"`
 	Kind      string `json:"kind" yaml:"kind"`
@@ -55,7 +56,7 @@ func (p BackendProbe) StatusLabel() string {
 		return "auth-required"
 	case p.httpStatus == http.StatusForbidden:
 		return "forbidden"
-	case p.httpStatus != 0 || p.ProbedURL == "":
+	case p.canceled || p.httpStatus != 0 || p.ProbedURL == "":
 		return "error"
 	default:
 		return "down"
@@ -117,7 +118,10 @@ func ProbeBackendForNodes(ctx context.Context, b config.AIBackendConfig, client 
 	out.Latency = time.Since(start)
 	if err != nil {
 		if ctx.Err() == context.Canceled {
-			return skippedBackendProbe(b, ctx.Err())
+			// Dispatch already occurred. Retain the attempted URL and latency.
+			out.canceled = true
+			out.Message = ctx.Err().Error()
+			return out
 		}
 		out.Message = err.Error()
 		return out
