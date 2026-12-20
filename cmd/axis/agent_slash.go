@@ -444,11 +444,11 @@ func slashSkills(session *agentREPLSession, _ []string) (bool, bool, error) {
 func slashModels(session *agentREPLSession, parts []string) (bool, bool, error) {
 	cmd := strings.ToLower(strings.TrimSpace(parts[0]))
 	rt, _ := session.Runtime(context.Background())
-	choices := collectModelChoices(rt)
 	w := session.Out
 
 	if cmd == "/model" && len(parts) >= 2 {
-		ref := strings.Join(parts[1:], " ")
+		ref := strings.TrimSpace(strings.Join(parts[1:], " "))
+		choices := collectRequestedChoices(rt, ref)
 		chosen, err := findModelTargetByRef(choices, ref)
 		if err != nil {
 			return true, false, err
@@ -459,6 +459,7 @@ func slashModels(session *agentREPLSession, parts []string) (bool, bool, error) 
 		return true, false, nil
 	}
 
+	choices := collectModelChoices(rt)
 	if len(choices) == 0 {
 		fmt.Fprintln(w, "No models found (neither local Ollama models nor enabled cloud providers).")
 		return true, false, nil

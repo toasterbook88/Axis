@@ -574,6 +574,13 @@ func TestManagedStartupPolicyLoss(t *testing.T) {
 			t.Fatalf("policy loss: %v probes %d", err, probes)
 		}
 	}
+	if _, _, err := slashModels(f.session, []string{"/model", "managed:chat"}); err == nil || probes+f.calls+f.opened != 0 {
+		t.Fatalf("slash selection after policy loss: %v probes %d", err, probes)
+	}
+	resolve := consultModelResolver(f.session.Runtime)
+	if _, _, _, err := resolve(t.Context(), " managed:chat "); err == nil || probes+f.calls+f.opened != 0 {
+		t.Fatalf("consult after policy loss: %v probes %d", err, probes)
+	}
 	f.intact(t)
 	got, err := findModelTargetByRef(collectModelChoices(f.rt), "weights")
 	if err != nil || got.Managed != nil || !got.Loaded || probes != 1 {

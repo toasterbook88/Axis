@@ -15,16 +15,19 @@ import (
 // consult error that quotes the caller's seat and does not tell the driver
 // to pull a model. BuildBackend runs only after the ref resolves.
 func consultModelResolver(loadRT func(context.Context) (*runtimectx.Context, error)) agent.ConsultResolver {
-	return consultResolver(func(ctx context.Context) []ModelChoice {
-		if loadRT == nil {
-			return nil
+	return func(ctx context.Context, seatRef string) (agent.ChatBackend, string, func(), error) {
+		list := func(ctx context.Context) []ModelChoice {
+			if loadRT == nil {
+				return nil
+			}
+			rt, err := loadRT(ctx)
+			if err != nil || rt == nil {
+				return nil
+			}
+			return collectRequestedChoices(rt, strings.TrimSpace(seatRef))
 		}
-		rt, err := loadRT(ctx)
-		if err != nil || rt == nil {
-			return nil
-		}
-		return collectModelChoices(rt)
-	}, loadRT, agent.BuildBackend)
+		return consultResolver(list, loadRT, agent.BuildBackend)(ctx, seatRef)
+	}
 }
 
 func consultResolver(
