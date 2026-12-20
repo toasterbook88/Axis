@@ -359,9 +359,9 @@ type llamaServerDiscoveryPayload struct {
 // return an empty resident-model list rather than an error.
 const MLXDiscoveryScript = `set -o pipefail;
 		MLX_OK=false
-		if command -v mlx_lm >/dev/null 2>&1; then
+		if command -v mlx_lm >/dev/null 2>&1 || command -v mlx_lm.server >/dev/null 2>&1; then
 			MLX_OK=true
-		elif python3 -c "import mlx_lm" 2>/dev/null; then
+		elif python3 -c "import importlib.util, sys; s = importlib.util.find_spec('mlx_lm'); sys.exit(0 if s is not None and s.origin is not None else 1)" 2>/dev/null; then
 			MLX_OK=true
 		fi
 		if [ "$MLX_OK" = "false" ]; then echo '{"installed":false}'; exit 0; fi
