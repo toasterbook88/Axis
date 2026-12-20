@@ -297,3 +297,18 @@ func TestModelListedTags(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeBackendCanceledAfterDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	b := config.AIBackendConfig{Name: "inference", Kind: config.AIBackendOpenAICompatible, BaseURL: srv.URL + "/v1"}
+	p := llmrouter.ProbeBackend(ctx, b, srv.Client())
+	if p.OK || p.Skipped || p.ProbedURL != srv.URL+"/v1/models" || p.StatusLabel() != "error" || !strings.Contains(p.Message, "canceled") {
+		t.Fatalf("canceled in-flight request lost attempt evidence: %+v", p)
+	}
+}
