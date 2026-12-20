@@ -1118,13 +1118,13 @@ func (l *Ledger) Entries() []Entry {
 	return out
 }
 
-// EntriesForNode returns reservations on a specific node.
+// EntriesForNode filters by charge owner, preserving the recorded node on each entry.
 func (l *Ledger) EntriesForNode(node string) []Entry {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	var out []Entry
 	for _, e := range l.entries {
-		if e.Node == node {
+		if l.owners.Node(*e) == node {
 			out = append(out, *e)
 		}
 	}

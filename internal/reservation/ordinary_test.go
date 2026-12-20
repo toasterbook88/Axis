@@ -74,6 +74,9 @@ func TestUniqueCapacityNameReuseAndRecovery(t *testing.T) {
 	if l.NodeSummaryFor(managedNode).ReservedRAMMB != 0 || l.NodeSummaryFor("returned").ReservedRAMMB != 6000 || l.Summary().TotalReservedMB != 6000 {
 		t.Fatal("charge did not move exactly once")
 	}
+	if got := l.EntriesForNode("returned"); len(got) != 1 || got[0].ID != "old" || got[0].Node != managedNode || len(l.EntriesForNode(managedNode)) != 0 {
+		t.Fatalf("listing disagrees with recovered charge: %+v", got)
+	}
 	if _, err := l.Reserve(Entry{ID: "new", Node: managedNode, RAMMB: 6000}); err != nil {
 		t.Fatal(err)
 	}

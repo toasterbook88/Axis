@@ -41,9 +41,10 @@ func TestListAndInspectReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	list := NewServer(false, "", nil).ListTools()["list_reservations"].Handler
 	listReq := mcpproto.CallToolRequest{}
 	listReq.Params.Arguments = map[string]any{}
-	listRes, err := listReservationsTool(context.Background(), listReq)
+	listRes, err := list(context.Background(), listReq)
 	if err != nil || listRes.IsError {
 		t.Fatalf("list: err=%v result=%v", err, listRes)
 	}
@@ -54,7 +55,7 @@ func TestListAndInspectReservations(t *testing.T) {
 
 	filtered := mcpproto.CallToolRequest{}
 	filtered.Params.Arguments = map[string]any{"node": "node-a"}
-	filtRes, err := listReservationsTool(context.Background(), filtered)
+	filtRes, err := list(context.Background(), filtered)
 	if err != nil || filtRes.IsError {
 		t.Fatalf("list filter: err=%v result=%v", err, filtRes)
 	}
@@ -65,7 +66,7 @@ func TestListAndInspectReservations(t *testing.T) {
 
 	other := mcpproto.CallToolRequest{}
 	other.Params.Arguments = map[string]any{"node": "missing-node"}
-	otherRes, err := listReservationsTool(context.Background(), other)
+	otherRes, err := list(context.Background(), other)
 	if err != nil || otherRes.IsError {
 		t.Fatalf("list empty filter: err=%v", err)
 	}

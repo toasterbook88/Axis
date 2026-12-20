@@ -2,29 +2,37 @@ package axismcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
+	"time"
 
 	mcpproto "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/toasterbook88/axis/internal/daemon"
+	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/reservation"
 )
 
 // registerReservationReadTools adds read-only ledger list/inspect tools.
 // Kept out of triangle.go so hack/verify-doc-facts.sh continues to treat
 // every s.AddTool in triangle.go as an advisory lease mutator.
-func registerReservationReadTools(s *mcpserver.MCPServer) {
+func registerReservationReadTools(s *mcpserver.MCPServer, cache *SessionCache) {
 	s.AddTool(
 		mcpproto.NewTool(
 			"list_reservations",
-			mcpproto.WithDescription("List local reservation ledger entries (read-only; does not reclaim stale leases). Optional node filter. Advisory observation of ledger state — not cluster capacity truth."),
+			mcpproto.WithDescription("List local reservation ledger entries (read-only; does not reclaim stale leases). Filter and global summary follow the verified charge owner when available. Entries retain their recorded node. Advisory observation of ledger state — not cluster capacity truth."),
 			mcpproto.WithReadOnlyHintAnnotation(true),
 			mcpproto.WithString(
 				"node",
-				mcpproto.Description("Optional node name; when set, only reservations on that node are returned"),
+				mcpproto.Description("Exact charge owner name, falling back to the recorded name without current evidence"),
 			),
 		),
-		listReservationsTool,
+		func(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
+			return listReservationsTool(ctx, req, cache)
+		},
 	)
 
 	s.AddTool(
@@ -54,15 +62,70 @@ func openLedgerReadOnly(ctx context.Context) (*reservation.Ledger, error) {
 	return ledger, nil
 }
 
-func listReservationsTool(ctx context.Context, req mcpproto.CallToolRequest) (*mcpproto.CallToolResult, error) {
+// A normal session miss would run discovery and load a writable ledger.
+// Only use observations already available to this reader.
+func (c *SessionCache) reservationSnapshot(ctx context.Context) *models.ClusterSnapshot {
+	if c.useCache {
+		fetchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		snap, _, err := fetchCachedSnapshot(fetchCtx, c.cacheAddr)
+		if err != nil || fetchCtx.Err() != nil {
+			return nil
+		}
+		return snap
+	}
+	id := GetSessionID(ctx)
+	c.mu.Lock()
+	entry := c.entries[id]
+	c.mu.Unlock()
+	if entry != nil && entry.snapshot != nil && models.EvidenceCurrent(entry.cachedAt, c.now(), c.ttl) {
+		return entry.snapshot // immutable session record
+	}
+	path := daemon.DefaultSnapshotPath()
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	var snap models.ClusterSnapshot
+	if err != nil || json.Unmarshal(data, &snap) != nil {
+		return nil
+	}
+	return &snap
+}
+
+func listingIdentities(snap *models.ClusterSnapshot, now time.Time) []models.NodeFacts {
+	if snap == nil || !models.EvidenceCurrent(snap.Timestamp, now, models.CoreMaxAge) ||
+		(snap.Publication != nil && snap.Publication.Ledger.Isolated) {
+		return nil
+	}
+	// Keep every row for SetNodeLimits to classify conflicts, including
+	// expired duplicates. A list needs identity evidence alone, so never
+	// import capacity or allow an expired row to establish ownership.
+	rows := slices.Clone(snap.Nodes)
+	for i := range rows {
+		rows[i].Resources = nil
+		if !models.EvidenceCurrent(rows[i].CollectedAt, now, models.CoreMaxAge) {
+			rows[i].Status = models.StatusPartial
+		}
+	}
+	return rows
+}
+
+func listReservationsTool(ctx context.Context, req mcpproto.CallToolRequest, cache *SessionCache) (*mcpproto.CallToolResult, error) {
 	node := strings.TrimSpace(req.GetString("node", ""))
 
+	snap := cache.reservationSnapshot(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ledger, err := openLedgerReadOnly(ctx)
 	if err != nil {
 		return mcpproto.NewToolResultError(err.Error()), nil
 	}
 	defer ledger.UnlockFile()
 
+	ledger.SetNodeLimits(listingIdentities(snap, cache.now()))
 	var entries []reservation.Entry
 	if node != "" {
 		entries = ledger.EntriesForNode(node)

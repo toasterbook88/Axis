@@ -457,3 +457,30 @@ func readLedgerBytes(t *testing.T) []byte {
 	}
 	return b
 }
+
+func TestEntriesForNodeFollowChargeAfterRename(t *testing.T) {
+	l, _ := managedLedgers(t)
+	if _, err := l.ReserveManaged(t.Context(), testManagedClaim("one", deviceA, 1800, 3000), fixedObservation(t)); err != nil {
+		t.Fatal(err)
+	}
+	replacement := managedFacts(managedNode, "replacement")
+	owner := managedFacts("renamed", managedID)
+	l.SetNodeLimits([]models.NodeFacts{replacement, owner})
+	if _, err := l.Reserve(Entry{ID: "new", Node: managedNode, RAMMB: 300}); err != nil {
+		t.Fatal(err)
+	}
+	before := readLedgerBytes(t)
+	got := l.EntriesForNode("renamed")
+	if len(got) != 1 || got[0].Node != managedNode || got[0].TargetStableID != managedID || got[0].RAMMB != 1800 ||
+		l.NodeSummaryFor("renamed").ReservedVRAMMB != 3000 {
+		t.Fatalf("managed charge lost or rewritten: %+v", got)
+	}
+	if old := l.EntriesForNode(managedNode); len(old) != 1 || old[0].ID != "new" {
+		t.Fatalf("wrong replacement charges: %+v", old)
+	}
+	l.SetNodeLimits([]models.NodeFacts{owner, managedFacts("duplicate", managedID)})
+	if len(l.EntriesForNode("renamed")) != 0 || len(l.EntriesForNode(managedNode)) != 2 ||
+		l.NodeSummaryFor(managedNode).ReservedRAMMB != 2100 || !bytes.Equal(before, readLedgerBytes(t)) {
+		t.Fatal("ambiguous identity must preserve both charges by recorded name")
+	}
+}
