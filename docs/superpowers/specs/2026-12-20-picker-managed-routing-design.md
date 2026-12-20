@@ -73,3 +73,74 @@ Date: 2026-12-20
 Verdict: approve
 
 Note: F1 and Q1 fixed in ed287285f849516cc18f3b45f1d6e92ea48d2606. No open questions.
+
+Kind: diff
+Reviewer: picker_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 717bc9b0c41b5a0e95f6d64c7e62371f7f223633
+Date: 2026-12-20
+Verdict: revise
+
+1. Major: Activation could retain expired or ambiguous observations. Fixed in 5c3d354 by rejoining before activation.
+2. Major: Distinct Ollama ports collapsed during catalog construction. Fixed in 5c3d354 by checking process ports.
+
+Kind: diff
+Reviewer: picker_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 5c3d354e27a704e030bd8196419df81f1e45b5bd
+Date: 2026-12-20
+Verdict: approve
+
+Note: All three independent probes and the managed routing tests passed in a fresh clone.
+
+Kind: diff
+Reviewer: picker_second
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 5c3d354e27a704e030bd8196419df81f1e45b5bd
+Date: 2026-12-20
+Verdict: revise
+
+1. Major: Slash selection could probe raw inventory before rejecting a missing managed ID. Fixed in 6501967 for both slash selection and consultation.
+
+Kind: diff
+Reviewer: picker_second
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 3042b3b932a45310f9d9ee21d60970c95d74f37f
+Date: 2026-12-20
+Verdict: approve
+
+Note: Independent slash probe and policy removal regressions passed with no raw lookups.
+
+Kind: diff
+Reviewer: picker_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 3042b3b932a45310f9d9ee21d60970c95d74f37f
+Date: 2026-12-20
+Verdict: revise
+
+1. Major: Consult could activate a withdrawn route after a successful probe. Fixed in 4d4a4a7 with a final policy and cancellation check.
+
+Kind: diff
+Reviewer: picker_second
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 4d4a4a73a91e4681d86b0c3bbacc263a7e88019c
+Date: 2026-12-20
+Verdict: approve
+
+Note: Verified cancellation and withdrawal close only the staged tunnel and return no backend.
+
+Kind: diff
+Reviewer: picker_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 4d4a4a73a91e4681d86b0c3bbacc263a7e88019c
+Date: 2026-12-20
+Verdict: approve
+
+Note: Independent policy withdrawal probe, managed routing, consultation and slash selection tests passed. The staged tunnel closed exactly once.
