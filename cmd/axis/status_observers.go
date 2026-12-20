@@ -11,6 +11,7 @@ import (
 
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 const peerFileLimit = 16 << 20
@@ -40,10 +41,25 @@ func readPeerStatus(path string) (*models.ClusterSnapshot, error) {
 		Data     statusOutput
 		Warnings []struct{ Kind, Message *string }
 	}
-	if len(raw) > peerFileLimit || json.Unmarshal(raw, &env) != nil ||
+	// A second value for a field must not replace an earlier observation.
+	var outer map[string]json.RawMessage
+	if len(raw) > peerFileLimit || persist.DecodeStrictJSON(raw, &outer) != nil {
+		return nil, fmt.Errorf("invalid peer status JSON")
+	}
+	for _, name := range []string{"schema_version", "command", "status", "ok", "data", "warnings"} {
+		if outer[name] == nil {
+			return nil, fmt.Errorf("missing peer field %q", name)
+		}
+	}
+	if json.Unmarshal(raw, &env) != nil ||
 		strings.TrimSpace(env.Data.Source) == "" || env.Schema != machineOutputSchemaV1 || env.Command != "status" ||
 		env.Warnings == nil || env.OK == nil || env.Data.Snapshot == nil {
 		return nil, fmt.Errorf("expected %s status envelope with snapshot", machineOutputSchemaV1)
+	}
+	switch env.Data.Source {
+	case "daemon-cache", "disk-cache", "live", "live-runtime", "live-fallback":
+	default:
+		return nil, fmt.Errorf("unknown peer read source")
 	}
 	status, ok := envelopeDisposition(env.Data.Source, len(env.Data.Snapshot.Warnings))
 	if env.Status != status || *env.OK != ok || len(env.Warnings) != len(env.Data.Snapshot.Warnings) {

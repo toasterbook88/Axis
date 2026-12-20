@@ -240,3 +240,69 @@ func TestObserverMisleadingDisposition(t *testing.T) {
 		}
 	}
 }
+
+func TestObserverPeerValidation(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusComplete, now)
+	for _, tc := range []struct{ name, from, to string }{
+		{"duplicateStatus", `"status": "unreachable"`, `"status":"partial", "status":"unreachable"`},
+		{"unknownSource", `"source": "daemon-cache"`, `"source": "unknown"`},
+		{"duplicateSnapshot", `"snapshot": {`, `"snapshot":{"nodes":[]}, "snapshot": {`},
+		{"aliasVantage", `"node_name": "second"`, `"node_name": "first", "NODE_NAME":"second"`},
+		{"aliasRequiredField", `"command": "status"`, `"COMMAND": "status"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := observerFixture("second", models.StatusUnreachable, now)
+			path := writeObserverFixture(t, b)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(raw, []byte(tc.from)) {
+				t.Fatalf("bad test fixture: %s", tc.from)
+			}
+			if err := os.WriteFile(path, bytes.Replace(raw, []byte(tc.from), []byte(tc.to), 1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := observerComparison(a, []string{path}, now)
+			if err == nil {
+				t.Fatalf("accepted %s %s", tc.to, got)
+			}
+		})
+	}
+}
+
+func TestObserverPrimaryName(t *testing.T) {
+	now := time.Now().Add(-time.Second)
+	a := observerFixture("first", models.StatusComplete, now)
+	b := observerFixture("second", models.StatusUnreachable, now)
+	a.Nodes[0].Name = "target\nsecond line"
+	b.Nodes[0].Name = a.Nodes[0].Name
+	defer stubStatusLiveLoader(t, func(context.Context) (*models.ClusterSnapshot, string, error) { return a, "live", nil })()
+	var out bytes.Buffer
+	cmd := statusCmd()
+	cmd.SetArgs([]string{"--live", "--peer-status", writeObserverFixture(t, b)})
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), a.Nodes[0].Name) {
+		t.Fatalf("rendered raw node name:\n%s", out.String())
+	}
+}
+func TestObserverPrimaryMeshName(t *testing.T) {
+	a := observerFixture("first", models.StatusComplete, time.Now().Add(-time.Second))
+	a.Nodes[0].Name = "learned\nsecond line"
+	a.Nodes[0].Epistemic = &models.EpistemicState{VerifiedBy: models.VerifiedByMesh}
+	defer stubStatusLiveLoader(t, func(context.Context) (*models.ClusterSnapshot, string, error) { return a, "live", nil })()
+	var out bytes.Buffer
+	cmd := statusCmd()
+	cmd.SetArgs([]string{"--live", "--peer-status", writeObserverFixture(t, observerFixture("second", models.StatusComplete, a.Timestamp))})
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), a.Nodes[0].Name) {
+		t.Fatalf("rendered raw mesh name:\n%s", out.String())
+	}
+}

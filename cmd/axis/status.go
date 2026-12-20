@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -216,7 +217,7 @@ func printStatusText(cmd *cobra.Command, snap *models.ClusterSnapshot, source, a
 		arch = n.Arch
 
 		listItems = append(listItems, NodeListItem{
-			Name:     n.Name,
+			Name:     statusDisplayName(n.Name),
 			Status:   string(n.Status),
 			OS:       osName,
 			Arch:     arch,
@@ -236,7 +237,7 @@ func printStatusText(cmd *cobra.Command, snap *models.ClusterSnapshot, source, a
 	if len(snap.Warnings) > 0 {
 		fmt.Fprintln(out)
 		for _, w := range snap.Warnings {
-			ui.FprintWarning(out, fmt.Sprintf("%s: %s", w.Node, w.Message))
+			ui.FprintWarning(out, fmt.Sprintf("%s: %s", statusDisplayName(w.Node), w.Message))
 		}
 	}
 
@@ -315,7 +316,7 @@ func printResidentModelsSection(out io.Writer, nodes []models.NodeFacts) {
 			names[i] = rm.Name
 		}
 		tbl.AddRow(
-			ui.Cyan(row.node),
+			ui.Cyan(statusDisplayName(row.node)),
 			formatResidentRuntime(row.runtime),
 			truncateModelList(names, 3),
 			formatResidentVRAM(residentRowVRAMTotal(row.models)),
@@ -625,4 +626,13 @@ func humanReadSource(source string) string {
 		}
 		return normalized
 	}
+}
+
+// Keep ordinary names unchanged. Escape controls even in the primary table
+// where names may have been learned from other machines.
+func statusDisplayName(name string) string {
+	if !strconv.CanBackquote(name) || strings.ContainsRune(name, '\t') {
+		return strconv.Quote(name)
+	}
+	return name
 }
