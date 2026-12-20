@@ -16,8 +16,11 @@ const (
 type gatewayStreamFrame struct {
 	Error   *json.RawMessage `json:"error"`
 	Choices []*struct {
-		Index int `json:"index"`
-		Delta *struct {
+		Index        json.RawMessage `json:"index"`
+		Message      json.RawMessage `json:"message"`
+		ToolCalls    json.RawMessage `json:"tool_calls"`
+		FunctionCall json.RawMessage `json:"function_call"`
+		Delta        *struct {
 			Role         string            `json:"role"`
 			Content      string            `json:"content"`
 			ToolCalls    []json.RawMessage `json:"tool_calls"`
@@ -108,18 +111,21 @@ func (state *gatewayStreamResult) acceptFrame(output io.Writer, payload string) 
 	if frame.Error != nil {
 		return gatewayRequestFailure("gateway reported a completion error")
 	}
-	if len(frame.Choices) == 0 && (frame.Usage == nil || frame.Usage.PromptTokens == nil || frame.Usage.CompletionTokens == nil || *frame.Usage.PromptTokens < 0 || *frame.Usage.CompletionTokens < 0) {
-		return gatewayRequestFailure("invalid gateway completion frame")
-	}
-	if usage := frame.Usage; usage != nil && usage.PromptTokens != nil && usage.CompletionTokens != nil &&
-		*usage.PromptTokens >= 0 && *usage.CompletionTokens >= 0 {
+	if usage := frame.Usage; usage != nil {
+		if usage.PromptTokens == nil || usage.CompletionTokens == nil || *usage.PromptTokens < 0 || *usage.CompletionTokens < 0 {
+			return gatewayRequestFailure("invalid gateway usage")
+		}
 		state.usage = pipedRunUsage{TokensIn: *usage.PromptTokens, TokensOut: *usage.CompletionTokens}
+	} else if len(frame.Choices) == 0 {
+		return gatewayRequestFailure("invalid gateway completion frame")
 	}
 	if len(frame.Choices) == 0 {
 		return nil
 	}
 	choice := frame.Choices[0]
-	if len(frame.Choices) != 1 || choice == nil || choice.Index != 0 || state.stop ||
+	if len(frame.Choices) != 1 || choice == nil || state.stop ||
+		(choice.Index != nil && string(choice.Index) != "0") ||
+		choice.Message != nil || choice.ToolCalls != nil || choice.FunctionCall != nil ||
 		(choice.Delta == nil && choice.FinishReason == "") {
 		return gatewayRequestFailure("unexpected choice in gateway completion")
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/toasterbook88/axis/internal/agent"
+	"github.com/toasterbook88/axis/internal/persist"
 	"github.com/toasterbook88/axis/internal/ui"
 )
 
@@ -85,7 +86,14 @@ func runGatewayOnly(ctx context.Context, cmd *cobra.Command, args []string, opts
 	result.State, _ = pipedRunState(result.Outcome, stop)
 	result.ExitCode = ExitCode(err)
 	result.ElapsedMS = time.Since(start).Milliseconds()
-	if writeErr := writeGatewayResult(ctx, cmd.OutOrStdout(), result); writeErr != nil {
+	// A completed or expired HTTP request no longer bounds the final write.
+	outputBudget := opts.timeout
+	if err != nil {
+		outputBudget = 300 * time.Millisecond
+	}
+	writeCtx, cancelWrite := context.WithTimeout(ctx, outputBudget)
+	defer cancelWrite()
+	if writeErr := writeGatewayResult(writeCtx, cmd.OutOrStdout(), result); writeErr != nil {
 		return ExitCodeError{Code: ExitErrIO, Message: "could not write gateway result"}
 	}
 	return err
@@ -287,7 +295,11 @@ func listGatewayModels(ctx context.Context, client http.RoundTripper, endpoint, 
 		}
 	}
 	slices.Sort(models)
-	return slices.Compact(models), nil
+	models = slices.Compact(models)
+	if ctx.Err() != nil {
+		return nil, gatewayRequestFailure("gateway catalog cancelled or timed out")
+	}
+	return models, nil
 }
 
 func selectGatewayModel(ctx context.Context, terminal ui.TerminalIO, models []string) (string, error) {
@@ -367,44 +379,7 @@ func validGatewayJSON(raw []byte) bool {
 	if !validGatewayUnicode(raw) {
 		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	return uniqueGatewayValue(dec, 0) // Unmarshal separately rejects trailing data.
-}
-
-func uniqueGatewayValue(dec *json.Decoder, depth int) bool {
-	if depth > 64 {
-		return false
-	}
-	token, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	delim, nested := token.(json.Delim)
-	if !nested {
-		return true
-	}
-	var seen map[string]bool
-	if delim == '{' {
-		seen = make(map[string]bool)
-	}
-	for dec.More() {
-		if seen != nil {
-			k, err := dec.Token()
-			name, ok := k.(string)
-			if err != nil || !ok {
-				return false
-			}
-			name = strings.ToUpper(strings.ToLower(name))
-			if seen[name] {
-				return false
-			}
-			seen[name] = true
-		}
-		if !uniqueGatewayValue(dec, depth+1) {
-			return false
-		}
-	}
-	_, err = dec.Token()
-	return err == nil
+	// Validate keys without rejecting provider-specific extension fields.
+	var value json.RawMessage
+	return persist.DecodeStrictJSON(raw, &value) == nil
 }

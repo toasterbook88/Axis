@@ -210,6 +210,8 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 		{name: "contradictory finish", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "duplicate case", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","Finish_Reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "duplicate error", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"stop"}],"error":{},"error":null}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "mixed message", stream: fixtureText + gatewayFrame(`{"choices":[{"message":{"tool_calls":[{}]},"finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "message suffix", stream: fixtureText + gatewayFrame(`{"choices":[{"message":{"content":"suffix"},"finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "unlisted", listing: `{"data":[{"id":"Model/a"}]}`, expected: ExitErrModelUnlisted},
 		{name: "failed catalog", listing: `{"error":{},"data":[{"id":"model/a"}]}`, expected: ExitErrCommandFail},
 		{name: "null row", listing: `{"data":[null,{"id":"model/a"}]}`, expected: ExitErrCommandFail},
@@ -456,5 +458,20 @@ func TestGatewayPreservesUnicode(t *testing.T) {
 	got, _, _, err := readGatewayStream(strings.NewReader(data), io.Discard)
 	if err != nil || got != "😃�\\ud800" {
 		t.Fatalf("got %q err=%v", got, err)
+	}
+}
+
+type cancelledCatalog struct{ cancel context.CancelFunc }
+
+func (c cancelledCatalog) RoundTrip(*http.Request) (*http.Response, error) {
+	c.cancel()
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fixtureCatalog))}, nil
+}
+func TestGatewayExpiredCatalogCannotSelectModel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	models, err := listGatewayModels(ctx, cancelledCatalog{cancel}, "https://example.com/v1", "")
+	if err == nil || models != nil {
+		t.Errorf("used expired catalog %v, %v", models, err)
 	}
 }

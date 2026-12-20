@@ -30,20 +30,25 @@ func main() {
 	err := executeRoot(root, args)
 	_ = events.FlushEvents(1 * time.Second)
 	if err != nil {
-		writeCommandError(root, args, os.Stderr, err)
-		os.Exit(ExitCode(err))
+		os.Exit(writeCommandError(root, args, os.Stderr, err))
 	}
 }
 
-func writeCommandError(root *cobra.Command, args []string, out io.Writer, err error) {
+func writeCommandError(root *cobra.Command, args []string, out io.Writer, err error) int {
+	requireDiagnostic := false
 	if cmd, _, findErr := root.Find(args); findErr == nil && cmd.Name() == "agent" {
-		if _, gateway := pipedFlagModes(cmd, args); gateway {
+		if machine, gateway := pipedFlagModes(cmd, args); gateway {
+			// A machine result has already reported its exit code on stdout.
+			requireDiagnostic = !machine
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			out = gatewayStreamOutput(ctx, out)
 		}
 	}
-	fmt.Fprintf(out, "error: %v\n", err)
+	if _, writeErr := fmt.Fprintf(out, "error: %v\n", err); writeErr != nil && requireDiagnostic {
+		return ExitErrIO
+	}
+	return ExitCode(err)
 }
 
 func newRootCmd() *cobra.Command {

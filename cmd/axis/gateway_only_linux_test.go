@@ -247,3 +247,66 @@ func TestGatewayStalledMultilineTerminalWriteHonorsDeadline(t *testing.T) {
 		t.Fatal("unread terminal blocked past the completion deadline")
 	}
 }
+
+func TestGatewayTimeoutFullMachinePipe(t *testing.T) {
+	endpoint, _ := gatewayTLSFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmt.Fprint(w, fixtureCatalog)
+			return
+		}
+		fmt.Fprint(w, fixtureText+fixtureStop)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	r, w := gatewayFullPipe(t)
+	root := newRootCmd()
+	root.SetOut(w)
+	root.SetErr(io.Discard)
+	done := make(chan error, 1)
+	go func() {
+		done <- executeRoot(root, []string{"agent", "-p", "--format", "json", "--timeout", "100ms", "--gateway", endpoint, "--model", "model/a", "reply"})
+	}()
+	select {
+	case e := <-done:
+		if ExitCode(e) != ExitErrIO {
+			t.Fatalf("got %v, want IO", e)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		r.Close()
+		e := <-done
+		t.Fatalf("stdout still blocked 1.5s after starting with 100ms timeout, after close=%v", e)
+	}
+}
+
+func TestGatewayUnexpectedStreamFrame(t *testing.T) {
+	for _, frame := range []string{
+		`{"choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"type":"function","id":"id","function":{"name":"tool","arguments":"{}"}}]},"finish_reason":"stop"}]}`,
+		`{"choices":[{"index":0,"message":{"role":"assistant","content":"missing answer suffix"},"finish_reason":"stop"}]}`,
+		`{"choices":[{"index":null,"delta":{"content":"!"},"finish_reason":"stop"}]}`,
+		`{"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":-1}}`,
+	} {
+		text, reason, usage, err := readGatewayStream(strings.NewReader(fixtureText+gatewayFrame(frame)+fixtureDone), io.Discard)
+		if err == nil {
+			t.Errorf("accepted %s: text=%q reason=%q usage=%+v", frame, text, reason, usage)
+		}
+	}
+}
+
+func TestGatewayDiagnosticExit(t *testing.T) {
+	out, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer out.Close()
+	for _, format := range []string{"text", "json"} {
+		root := newRootCmd()
+		args := []string{"agent", "-p", "--gateway", "http://example.com", "--model", "m", "--format", format, "q"}
+		want := ExitErrIO
+		if format == "json" {
+			want = ExitErrGeneric
+		}
+		if got := writeCommandError(root, args, out, errors.New("fixture")); got != want {
+			t.Errorf("%s: got %d want %d", format, got, want)
+		}
+	}
+}
