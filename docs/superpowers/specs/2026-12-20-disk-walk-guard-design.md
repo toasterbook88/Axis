@@ -6,11 +6,11 @@ The local collector stops waiting at a hard deadline, but a blocked directory re
 
 ## Design
 
-Use a process-local atomic guard around the local walk. Acquire before launching and release only when the walk finishes, before publishing its result. An overlapping request returns promptly with no weights and the existing truncated marker. Keep the hard deadline. Serialize remote disk inventory requests per host inside this process with a small mutex-protected set. Trim and lowercase the host key, falling back to the node name for a blank host. Release after the executor returns, even on failure. Never hold the map mutex during I/O. Distinct hosts continue concurrently.
+Use a process-local atomic guard around the local walk. Acquire before launching and release only when the walk finishes, before publishing its result. An overlapping request returns promptly with no weights and the existing truncated marker. Keep the hard deadline. Serialize remote disk inventory requests per host inside this process with a small mutex-protected set. Trim and lowercase the configured primary hostname (even when connected through a fallback), falling back to the node name for a blank host. Release after the executor returns, even on failure. Never hold the map mutex during I/O. Distinct hosts continue concurrently.
 
 ## Non-goals
 
-No on-disk cache, cross-process exclusion, pressure policy, remote process lifetime guarantee, schema change or additional hardware probes. Never treat an incomplete observation as an empty inventory.
+No on-disk cache, cross-process exclusion, pressure policy, remote process lifetime guarantee, schema change or additional hardware probes. An overlap must never be reported as a completed empty inventory. Existing handling of executor errors or malformed payloads is unchanged.
 
 ## Alternatives
 
@@ -22,4 +22,20 @@ A shared lock file and cached weight list require cross-process ownership, prove
 
 ## Tests
 
-Check normal completion, overlap, a timed-out but still running local scan, immediate reuse after completion, duplicate and distinct host keys, error release and truncated results. Run under the race detector.
+Check normal completion, overlap, a timed-out but still running local scan, immediate reuse after completion, duplicate and distinct host keys, error release and truncated results. A blocked scan test must unblock its worker and wait with a deadline for actual release, including the original hard timeout test. Run under the race detector.
+
+## Review
+
+Kind: spec
+Reviewer: disk_spec
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 825fa0406baa63ad24a16903d07a6411e12028d9
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [major] Limit the incomplete-inventory guarantee to overlaps. Resolved above.
+2. [minor] Require a bounded cleanup wait after timeout. Resolved in Tests.
+
+Questions:
+- Which host defines the key? verified: the collector retains the configured primary hostname independently of the observed hostname and the route in use.
