@@ -39,6 +39,29 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 		t.Fatalf("slashTools = (%v,%v,%v), want (true,false,nil)", handled, shouldExit, err)
 	}
 	out := ui.StripANSIAndControls(w.String())
+	var server bytes.Buffer
+	slashMCPListTools(&server, reg.Get("mock_server"))
+	checkRows := func(rendered string, expected ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, line := range strings.Split(ui.StripANSIAndControls(rendered), "\n") {
+			if !strings.HasPrefix(line, "│") {
+				continue
+			}
+			cells := strings.Split(strings.Trim(line, "│"), "│")
+			for i := range cells {
+				cells[i] = strings.TrimSpace(cells[i])
+			}
+			seen[strings.Join(cells, "|")] = true
+		}
+		for _, want := range expected {
+			if !seen[want] {
+				t.Errorf("table missing row %q", want)
+			}
+		}
+	}
+	checkRows(out, "TOOL NAME|SOURCE|SAFETY|DESCRIPTION", "mcp_mock_server_echo|mcp|Execute [deferred]|echo text")
+	checkRows(server.String(), "TOOL NAME|SAFETY|DESCRIPTION", "echo|Asks first|echo text")
 	rows := make(map[string]string)
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(strings.ReplaceAll(line, "│", " "))

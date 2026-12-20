@@ -547,7 +547,7 @@ func slashMCPListTools(w io.Writer, sc *mcpclient.ServerConnection) {
 		return
 	}
 	fmt.Fprintf(w, "\nTools exposed by %s:\n", sc.Name)
-	tbl := ui.NewTable("TOOL NAME", "SOURCE", "SAFETY", "DESCRIPTION")
+	tbl := ui.NewTable("TOOL NAME", "SAFETY", "DESCRIPTION")
 	for _, t := range tools {
 		name := sanitizeDiagnosticsText(t.Name)
 		desc := sanitizeDiagnosticsText(t.Description)
@@ -707,7 +707,7 @@ func slashTools(session *agentREPLSession, _ []string) (bool, bool, error) {
 		fmt.Fprintln(w, "\nNo tools registered.")
 		return true, false, nil
 	}
-	tbl := ui.NewTable("TOOL NAME", "SAFETY", "DESCRIPTION")
+	tbl := ui.NewTable("TOOL NAME", "SOURCE", "SAFETY", "DESCRIPTION")
 	for _, entry := range entries {
 		d := entry.Def
 		safety := ui.YellowColor.Sprint("Execute")
