@@ -54,6 +54,9 @@ measure snapshot reads per list in tests. No speed claim.
 Exercise managed and ordinary reservations, name reuse, missing and
 conflicting evidence, stale and future clocks, cached and standalone MCP
 handlers, filtered and unfiltered results, inspection and unchanged disk
-bytes. Run hermetic tests, race checks and repository gates.
+bytes. Test same-session precedence over disk, other and expired sessions,
+no runtime load on a miss, isolated issuer rejection, daemon address,
+request deadline, cancellation and availability of the ledger lock during
+the fetch. Run hermetic tests, race checks and repository gates.
 
 ## Review
