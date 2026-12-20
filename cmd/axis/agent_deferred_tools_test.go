@@ -17,7 +17,7 @@ import (
 func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 	reg := mcpclient.NewRegistry()
 	reg.Add(&mcpclient.ServerConnection{
-		Name:       "mock",
+		Name:       "mock_server",
 		InitResult: &mcp.InitializeResult{},
 		Tools:      []mcp.Tool{{Name: "echo", Description: "echo text", InputSchema: mcp.ToolInputSchema{Type: "object"}}},
 	})
@@ -39,11 +39,44 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 		t.Fatalf("slashTools = (%v,%v,%v), want (true,false,nil)", handled, shouldExit, err)
 	}
 	out := ui.StripANSIAndControls(w.String())
-	if !strings.Contains(out, "mcp_mock_echo") || !strings.Contains(out, "[deferred]") {
-		t.Fatalf("slashTools output missing deferred tag for mcp_mock_echo:\n%s", out)
+	var server bytes.Buffer
+	slashMCPListTools(&server, reg.Get("mock_server"))
+	checkRows := func(rendered string, expected ...string) map[string][]string {
+		t.Helper()
+		seen := map[string]bool{}
+		rows := map[string][]string{}
+		for _, line := range strings.Split(ui.StripANSIAndControls(rendered), "\n") {
+			if !strings.HasPrefix(line, "│") {
+				continue
+			}
+			cells := strings.Split(strings.Trim(line, "│"), "│")
+			for i := range cells {
+				cells[i] = strings.TrimSpace(cells[i])
+			}
+			seen[strings.Join(cells, "|")] = true
+			rows[cells[0]] = cells
+		}
+		for _, want := range expected {
+			if !seen[want] {
+				t.Errorf("table missing row %q", want)
+			}
+		}
+		return rows
 	}
-	if !strings.Contains(out, "tool_search") || !strings.Contains(out, "tool_call") {
-		t.Fatalf("slashTools output missing bridge tools:\n%s", out)
+	rows := checkRows(out, "TOOL NAME|SOURCE|SAFETY|DESCRIPTION", "mcp_mock_server_echo|mcp|Execute [deferred]|echo text")
+	checkRows(server.String(), "TOOL NAME|SAFETY|DESCRIPTION", "echo|Asks first|echo text")
+	for _, name := range []string{"tool_search", "tool_call", "read_file"} {
+		if row := rows[name]; len(row) != 4 || row[1] != "binary" || row[3] == "" {
+			t.Fatalf("wrong tool row for %s: %q", name, row)
+		}
+	}
+	if !strings.HasPrefix(rows["read_file"][2], "Auto-approved") {
+		t.Fatal("lost read_file approval label")
+	}
+	var local agent.ToolCatalogEntry
+	local.Def.Function.Name = "mcp_unregistered"
+	if row := toolCatalogRow(a, local); row[0] != "mcp_unregistered" || row[1] != "binary" {
+		t.Fatal("inferred registration from prefix")
 	}
 }
 

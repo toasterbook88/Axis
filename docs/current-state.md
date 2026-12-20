@@ -107,6 +107,7 @@ The live repo currently contains:
 - Snapshot vantage metadata naming the collecting host, cloned through reservation overlays. `axis summary` renders vantage-labeled reachability (`vantage → node` network class and SSH handshake duration) and does not draw node-to-node edges from subnet equality
 - Exact-scope execution observations in persisted local state, separate from failure memory, with mandatory wall time and best-effort RAM/VRAM peaks when directly observed; when a non-empty model name is known, observation scopes are keyed per model so different models on the same node accumulate independent empirical histories, and when no model name is known they intentionally fall back to the legacy non-model key for backward compatibility
 - Hard empirical filter in placement: nodes whose freshly-observed `ObservedRSSMB` exceeds current allocatable RAM are excluded from `FilterCandidates` before ranking begins
+- Text `axis status` names the collection observer. Compare trusted same-roster exports from `axis status --cached-only --format json` with `axis status --cached-only --peer-status peer.json` (up to eight files, no watch). Both observers need stable IDs. Rows match by configured name only. A disagreement means complete and unreachable observations within five minutes, possibly at different times. It establishes neither path failure nor downtime. Missing, stale, future or partial observations count as unknown. Treat exported files as private inventory.
 - `axis status` renders a RESIDENT MODELS table showing which models are live on each node, grouped by runtime (ollama, llama.cpp, mlx, apple-foundation-models), with stable canonical ordering and `+N more` truncation for wide lists
 - `axis doctor` "Disk space" check, from the daemon snapshot it already loads: warns for each node whose root volume has under 10% free (the kubelet's default eviction threshold), "critically low" under 3%, judged so that the collectors' whole-GiB rounding cannot raise a false warning; names nodes without disk facts; advisory only, so it never changes the exit code, `--strict` included
 - `axis doctor` probes local AI backends (llama-server and MLX) and configured `~/.axis/ai.yaml` HTTP backends as advisory checks; skipped ai.yaml probes (overall budget spent) warn without a repair Fix; probe errors surface stderr for actionability without blocking core SSH/config checks
@@ -140,6 +141,11 @@ The live repo currently contains:
 - `axis agent` appends private, bounded daily JSONL session logs beneath `~/.axis/logs` for interactive and one-shot runs. Logging failures do not fail a turn, and one-shot runs do not overwrite `agent-history.json`; only the interactive REPL/console saves the resume file. See `docs/runbooks/agent-session-logs.md` for captured fields, redaction, retention and storage limits.
 
 The core observation pipeline is reasonably clean. The execution and chat surfaces are where most of the risk now lives.
+
+For local llama-server instances, readiness and query access are separate.
+The CLI checks process ownership and public health for readiness. It binds
+authenticated queries to a single configured local backend. See
+[direct llama-server queries](runbooks/ai-config.md#direct-llama-server-queries).
 
 ## Command Surface
 

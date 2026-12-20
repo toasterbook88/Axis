@@ -20,7 +20,16 @@ func TestDatalessFlags(t *testing.T) {
 
 func TestScanDiskWeightsBoundedStopsWaitingOnBlockedScan(t *testing.T) {
 	release := make(chan struct{})
-	defer close(release)
+	defer func() {
+		close(release)
+		end := time.Now().Add(time.Second)
+		for localDiskWeightInFlight.Load() {
+			if time.Now().After(end) {
+				t.Fatal("scan still active after unblocking")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	restoreFn, restoreLimit := scanDiskWeightsFn, diskWeightHardLimit
 	t.Cleanup(func() { scanDiskWeightsFn, diskWeightHardLimit = restoreFn, restoreLimit })
 	scanDiskWeightsFn = func(context.Context, DiskWeightScanConfig) DiskWeightScanResult {
@@ -33,6 +42,10 @@ func TestScanDiskWeightsBoundedStopsWaitingOnBlockedScan(t *testing.T) {
 	res := scanDiskWeightsBounded(context.Background(), DiskWeightScanConfig{})
 	if !res.Truncated || len(res.Weights) != 0 {
 		t.Fatalf("res = %+v, want truncated and empty", res)
+	}
+	scanDiskWeightsFn = func(context.Context, DiskWeightScanConfig) DiskWeightScanResult { return DiskWeightScanResult{} }
+	if res := scanDiskWeightsBounded(t.Context(), DiskWeightScanConfig{}); !res.Truncated {
+		t.Fatal("started another scan after timeout")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("waited %s on a blocked scan", elapsed)
