@@ -170,6 +170,8 @@ dating a payload on receipt or using the history window for live decisions.
 - Test just inside, at and beyond both limits, clock skew, missing time,
   unavailable coverage, group member and edge expiry, legacy replay at
   300 and 301 s, omitted hops, and the actual CLI with 150-second data.
+  Sample UTC after decoding. Test a delayed reader moving the age from
+  89 to 91 seconds while an explicit replay clock remains fixed.
   The five-minute observer report remains a diagnostic only.
 
 ## Acceptance
@@ -426,3 +428,13 @@ Date: 2026-12-14
 Verdict: approve
 
 Note: No findings or questions. Verified empty and null hop replay, strict input checks, finite medians and focused race tests.
+
+Kind: spec
+Reviewer: compspec
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 5b822e610353a32f21f33431f45c68399ff1fe8d
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Require delayed input regression coverage. Added a clock-crossing acceptance case.
