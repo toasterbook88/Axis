@@ -41,9 +41,10 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 	out := ui.StripANSIAndControls(w.String())
 	var server bytes.Buffer
 	slashMCPListTools(&server, reg.Get("mock_server"))
-	checkRows := func(rendered string, expected ...string) {
+	checkRows := func(rendered string, expected ...string) map[string][]string {
 		t.Helper()
 		seen := map[string]bool{}
+		rows := map[string][]string{}
 		for _, line := range strings.Split(ui.StripANSIAndControls(rendered), "\n") {
 			if !strings.HasPrefix(line, "│") {
 				continue
@@ -53,29 +54,24 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 				cells[i] = strings.TrimSpace(cells[i])
 			}
 			seen[strings.Join(cells, "|")] = true
+			rows[cells[0]] = cells
 		}
 		for _, want := range expected {
 			if !seen[want] {
 				t.Errorf("table missing row %q", want)
 			}
 		}
+		return rows
 	}
-	checkRows(out, "TOOL NAME|SOURCE|SAFETY|DESCRIPTION", "mcp_mock_server_echo|mcp|Execute [deferred]|echo text")
+	rows := checkRows(out, "TOOL NAME|SOURCE|SAFETY|DESCRIPTION", "mcp_mock_server_echo|mcp|Execute [deferred]|echo text")
 	checkRows(server.String(), "TOOL NAME|SAFETY|DESCRIPTION", "echo|Asks first|echo text")
-	rows := make(map[string]string)
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(strings.ReplaceAll(line, "│", " "))
-		if len(fields) > 0 {
-			rows[fields[0]] = strings.Join(fields[1:], " ")
+	for _, name := range []string{"tool_search", "tool_call", "read_file"} {
+		if row := rows[name]; len(row) != 4 || row[1] != "binary" || row[3] == "" {
+			t.Fatalf("wrong tool row for %s: %q", name, row)
 		}
 	}
-	for name, want := range map[string]string{
-		"mcp_mock_server_echo": "mcp Execute [deferred]",
-		"tool_search":          "binary ", "tool_call": "binary ", "read_file": "binary Auto-approved",
-	} {
-		if !strings.HasPrefix(rows[name], want) {
-			t.Errorf("%s: got %q, want prefix %q", name, rows[name], want)
-		}
+	if !strings.HasPrefix(rows["read_file"][2], "Auto-approved") {
+		t.Fatal("lost read_file approval label")
 	}
 	var local agent.ToolCatalogEntry
 	local.Def.Function.Name = "mcp_unregistered"
