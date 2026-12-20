@@ -187,3 +187,34 @@ func TestObserverCommand(t *testing.T) {
 		t.Fatalf("%v %s", err, got)
 	}
 }
+
+func TestObserverComparisonIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusComplete, now)
+	b := observerFixture("second", models.StatusUnreachable, now)
+	b.Nodes[0].Name = "TARGET"
+	compare := func() (string, error) { return observerComparison(a, []string{writeObserverFixture(t, b)}, now) }
+	if out, err := compare(); err != nil || !strings.Contains(out, "disagreement") {
+		t.Fatal(out, err)
+	}
+	b.Nodes = append(b.Nodes, a.Nodes[0])
+	if _, err := compare(); err == nil {
+		t.Fatal("accepted duplicate node")
+	}
+	b.Nodes = b.Nodes[:1]
+	b.Vantage.NodeName = "FIRST"
+	if _, err := compare(); err == nil {
+		t.Fatal("accepted duplicate observer")
+	}
+	b.Vantage.NodeName = "second"
+	mesh := &models.EpistemicState{VerifiedBy: models.VerifiedByMesh}
+	b.Nodes[0].Epistemic = mesh
+	if out, err := compare(); err != nil || strings.Contains(out, "disagreement") || !strings.Contains(out, "observed complete") {
+		t.Fatal(out, err)
+	}
+	a.Nodes[0].Epistemic = mesh
+	b.Nodes[0].Epistemic = nil
+	if out, err := compare(); err != nil || strings.Contains(out, "unreachable") || !strings.Contains(out, "mesh") || !strings.HasSuffix(strings.TrimSpace(out), "unknown") {
+		t.Fatal(out, err)
+	}
+}

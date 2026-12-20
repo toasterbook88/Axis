@@ -72,22 +72,28 @@ func observerComparison(primary *models.ClusterSnapshot, paths []string, now tim
 			return fmt.Errorf("missing observer name or stable ID")
 		}
 		name, id := strings.TrimSpace(v.NodeName), models.NormalizeStableID(v.StableID)
-		if names[name] || ids[id] {
+		key := strings.ToLower(name)
+		if names[key] || ids[id] {
 			return fmt.Errorf("duplicate observer %q", name)
 		}
-		names[name], ids[id] = true, true
+		names[key], ids[id] = true, true
 		observers = append(observers, name)
 		index := make(map[string]observerRow, len(s.Nodes))
 		for i := range s.Nodes {
 			n := &s.Nodes[i]
-			if _, ok := index[n.Name]; ok || strings.TrimSpace(n.Name) == "" {
+			key := strings.ToLower(strings.TrimSpace(n.Name))
+			if _, ok := index[key]; ok || key == "" {
 				return fmt.Errorf("duplicate or empty node name %q", n.Name)
 			}
 			row := observerRow{at: n.CollectedAt}
+			if n.Epistemic != nil && n.Epistemic.VerifiedBy == models.VerifiedByMesh {
+				index[key] = observerRow{}
+				continue
+			}
 			if fresh(s.Timestamp) && fresh(v.ObservedAt) && fresh(n.CollectedAt) && (n.Status == models.StatusComplete || n.Status == models.StatusUnreachable) {
 				row.state = n.Status
 			}
-			index[n.Name] = row
+			index[key] = row
 		}
 		rows = append(rows, index)
 		return nil
@@ -113,11 +119,17 @@ func observerComparison(primary *models.ClusterSnapshot, paths []string, now tim
 	}
 	fmt.Fprintln(w, "\tRESULT")
 	for i := range primary.Nodes {
-		name := primary.Nodes[i].Name
+		node := &primary.Nodes[i]
+		name := node.Name
+		key := strings.ToLower(strings.TrimSpace(name))
+		if node.Epistemic != nil && node.Epistemic.VerifiedBy == models.VerifiedByMesh {
+			name += " (mesh)"
+			key = ""
+		}
 		fmt.Fprintf(w, "%q", name)
 		complete, unreachable := false, false
 		for _, index := range rows {
-			row := index[name]
+			row := index[key]
 			complete = complete || row.state == models.StatusComplete
 			unreachable = unreachable || row.state == models.StatusUnreachable
 			if row.state == "" {
