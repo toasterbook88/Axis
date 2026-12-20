@@ -151,3 +151,16 @@ func TestEvidenceRetrievalStats(t *testing.T) {
 		t.Fatal(hits)
 	}
 }
+
+func TestEvidenceRepeatedTies(t *testing.T) {
+	chunks := []string{strings.Repeat("a b ", 6) + strings.Repeat("x ", 15), strings.Repeat("a ", 3) + strings.Repeat("b ", 24)}
+	for range 2 {
+		for _, n := range []int{1, 197, 225} {
+			e := evidenceInput{question: strings.Repeat("a b ", n), chunks: chunks, keep: 1}
+			if got := e.selectIndices(); got[0] != 0 {
+				t.Errorf("query repeated %d times: expected first passage, got %d", n, got[0])
+			}
+		}
+		chunks[0], chunks[1] = chunks[1], chunks[0]
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/big"
 	"regexp"
 	"sort"
 	"strings"
@@ -107,9 +108,10 @@ func wordsForEvidence(s string) []string { // Normalize each simple fold orbit t
 // indices, so its scores do not need calibration against lexical scores.
 func (e evidenceInput) selectIndices() []int {
 	n := len(e.chunks)
-	query := wordsForEvidence(e.question)
+	multiplicity := map[string]int64{}
 	df := map[string]int{}
-	for _, w := range query {
+	for _, w := range wordsForEvidence(e.question) {
+		multiplicity[w]++
 		df[w] = 0
 	}
 	counts := make([]map[string]int, n)
@@ -134,23 +136,23 @@ func (e evidenceInput) selectIndices() []int {
 	}
 	scores := make([]float64, n)
 
-	// Accumulate equal multisets in the same order, including term permutations.
-	var terms []float64
+	// All terms with the same document frequency share an IDF. Sum their
+	// saturation fractions exactly, then apply each IDF once in a fixed order.
+	// Round only the final score. At most 128 chunks bound the group count.
 	for i, c := range counts {
-		terms = terms[:0]
-		// Scale the BM25 denominator by 10*total before dividing. Equal
-		// saturation fractions then round alike, even across different lengths.
+		groups := make([]big.Rat, n+1)
 		norm := 3*int64(total) + 9*int64(lens[i])*int64(n)
-		for _, w := range query {
-			if tf := c[w]; tf > 0 {
-				freq := 10 * int64(tf) * int64(total)
-				ratio := float64(freq) / float64(freq+norm)
-				terms = append(terms, math.Log(float64(n+1)/(float64(df[w])+0.5))*2.2*ratio)
-			}
+		for w, tf := range c {
+			freq := 10 * int64(tf) * int64(total)
+			group := &groups[df[w]]
+			group.Add(group, big.NewRat(freq*multiplicity[w], freq+norm))
 		}
-		sort.Float64s(terms)
-		for _, v := range terms {
-			scores[i] += v
+		for count := 1; count <= n; count++ {
+			if groups[count].Sign() == 0 {
+				continue
+			}
+			weight, _ := groups[count].Float64()
+			scores[i] += math.Log(float64(n+1)/(float64(count)+0.5)) * 2.2 * weight
 		}
 		// A quantized key keeps ties stable and the comparison transitive.
 		scores[i] = math.Round(scores[i]*1e9) / 1e9
