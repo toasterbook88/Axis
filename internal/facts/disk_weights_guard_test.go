@@ -33,19 +33,40 @@ func TestScanDiskWeightsBoundedSerializesConcurrentCalls(t *testing.T) {
 	}
 	diskWeightHardLimit = 2 * time.Second
 
-	var wg sync.WaitGroup
-	var firstRes DiskWeightScanResult
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		firstRes = scanDiskWeightsBounded(context.Background(), DiskWeightScanConfig{})
-	}()
-
-	<-started
-	// Second overlapping call must return fast and truncated without invoking scanDiskWeightsFn.
-	secondRes := scanDiskWeightsBounded(context.Background(), DiskWeightScanConfig{})
-	close(release)
-	wg.Wait()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	run := func() <-chan DiskWeightScanResult {
+		result := make(chan DiskWeightScanResult, 1)
+		go func() { result <- scanDiskWeightsBounded(context.Background(), DiskWeightScanConfig{}) }()
+		return result
+	}
+	wait := func(done <-chan DiskWeightScanResult) DiskWeightScanResult {
+		t.Helper()
+		select {
+		case res := <-done:
+			return res
+		case <-time.After(time.Second):
+			unblock()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Error("scan still blocked after release")
+			}
+			t.Fatal("inventory request stalled")
+			return DiskWeightScanResult{}
+		}
+	}
+	first := run()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		unblock()
+		wait(first)
+		t.Fatal("worker never started")
+	}
+	secondRes := wait(run())
+	unblock()
+	firstRes := wait(first)
 	if !secondRes.Truncated || len(secondRes.Weights) != 0 {
 		t.Fatalf("overlapping call = %+v, want truncated empty", secondRes)
 	}
@@ -53,6 +74,9 @@ func TestScanDiskWeightsBoundedSerializesConcurrentCalls(t *testing.T) {
 		t.Fatalf("underlying scan invoked %d times while first was active, want 1", got)
 	}
 
+	if third := wait(run()); third.Truncated || calls.Load() != 2 {
+		t.Fatalf("immediate reuse: %+v, calls=%d", third, calls.Load())
+	}
 	if firstRes.Truncated || len(firstRes.Weights) != 1 {
 		t.Fatalf("first call = %+v, want completed weight result", firstRes)
 	}
@@ -77,8 +101,8 @@ func TestRemoteDiskWeightOverlap(t *testing.T) {
 		exec := &funcRemoteExecutor{}
 		exec.fn = func(ctx context.Context, cmd string) (string, error) {
 			if calls.Add(1) == 1 {
-				same := NewRemoteCollector("host", "", "host", exec)
-				other := NewRemoteCollector("other", "", "other", exec)
+				same := NewRemoteCollector("alias", "", "host", exec)
+				other := NewRemoteCollector("Host", "", "other", exec)
 				nested := models.NodeFacts{SSHTarget: "fallback", Hostname: "observed", DiskWeights: []models.DiskWeight{{Name: "old"}}}
 				same.discoverDiskWeights(ctx, &nested)
 				if !nested.DiskWeightsTruncated || len(nested.DiskWeights) != 0 || calls.Load() != 1 {

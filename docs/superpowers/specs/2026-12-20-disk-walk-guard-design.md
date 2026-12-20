@@ -34,8 +34,8 @@ Head: 825fa0406baa63ad24a16903d07a6411e12028d9
 Date: 2026-12-20
 Verdict: approve-with-changes
 
-1. [major] Limit the incomplete-inventory guarantee to overlaps. Resolved above.
-2. [minor] Require a bounded cleanup wait after timeout. Resolved in Tests.
+1. [major] Limit the incomplete-inventory guarantee to overlaps. Fixed in 8f4c7ca.
+2. [minor] Require a bounded cleanup wait after timeout. Fixed in 8f4c7ca.
 
 Questions:
 - Which host defines the key? verified: the collector retains the configured primary hostname independently of the observed hostname and the route in use.
