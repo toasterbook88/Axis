@@ -89,3 +89,23 @@ Date: 2026-12-15
 Verdict: approve-with-changes
 
 1. [minor] Reject malformed individual warnings. fixed in 13ec8b59 with regression coverage for missing and null fields. The same fix requires a nonblank status source as requested in this review.
+
+Kind: diff
+Reviewer: obs1
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 52b0b15974caae37479716b2445af2eeddbc60a1
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Reject malformed offsets that the time decoder can normalize into a fresh observation. Fixed in c2ed5900 with regression cases for all three comparison timestamps.
+
+Kind: diff
+Reviewer: obs2
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 52b0b15974caae37479716b2445af2eeddbc60a1
+Date: 2026-12-20
+Verdict: approve
+
+Note: Checked status rendering, observer identity, learned nodes and the focused command suite.
