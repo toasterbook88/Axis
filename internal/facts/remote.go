@@ -603,6 +603,17 @@ func (c *RemoteCollector) discoverDiskWeights(ctx context.Context, facts *models
 	if facts == nil || c.Exec == nil {
 		return
 	}
+	key := strings.TrimSpace(c.Hostname)
+	if key == "" {
+		key = strings.TrimSpace(c.NodeName)
+	}
+	key = strings.ToLower(key)
+	if _, busy := remoteDiskWeightInFlight.LoadOrStore(key, struct{}{}); busy {
+		facts.DiskWeights = nil
+		facts.DiskWeightsTruncated = true
+		return
+	}
+	defer remoteDiskWeightInFlight.Delete(key)
 	out, err := c.Exec.Run(ctx, DiskWeightsDiscoveryScript)
 	if err != nil {
 		return

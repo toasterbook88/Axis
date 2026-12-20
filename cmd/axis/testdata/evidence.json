@@ -1,0 +1,334 @@
+[
+  {
+    "chunks": [
+      "CI-420: Linux packaging fails when the archive step runs before the compiler. Reorder the build stages. Owner Jules.",
+      "DEV-981: Accounts created before June retain the legacy color theme. Owner Mina.",
+      "UX-492: The mobile calendar clips dates on the last Sunday of February. Owner Pranav.",
+      "DB-730: Database backups run at midnight UTC. Keep each nightly snapshot for fourteen days. Owner Selma.",
+      "OPS-610: Scanned invoices need machine readable text. Deploy optical character recognition. Owner Oscar.",
+      "CI-421: Linux packaging succeeds. Windows archive timestamps drift after the daylight saving change. Owner Erin.",
+      "BUG-817: Screen reader skips the navigation menu. Add an accessibility label. Owner Leila.",
+      "DB-731: Database restores require the account holder to sign off before replacing production. Owner Lee.",
+      "DEV-198: The Android weather widget now shows degrees Celsius. Owner Andre.",
+      "APP-042: Customers receive duplicate receipts after checkout. Use an idempotency key. Owner Farid.",
+      "OPS-110: Office printers should sleep after 15 minutes without use. Owner Marco.",
+      "NET-439: Slow image downloads in Asia improved by caching thumbnails at regional edges. Owner Elena.",
+      "DB-732: Archive export into spreadsheets rounds values. Keep decimal precision. Owner Estelle.",
+      "UI-296: The new password dialog still uses a tiny font. Increase default type size. Owner Todd.",
+      "WEB-124: Shoppers see a spinning wheel because the basket API client never times out. Owner Jay.",
+      "OPS-617: Delivery drivers should collect parcels from the west entrance. Owner Mark.",
+      "CI-424: macOS build signing currently requires manual approval on Mondays. Owner Jules.",
+      "APP-024: Mistyped mailing addresses caused returned shipments. Add zip code validation. Owner Elaine.",
+      "BILL-429: Fixed monthly invoices were previously emailed on Friday. This schedule is obsolete. Owner Tori.",
+      "BILL-430: Current rule for monthly invoices is email on the first business day after close. Owner Finn.",
+      "NET-498: The west warehouse needs better wireless coverage. Install an access point. Owner Mina.",
+      "UX-424: Monday is the first day in the week selector. Owner Sara.",
+      "WEB-021: An outdated price label on search results is caused by catalog replication lag. Owner Ken.",
+      "OPS-107: The support rotation begins at 08:00 in each region. Owner Kat."
+    ],
+    "cases": [
+      {
+        "question": "Who owns DEV-198?",
+        "want": [
+          8
+        ],
+        "semantic": [
+          8,
+          1,
+          7
+        ]
+      },
+      {
+        "question": "Look up CI-421.",
+        "want": [
+          5
+        ],
+        "semantic": [
+          16,
+          5,
+          0
+        ]
+      },
+      {
+        "question": "What changed in APP-042?",
+        "want": [
+          9
+        ],
+        "semantic": [
+          16,
+          2,
+          8
+        ]
+      },
+      {
+        "question": "Who is responsible for OPS-617?",
+        "want": [
+          15
+        ],
+        "semantic": [
+          15,
+          23,
+          4
+        ]
+      },
+      {
+        "question": "How can we extract words from pictures of paper bills?",
+        "want": [
+          4
+        ],
+        "semantic": [
+          4,
+          12,
+          22
+        ]
+      },
+      {
+        "question": "How long do we save copies of our data for disaster recovery?",
+        "want": [
+          3
+        ],
+        "semantic": [
+          3,
+          7,
+          10
+        ]
+      },
+      {
+        "question": "Where should couriers pick up packages?",
+        "want": [
+          15
+        ],
+        "semantic": [
+          15,
+          17,
+          20
+        ]
+      },
+      {
+        "question": "Which ticket helps blind users who cannot hear the links announced?",
+        "want": [
+          6
+        ],
+        "semantic": [
+          6,
+          4,
+          1
+        ]
+      },
+      {
+        "question": "How often do we back up the database and who approves the restore?",
+        "want": [
+          3,
+          7
+        ],
+        "semantic": [
+          7,
+          3,
+          12
+        ]
+      },
+      {
+        "question": "Compare the Linux build ordering bug with the macOS signing process.",
+        "want": [
+          0,
+          16
+        ],
+        "semantic": [
+          16,
+          0,
+          5
+        ]
+      },
+      {
+        "question": "Contrast the retired and current schedules for sending monthly bills.",
+        "want": [
+          18,
+          19
+        ],
+        "semantic": [
+          18,
+          19,
+          2
+        ]
+      },
+      {
+        "question": "Which two issues are owned by Mina?",
+        "want": [
+          1,
+          20
+        ],
+        "semantic": [
+          1,
+          22,
+          20
+        ]
+      }
+    ]
+  },
+  {
+    "chunks": [
+      "REL-501. Alder build. Earlier guidance in May was to publish from the staging machine on Tuesday. This proposal has been withdrawn.",
+      "REL-502. Alder build. The accepted June decision schedules the production release for Thursday using a dedicated runner.",
+      "REL-503. Birch build. The release remains scheduled for Tuesday from the staging machine.",
+      "OPS-471. Oak gateway. Connectivity is healthy but queue time is rising because single requests can monopolize the only generation slot.",
+      "OPS-417. Oak gateway. Clients get empty replies when they request the retired model tag. Use the new alias.",
+      "OPS-714. Pine gateway. A new proxy build was rolled back to address delayed first bytes and slow handshakes.",
+      "MAC-118. The Willow workstation should pause background tasks whenever a developer starts compilation.",
+      "MAC-119. The Willow workstation should stop helpers if interactive desktop activity resumes. Foreground apps have priority.",
+      "MAC-181. On the Juniper workstation only the visual effects preview is suspended during battery operation.",
+      "LAB-419. The Cedar inference host ingests 380 prompt tokens per second. The prefill test did not include queue time.",
+      "LAB-491. The Cedar inference host generates 47 output tokens per second after prompt processing. Use one active slot.",
+      "LAB-941. The Cypress inference host ingests 480 prompt tokens per second and generates 35 output tokens per second.",
+      "ARC-081. Archive job on Fern rejects incomplete manifests before copying files. Missing digests are a failure.",
+      "ARC-018. Restore drill on Fern succeeded in 12 minutes, with all file checksums verified.",
+      "ARC-180. Restore drill on Moss failed on the third volume. Repeat after correcting the mount order.",
+      "LAN-813. Link tests for Birch found a direct cable delivering 310 megabits per second on a USB adapter.",
+      "LAN-831. Link tests for Birch over the wired switch delivered 918 megabits per second.",
+      "LAN-318. Link tests for Alder over the wired switch delivered 776 megabits per second.",
+      "QA-901. Search scorer discarded a relevant exception because all of the highest ranked paragraphs described the ordinary rule.",
+      "QA-910. Search results should include the source location and exact quoted fragment for every returned passage.",
+      "QA-109. Search can select the wrong issue when two incident numbers differ by only one digit.",
+      "OPS-715. Oak gateway. Prior investigation suggested network congestion but this hypothesis was rejected after tracing the request scheduler.",
+      "MAC-182. The Willow deployment documentation must be reviewed by the person responsible for interactive desktop support.",
+      "REL-520. Alder build. The previous June dry run published no packages and used the staging machine."
+    ],
+    "cases": [
+      {
+        "question": "Give the key observation for OPS-417.",
+        "want": [
+          4
+        ],
+        "semantic": [
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "question": "What does LAB-491 report?",
+        "want": [
+          10
+        ],
+        "semantic": [
+          10,
+          19,
+          9
+        ]
+      },
+      {
+        "question": "Describe the result of ARC-018.",
+        "want": [
+          13
+        ],
+        "semantic": [
+          12,
+          13,
+          14
+        ]
+      },
+      {
+        "question": "Which safeguard is in MAC-118?",
+        "want": [
+          6
+        ],
+        "semantic": [
+          22,
+          8,
+          6
+        ]
+      },
+      {
+        "question": "Why might almost identical ticket codes confuse document retrieval?",
+        "want": [
+          20
+        ],
+        "semantic": [
+          20,
+          19,
+          18
+        ]
+      },
+      {
+        "question": "Which Mac is supposed to get out of the way when a person sits down and starts working?",
+        "want": [
+          7
+        ],
+        "semantic": [
+          7,
+          6,
+          8
+        ]
+      },
+      {
+        "question": "Which backup cannot proceed without hashes for every item?",
+        "want": [
+          12
+        ],
+        "semantic": [
+          12,
+          5,
+          10
+        ]
+      },
+      {
+        "question": "How do users trace a retrieved excerpt back to the original document?",
+        "want": [
+          19
+        ],
+        "semantic": [
+          19,
+          18,
+          4
+        ]
+      },
+      {
+        "question": "Explain the original and revised plans for the Alder production rollout, including weekdays.",
+        "want": [
+          0,
+          1
+        ],
+        "semantic": [
+          1,
+          23,
+          0
+        ]
+      },
+      {
+        "question": "At the Oak gateway what explanation for long waits was rejected and what is the actual bottleneck?",
+        "want": [
+          3,
+          21
+        ],
+        "semantic": [
+          3,
+          21,
+          4
+        ]
+      },
+      {
+        "question": "Compare reading and writing speeds of the Cedar language model in tokens per second.",
+        "want": [
+          9,
+          10
+        ],
+        "semantic": [
+          9,
+          10,
+          11
+        ]
+      },
+      {
+        "question": "When should Willow interrupt background work, both for builds and when the user returns?",
+        "want": [
+          6,
+          7
+        ],
+        "semantic": [
+          6,
+          7,
+          22
+        ]
+      }
+    ]
+  }
+]

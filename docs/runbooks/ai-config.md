@@ -9,6 +9,27 @@ to pick the right one.
 | **Cloud / hybrid providers** | `~/.axis/nodes.yaml` → `ai_providers` | Credentialed cloud providers (OpenRouter, Groq, Anthropic) and optional local entries. | `axis agent` cloud backends, `axis ai` |
 | **Agent default model** | `~/.axis/nodes.yaml` → `agent.default_model` | Single default Ollama model tag when `--model` is omitted. `chat.default_model` is still read for one release. | `axis agent` startup (before roles) |
 
+## Direct llama-server queries
+
+`axis model await` checks the listener and process name, then looks for
+HTTP 200 on `/health`. Only 404 and 405 trigger a compatibility check on
+`/v1/models`. The probe is anonymous. A ready result alone cannot confirm
+that a prompt will be accepted or identify the loaded weights.
+
+`axis model query` targets the observed instance directly. For a local
+`llama.cpp` instance, the CLI uses an existing key reference only when
+one enabled `llamacpp` or `openai-compatible` backend names the selected
+node explicitly and its normalized `base_url` is `http://127.0.0.1:<port>`
+or that URL plus `/v1`. The loader strips trailing slashes. Host aliases,
+advertised URLs and role preferences do not select credentials.
+
+The CLI checks local host and stable identity evidence and the listener
+before resolving the configured environment variable or key file. An
+ambiguous match, invalid configuration or missing configured key fails the
+query. Without a match or a key reference the request stays anonymous.
+Remote queries never forward this local credential. No automatic retry
+on a different model occurs.
+
 ## Precedence for `axis agent` model selection
 
 When `--model` is empty (provider=auto):

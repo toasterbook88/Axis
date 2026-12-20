@@ -9,6 +9,15 @@ import (
 	"github.com/toasterbook88/axis/internal/mcpclient"
 )
 
+// ToolFromMCP reports registration origin, independent of the tool's name or approval policy.
+func (a *Agent) ToolFromMCP(name string) bool {
+	if a == nil || a.tools == nil {
+		return false
+	}
+	_, ok := a.tools.mcpServers[name]
+	return ok
+}
+
 // ToolAutoApproved reports whether name runs without operator confirmation:
 // a built-in read-only tool, or an external MCP tool the operator listed in
 // mcp_servers.<server>.auto_approve_tools.

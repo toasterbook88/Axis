@@ -69,6 +69,7 @@ func agentCmd() *cobra.Command {
 		useConsole              bool
 		plain                   bool
 		printMode               bool
+		evidenceStdin           bool
 		format                  string
 		live                    bool
 		deskLeasePath           string
@@ -119,6 +120,19 @@ func agentCmd() *cobra.Command {
 			}
 			if printMode && maxTurns < 1 {
 				return ExitCodeError{Code: ExitErrGeneric, Message: "--max-turns must be at least 1 with -p/--print"}
+			}
+			if evidenceStdin {
+				if !printMode || resume || deskLeasePath != "" {
+					return fmt.Errorf("bounded input requires -p without --resume or --desk-lease")
+				}
+				if len(args) > 0 || selectModel {
+					return fmt.Errorf("--evidence-stdin cannot use --select or positional arguments")
+				}
+				prompt, err := readEvidencePrompt(ctx, cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				args = []string{prompt}
 			}
 			// A desk lease is a private job. Decide it before any cluster lookup.
 			if deskLeasePath != "" {
@@ -263,7 +277,7 @@ func agentCmd() *cobra.Command {
 				Verbose:               verbose,
 				RT:                    rt,
 				Ctx:                   ctx,
-				In:                    os.Stdin,
+				In:                    startupSelectionInput(evidenceStdin),
 				Out:                   streamW,
 				ErrOut:                errW,
 			})
@@ -392,6 +406,7 @@ func agentCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&selectModel, "select", "s", false, "Interactively select the model to use on startup")
 	cmd.Flags().BoolVar(&useConsole, "console", false, "Force the transcript console (deprecated: the console is now the default on an interactive terminal; use --plain for the legacy REPL). Approvals: y yes, n no; Enter does not approve")
 	cmd.Flags().BoolVar(&plain, "plain", false, "Run the legacy line-at-a-time REPL instead of the transcript console (takes precedence over --console)")
+	cmd.Flags().BoolVar(&evidenceStdin, "evidence-stdin", false, "Read JSON question, chunks and optional semantic indices and keep on stdin (-p). Ranking is local. Selected text follows normal routing including remote backends and session logs.")
 	cmd.Flags().BoolVarP(&printMode, "print", "p", false, "One-shot piped execution: assistant text on stdout, tool badges and summary on stderr, no banner. Exit codes: 0 answered, 8 stopped at --max-turns (also without -p), 9 needs an approval -p cannot give, 4 failed")
 	cmd.Flags().StringVar(&format, "format", "text", "Output format for -p: text, or json (one axis.output/v1 document on stdout with outcome, state, reason, turns, final_text, pending_approvals and exit_code; the streamed text goes to stderr)")
 	cmd.Flags().StringVar(&deskLeasePath, "desk-lease", "", "Private job: read a seat lease file and send one completion only when that lease is usable")
@@ -889,4 +904,38 @@ func exportAgentWorklog(a *agent.Agent, customPath string) (string, error) {
 		return "", err
 	}
 	return exportPath, nil
+}
+
+// A stalled stdin producer must not prevent the print-mode process from
+// exiting on SIGINT or SIGTERM. The one-shot command owns its input.
+func readEvidencePrompt(ctx context.Context, in io.Reader) (string, error) {
+	type result struct {
+		prompt string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		p, err := agent.EvidencePrompt(in)
+		done <- result{p, err}
+	}()
+	select {
+	case <-ctx.Done():
+		if closer, ok := in.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		return "", ctx.Err()
+	case r := <-done:
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return r.prompt, r.err
+	}
+}
+
+// An evidence reader owns stdin through EOF, including when it is a TTY.
+func startupSelectionInput(consumed bool) *os.File {
+	if consumed {
+		return nil
+	}
+	return os.Stdin
 }
