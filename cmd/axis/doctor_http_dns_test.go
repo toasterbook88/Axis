@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -40,12 +41,6 @@ func TestDoctorHTTPDNSHonorsEndpointContext(t *testing.T) {
 }
 
 func TestDoctorHTTPDNSRebindingRespectsInternalAllowlist(t *testing.T) {
-	var reached atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		reached.Store(true)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
 	var lookups atomic.Int32
 	stubDoctorDNSAnswers(t, func() []net.IP {
 		if lookups.Add(1) > 1 {
@@ -53,17 +48,28 @@ func TestDoctorHTTPDNSRebindingRespectsInternalAllowlist(t *testing.T) {
 		}
 		return []net.IP{net.ParseIP("192.0.2.10")}
 	})
-	previousTransport := http.DefaultTransport
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	http.DefaultTransport = transport
-	t.Cleanup(func() { transport.CloseIdleConnections(); http.DefaultTransport = previousTransport })
-	endpoint := strings.Replace(server.URL, "127.0.0.1", "rebind.example.com", 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// Observe the checked IP on this probe's TCP dial. A shared listener can
+	// receive unrelated connections, and a successful connection is unnecessary.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	status, err := probeDoctorHTTPEndpoint(ctx, endpoint, nil, nil, nil)
-	if reached.Load() {
-		t.Fatalf("unallowlisted loopback reached after rebinding: lookups=%d, status=%d, err=%v", lookups.Load(), status, err)
+	destination := make(chan string, 1)
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		ConnectStart: func(_, address string) {
+			select {
+			case destination <- address:
+			default:
+			}
+			cancel()
+		},
+	})
+	_, err := probeDoctorHTTPEndpoint(ctx, "http://rebind.example.com/mcp", nil, nil, nil)
+	select {
+	case address := <-destination:
+		if address != "192.0.2.10:80" {
+			t.Fatalf("dialed %q, want the checked address 192.0.2.10:80", address)
+		}
+	default:
+		t.Fatalf("no TCP dial observed for the checked address: %v", err)
 	}
 	if got := lookups.Load(); got != 1 {
 		t.Fatalf("resolved %d times, want one checked resolution", got)
