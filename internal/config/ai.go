@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/persist"
@@ -71,8 +74,29 @@ type AIRoleConfig struct {
 	RequireArch string `json:"require_arch,omitempty" yaml:"require_arch,omitempty"`
 }
 
+// ModelBinding authorizes exactly one route. Labels never participate in discovery.
+type ModelBinding struct {
+	ID           string `json:"id" yaml:"id"`
+	Node         string `json:"node" yaml:"node"`
+	Engine       string `json:"engine" yaml:"engine"`
+	RuntimeModel string `json:"runtime_model" yaml:"runtime_model"`
+	Backend      string `json:"backend" yaml:"backend"`
+	WireModel    string `json:"wire_model" yaml:"wire_model"`
+	Transport    string `json:"transport" yaml:"transport"`
+	Quantization string `json:"quantization,omitempty" yaml:"quantization,omitempty"`
+	ReplicaID    string `json:"replica_id,omitempty" yaml:"replica_id,omitempty"`
+}
+
+const (
+	TransportGateway  = "gateway"
+	TransportLoopback = "loopback"
+)
+
 // AIConfig is the top-level structure for ~/.axis/ai.yaml.
 type AIConfig struct {
+	PolicyRevision string         `json:"policy_revision,omitempty" yaml:"policy_revision,omitempty"`
+	Bindings       []ModelBinding `json:"bindings,omitempty" yaml:"bindings,omitempty"`
+
 	Backends []AIBackendConfig       `json:"backends" yaml:"backends"`
 	Roles    map[string]AIRoleConfig `json:"roles" yaml:"roles"`
 }
@@ -164,6 +188,14 @@ func (c *AIConfig) Normalize() {
 		normalized[key] = role
 	}
 	c.Roles = normalized
+	c.PolicyRevision = strings.TrimSpace(c.PolicyRevision)
+	for i := range c.Bindings {
+		b := &c.Bindings[i]
+		b.Engine = strings.ToLower(strings.TrimSpace(b.Engine))
+		for _, s := range []*string{&b.ID, &b.Node, &b.RuntimeModel, &b.Backend, &b.WireModel, &b.Transport, &b.Quantization, &b.ReplicaID} {
+			*s = strings.TrimSpace(*s)
+		}
+	}
 }
 
 // Validate checks AI config invariants.
@@ -204,6 +236,103 @@ func (c *AIConfig) Validate() error {
 		for _, pref := range role.Prefer {
 			if !backendNames[strings.ToLower(pref)] {
 				return fmt.Errorf("AI config: role %q prefer references unknown backend %q", name, pref)
+			}
+		}
+	}
+	return c.validateBindings()
+}
+
+func (c *AIConfig) validateBindings() error {
+	if len(c.Bindings) == 0 && c.PolicyRevision == "" {
+		return nil
+	}
+	if len(c.Bindings) == 0 || c.PolicyRevision == "" {
+		return fmt.Errorf("AI config: policy_revision and bindings must be provided together")
+	}
+	selectors := make(map[[3]string]string)
+	routes := make(map[[5]string]string)
+	ids := make(map[string]bool)
+	for _, m := range c.Bindings {
+		if m.Node == "" || m.Engine == "" || m.RuntimeModel == "" || m.WireModel == "" || m.ID == "" {
+			return fmt.Errorf("AI binding %q requires id, node, engine, runtime_model and wire_model", m.ID)
+		}
+		key := [3]string{strings.ToLower(m.Node), strings.ToLower(m.Engine), m.RuntimeModel}
+		if prev, ok := selectors[key]; ok {
+			return fmt.Errorf("ambiguous AI selector for %q and %q", prev, m.ID)
+		}
+		selectors[key] = m.ID
+		if ids[strings.ToLower(m.ID)] {
+			return fmt.Errorf("duplicate AI binding id %q", m.ID)
+		}
+		ids[strings.ToLower(m.ID)] = true
+		b, ok := c.FindBackend(m.Backend)
+		if !ok || !b.IsEnabled() || b.Kind == AIBackendOllama {
+			return fmt.Errorf("AI binding %q needs an enabled OpenAI-compatible backend", m.ID)
+		}
+		if err := validateServingURLs(m.Transport, b); err != nil {
+			return fmt.Errorf("AI binding %q: %w", m.ID, err)
+		}
+		// Distinct replica labels cannot distinguish requests sent to
+		// the same serving URL with the same wire ID.
+		for _, raw := range []string{b.BaseURL, b.AdvertiseURL} {
+			if raw == "" {
+				continue
+			}
+			u, _ := url.Parse(raw)
+			host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+			port, _ := strconv.Atoi(u.Port())
+			if port == 0 {
+				port = 80
+				if u.Scheme == "https" {
+					port = 443
+				}
+			}
+			addr, _ := netip.ParseAddr(host)
+			if addr.IsLoopback() || host == "localhost" {
+				host = strings.ToLower(b.Node) + "@" + host
+			}
+			path := strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1")
+			route := [5]string{u.Scheme, host, strconv.Itoa(port), path, m.WireModel}
+			if other, ok := routes[route]; ok && other != m.ID {
+				return fmt.Errorf("ambiguous serving route for %q and %q", other, m.ID)
+			}
+			routes[route] = m.ID
+		}
+	}
+	return nil
+}
+
+// Validate both approved authorities, even when this client uses only one.
+func validateServingURLs(transport string, b AIBackendConfig) error {
+	if transport != TransportGateway && transport != TransportLoopback {
+		return fmt.Errorf("transport must be gateway or loopback")
+	}
+	for i, raw := range []string{b.BaseURL, b.AdvertiseURL} {
+		if i == 1 && raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return fmt.Errorf("invalid serving URL")
+		}
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if strings.HasSuffix(u.Host, ":") || u.Port() != "" && (err != nil || port == 0) {
+			return fmt.Errorf("invalid serving port")
+		}
+		addr, _ := netip.ParseAddr(u.Hostname())
+		if addr.IsUnspecified() {
+			return fmt.Errorf("invalid unspecified serving address")
+		}
+		loop := addr.IsLoopback() || strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost")
+		switch transport {
+		case TransportLoopback:
+			// SSH ForwardLocal connects specifically to IPv4 127.0.0.1.
+			if u.Hostname() != "127.0.0.1" || port == 0 || b.Node == "" || i == 1 || u.Scheme != "http" {
+				return fmt.Errorf("loopback transport requires a serving node and one HTTP 127.0.0.1 URL with explicit port")
+			}
+		case TransportGateway:
+			if loop && (i == 1 || b.Node == "" || b.AdvertiseURL == "") {
+				return fmt.Errorf("loopback gateway base requires a serving node and non-loopback advertisement")
 			}
 		}
 	}

@@ -57,7 +57,7 @@ type consoleLauncher struct {
 
 	// modelSwitch applies a ModelChoice to the live agent. Tests inject a
 	// recording stub; production uses consoleModelSwitch.
-	modelSwitch func(choice ModelChoice, out io.Writer) error
+	modelSwitch func(ctx context.Context, choice ModelChoice, out io.Writer) error
 
 	// skillEffect runs a chosen learned-skill command as the agent prompt for
 	// turn. The turn is supplied so the run's context registers in the
@@ -330,8 +330,8 @@ func pickerItems(choices []ModelChoice) []console.PickerItem {
 // the REPL switch contract wholesale (backend rebuild, guarded runner
 // refresh, OwnerLabel provenance) around the console's live agent, capturing
 // its status lines into the supplied writer.
-func consoleModelSwitch(a *agent.Agent, loader func(context.Context) (*runtimectx.Context, error), target ModelChoice, commitModel func(func() error) error) func(choice ModelChoice, out io.Writer) error {
-	return func(choice ModelChoice, out io.Writer) error {
+func consoleModelSwitch(a *agent.Agent, loader func(context.Context) (*runtimectx.Context, error), target ModelChoice, commitModel func(func() error) error) func(ctx context.Context, choice ModelChoice, out io.Writer) error {
+	return func(ctx context.Context, choice ModelChoice, out io.Writer) error {
 		session := &agentREPLSession{
 			commitModel:  commitModel,
 			Agent:        a,
@@ -342,7 +342,7 @@ func consoleModelSwitch(a *agent.Agent, loader func(context.Context) (*runtimect
 			ErrOut:       out,
 			ActiveTarget: target,
 		}
-		return switchAgentToModelChoice(session, choice)
+		return switchAgentModelContext(ctx, session, choice)
 	}
 }
 
@@ -460,7 +460,7 @@ func (l *consoleLauncher) runModelPicker(parent context.Context, turn console.Tu
 			return console.TurnDoneMsg{Turn: turn, Err: errors.New("model switching is not available in this console")}
 		}
 		nw := &modelNoticeWriter{prog: l.prog, turn: turn, now: l.now}
-		if err := b.modelSwitch(chosen, nw); err != nil {
+		if err := b.modelSwitch(ctx, chosen, nw); err != nil {
 			return console.TurnDoneMsg{Turn: turn, Err: err}
 		}
 		return console.TurnDoneMsg{Turn: turn, Err: nil}

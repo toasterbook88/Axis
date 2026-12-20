@@ -44,6 +44,7 @@ func thinkingDisabledFromContext(ctx context.Context) bool {
 
 // CloudBackend implements ChatBackend for cloud and local OpenAI-compatible/Anthropic servers.
 type CloudBackend struct {
+	managed           bool // admission decisions must never trigger compatibility retries
 	providerName      string
 	providerKind      string
 	endpoint          string
@@ -718,6 +719,12 @@ func (b *CloudBackend) openOpenAIStream(ctx context.Context, reqBody map[string]
 		resp.Body.Close()
 		guard.Close()
 
+		if b.managed {
+			if retry := resp.Header.Get("Retry-After"); retry != "" && resp.StatusCode == http.StatusTooManyRequests {
+				return nil, nil, fmt.Errorf("http status %d (Retry-After: %s): %s", resp.StatusCode, retry, respBytes)
+			}
+			return nil, nil, fmt.Errorf("http status %d: %s", resp.StatusCode, respBytes)
+		}
 		if includeUsage && rejectsRequestField(resp.StatusCode, respBytes, "stream_options") {
 			b.noStreamUsage.Store(true)
 			continue

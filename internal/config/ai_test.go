@@ -154,3 +154,35 @@ roles:
 		t.Fatalf("AdvertiseURL = %q, want %q", got, want)
 	}
 }
+
+func TestManagedBindingValidation(t *testing.T) {
+	const valid = `policy_revision: rev-a
+backends:
+  - name: front
+    kind: openai-compatible
+    base_url: https://front.example.org/inference/v1
+bindings:
+  - id: example-chat
+    node: worker
+    engine: llama.cpp
+    runtime_model: example-weights
+    backend: front
+    wire_model: example-served
+    transport: gateway
+`
+	if _, err := config.LoadAI(writeAI(t, valid)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ old, new, want string }{
+		{"rev-a", "", "revision"}, {"transport: gateway", "", "transport"}, {"backend: front", "backend: absent", "backend"},
+		{"front.example.org", "front.example.org:99999", "port"}, {"front.example.org", "user@front.example.org", "URL"},
+		{"https://front.example.org", "http://localhost:23456", "loopback"},
+		{"gateway", "loopback", "loopback"},
+		{"transport: gateway", "transport: gateway\n" + strings.Replace(valid[strings.Index(valid, "  - id:"):], "example-chat", "other", 1), "ambiguous"},
+	} {
+		_, err := config.LoadAI(writeAI(t, strings.Replace(valid, tc.old, tc.new, 1)))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("replace %s with %s: got %v, want %q", tc.old, tc.new, err, tc.want)
+		}
+	}
+}

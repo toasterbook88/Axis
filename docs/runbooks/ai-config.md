@@ -7,7 +7,7 @@ to pick the right one.
 | -------- | ---- | ------- | ------- |
 | **Inference roles / backends** | `~/.axis/ai.yaml` (example: `ai.example.yaml`) | Name local/OpenAI-compatible backends and logical **roles** (`default`, `fast`, `long`, …). Health probes and prefer-order routing. | `axis ai *`, MCP `inference_route_explain`, placement/agent **hints** |
 | **Cloud / hybrid providers** | `~/.axis/nodes.yaml` → `ai_providers` | Credentialed cloud providers (OpenRouter, Groq, Anthropic) and optional local entries. | `axis agent` cloud backends, `axis ai` |
-| **Agent default model** | `~/.axis/nodes.yaml` → `agent.default_model` | Single default Ollama model tag when `--model` is omitted. `chat.default_model` is still read for one release. | `axis agent` startup (before roles) |
+| **Agent default model** | `~/.axis/nodes.yaml` → `agent.default_model` | Model name or durable managed binding ID when `--model` is omitted. `chat.default_model` is still read for one release. | `axis agent` startup (before roles) |
 
 ## Direct llama-server queries
 
@@ -41,10 +41,49 @@ When `--model` is empty (provider=auto):
 5. **`ai.yaml` role `default`** model (if configured)  
 6. First usable local catalog entry / cloud fallback  
 
-Role catalog entries appear as `ai-role:<name>` in `/models` when `ai.yaml` is present.
+Unbound role catalog entries appear as `ai-role:<name>` in `/models` when `ai.yaml` is present.
 They are **probed** at catalog build time: unreachable hubs are marked disabled and
 will not be selected as the auto default. Security class is **local** for loopback
 or private LAN base URLs, otherwise **remote** (stricter evidence redaction).
+
+## Managed picker routes
+
+To send a resident model through an approved OpenAI-compatible backend,
+add a revision and bindings to the same `ai.yaml` on each client. Merge
+the backend into the existing list. Replace the example names and URL.
+
+```yaml
+policy_revision: "1"
+backends:
+  - name: front
+    kind: openai-compatible
+    base_url: https://gateway.example.org/v1
+bindings:
+  - id: chat
+    node: worker
+    engine: llama.cpp
+    runtime_model: weights
+    backend: front
+    wire_model: served
+    transport: gateway
+```
+
+Match the runtime node, engine and model exactly. Set `wire_model` to the
+exact ID returned by the backend's model list. Increment the revision on
+changes. For a loopback queue use `transport: loopback`, set the backend's
+serving `node`, and use a single HTTP `127.0.0.1` base URL with an explicit
+port. Remote clients need SSH access to that serving node.
+
+Use `axis agent --model managed:chat`, `/model managed:chat`, or set
+`agent.default_model` to `managed:chat`. A missing binding, conflicting
+runtime ports or failed verification blocks that selection without trying
+a raw route. A role matching the backend and wire ID joins this choice.
+A stale snapshot, stale core facts or unavailable runtime evidence leave
+load unknown. The configured route can still pass live verification.
+
+Without a policy, bare names and legacy catalog IDs retain their unmanaged
+meaning. They cannot preserve managed intent across policy removal. This
+client-side guard does not restrict direct runtime access by other tools.
 
 ## Precedence for placement / task place
 

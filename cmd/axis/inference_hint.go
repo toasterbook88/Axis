@@ -113,12 +113,8 @@ func modelFromAIRole(role string) string {
 	return ""
 }
 
-// modelChoicesFromAIConfig builds agent catalog entries from ai.yaml roles.
-// Resolves prefer order offline, then probes endpoints and marks unreachable
-// entries Disabled. Dedupes by (endpoint, model). Resolves API keys for hubs.
-func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
-	cfg, err := inferenceAILoadFn(inferenceAIPathFn())
-	if err != nil || cfg == nil || len(cfg.Roles) == 0 || len(cfg.Backends) == 0 {
+func roleChoices(cfg *config.AIConfig, nodeCfg *config.Config, choices []ModelChoice) []ModelChoice {
+	if cfg == nil || len(cfg.Roles) == 0 || len(cfg.Backends) == 0 {
 		return nil
 	}
 
@@ -132,27 +128,27 @@ func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
 	defer cancel()
 
 	// listed returns a backend's live model list, read once per backend.
-	// known is false when the list could not be read or was empty, so an
-	// unreadable list never disables a role.
+	// Track health separately from list contents. Protected backends
+	// use this named probe instead of an anonymous URL health check.
 	type modelList struct {
-		models []string
-		known  bool
+		models  []string
+		healthy bool
 	}
 	lists := map[string]modelList{}
-	listed := func(backend string) ([]string, bool) {
+	listed := func(backend string) modelList {
 		if l, ok := lists[backend]; ok {
-			return l.models, l.known
+			return l
 		}
 		var l modelList
 		if b, ok := cfg.FindBackend(backend); ok {
 			served, ok := inferenceListModelsFn(ctx, b, nodeCfg)
-			l = modelList{models: served, known: ok && len(served) > 0}
+			l = modelList{models: served, healthy: ok}
 		}
 		lists[backend] = l
-		return l.models, l.known
+		return l
 	}
 
-	seen := map[string]bool{}
+	seen := map[[3]string]bool{}
 	var out []ModelChoice
 	for _, name := range names {
 		dec, err := inferenceResolveFn(ctx, cfg, llmrouter.ResolveRoleOptions{
@@ -162,12 +158,31 @@ func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
 		if err != nil || dec.Model == "" || dec.Endpoint == "" {
 			continue
 		}
+		// Use the resolved preference, which may follow disabled backends.
+		matched := false
+		for _, m := range cfg.Bindings {
+			if strings.EqualFold(m.Backend, dec.Backend) && m.WireModel == dec.Model {
+				for i := range choices {
+					if choices[i].Managed != nil && choices[i].Managed.Binding.ID == m.ID {
+						choices[i].ManagedAliases = append(choices[i].ManagedAliases, "ai-role:"+name)
+					}
+				}
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
 		if b, ok := cfg.FindBackend(dec.Backend); ok {
+			if remoteLoopback(cfg, b, nodeCfg) {
+				continue
+			}
 			if ep := chooseAICatalogEndpoint(b, nodeCfg); ep != "" {
 				dec.Endpoint = ep
 			}
 		}
-		key := strings.ToLower(dec.Endpoint) + "\x00" + strings.ToLower(dec.Model)
+		key := [3]string{strings.ToLower(dec.Backend), dec.Endpoint, dec.Model}
 		if seen[key] {
 			continue
 		}
@@ -185,12 +200,13 @@ func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
 
 		disabled := false
 		reason := ""
-		if !probeAIEndpoint(dec.Kind, dec.Endpoint) {
-			disabled = true
-			reason = "unreachable"
-		} else if served, known := listed(dec.Backend); known && !llmrouter.ModelListed(served, dec.Model) {
-			disabled = true
-			reason = "not served by " + dec.Backend
+		bound := backendHasBindings(cfg, dec.Backend)
+		if !bound && !probeAIEndpoint(dec.Kind, dec.Endpoint) {
+			disabled, reason = true, "unreachable"
+		} else if list := listed(dec.Backend); bound && !list.healthy {
+			disabled, reason = true, "unreachable"
+		} else if list.healthy && len(list.models) > 0 && !llmrouter.ModelListed(list.models, dec.Model) {
+			disabled, reason = true, "not served by "+dec.Backend
 		}
 
 		// ProviderName encodes backend for API key lookup at BuildBackend time.
@@ -251,6 +267,15 @@ func probeAIEndpoint(kind, baseURL string) bool {
 	return inferenceProbeFn(probeURL)
 }
 
+func backendHasBindings(cfg *config.AIConfig, name string) bool {
+	for _, m := range cfg.Bindings {
+		if strings.EqualFold(m.Backend, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // apiKeyForAIBackend resolves API key material for an ai.yaml backend.
 // When providerName is "ai-backend:<name>", that name is authoritative (first
 // match wins even if another backend shares the same base_url). Endpoint
@@ -270,9 +295,11 @@ func apiKeyForAIBackend(providerName, endpoint string) string {
 				return resolveBackendKey(b)
 			}
 		}
+		return ""
 	}
 	for _, b := range cfg.Backends {
-		if endpoint != "" && urlsRoughlyEqual(b.BaseURL, endpoint) {
+		// A shared URL, particularly loopback, proves no backend identity.
+		if !backendHasBindings(cfg, b.Name) && endpoint != "" && urlsRoughlyEqual(b.BaseURL, endpoint) {
 			return resolveBackendKey(b)
 		}
 	}

@@ -124,6 +124,7 @@ func TestCollectModelChoicesSetsProtocols(t *testing.T) {
 	}
 	// Mark node as local by empty hostname matching - IsLocalNode checks stable id etc.
 	// Force local via hostname localhost which IsLocalNode may accept
+	markPickerCurrent(rt.Snapshot)
 	choices := collectModelChoices(rt)
 	var sawOllama, sawOpenAI, sawCloud bool
 	var cloudDisabled bool
@@ -175,11 +176,12 @@ func TestEffectiveStartupRequestedModel(t *testing.T) {
 		rt := &runtimectx.Context{
 			Snapshot: &models.ClusterSnapshot{
 				Nodes: []models.NodeFacts{
-					{Name: "n1", ResidentModels: []models.ResidentModel{{Name: "llama3.2:latest", Runtime: "ollama"}}},
+					{Name: "n1", Status: models.StatusComplete, ResidentModels: []models.ResidentModel{{Name: "llama3.2:latest", Runtime: "ollama"}}},
 				},
 			},
 			Config: &config.Config{},
 		}
+		markPickerCurrent(rt.Snapshot)
 		got := effectiveStartupRequestedModel("", rt)
 		if got == "" {
 			t.Fatal("expected preferred model from resident list")
@@ -526,6 +528,7 @@ func TestCollectModelChoicesProbesLocalLlamaCppResidents(t *testing.T) {
 		},
 		Config: &config.Config{},
 	}
+	markPickerCurrent(rt.Snapshot)
 	choices := collectModelChoices(rt)
 	var got ModelChoice
 	var found bool
@@ -582,6 +585,7 @@ func TestCollectModelChoicesKeepsReachableLocalLlamaCppEnabled(t *testing.T) {
 		},
 		Config: &config.Config{},
 	}
+	markPickerCurrent(rt.Snapshot)
 	choices := collectModelChoices(rt)
 	for _, c := range choices {
 		if c.Model == "nemotron-live" {

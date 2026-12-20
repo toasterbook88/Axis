@@ -327,6 +327,7 @@ func TestNamedModelCommandProbesBeforeLauncherCommit(t *testing.T) {
 	l := newStartupConsoleLauncher(time.Second, consoleClock)
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 	rt := &runtimectx.Context{Snapshot: &models.ClusterSnapshot{Nodes: []models.NodeFacts{{Name: "localhost", Hostname: "localhost", Status: models.StatusComplete, ResidentModels: []models.ResidentModel{{Name: "new", Runtime: "llama.cpp", Port: port, State: models.ModelCatalogLoaded, LoadSignal: "health-ok"}}}}}}
+	markPickerCurrent(rt.Snapshot)
 	l.loader = func(context.Context) (*runtimectx.Context, error) { return rt, nil }
 	l.bind(a, nil, ModelChoice{})
 	done := make(chan error, 1)

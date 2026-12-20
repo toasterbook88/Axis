@@ -22,6 +22,7 @@ func TestCatalogChoiceCarriesContextWindow(t *testing.T) {
 			{Name: "plain", Runtime: "llama.cpp", Port: 8083, State: models.ModelCatalogLoaded, LoadSignal: "health-ok"},
 		},
 	}}}
+	markPickerCurrent(snap)
 	got := map[string]int{}
 	for _, c := range catalogModelChoices(snap) {
 		got[c.Model] = c.ContextWindow

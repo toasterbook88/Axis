@@ -988,7 +988,7 @@ func pickerTestSetup(t *testing.T) string {
 }
 
 func pickerTestRuntime(hn string) *runtimectx.Context {
-	return &runtimectx.Context{
+	rt := &runtimectx.Context{
 		Snapshot: &models.ClusterSnapshot{
 			Nodes: []models.NodeFacts{{
 				Name:     "local-node",
@@ -1001,6 +1001,8 @@ func pickerTestRuntime(hn string) *runtimectx.Context {
 		},
 		Config: &config.Config{},
 	}
+	markPickerCurrent(rt.Snapshot)
+	return rt
 }
 
 func awaitPickerOverlay(t *testing.T, rec *capture) *console.ModelPickerOverlay {

@@ -66,3 +66,14 @@ func TestCatalogEndpointLocalityNeedsMatchingProcess(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogResidentRetainsLoopbackConstraint(t *testing.T) {
+	n := models.NodeFacts{Name: "worker", Status: models.StatusComplete, ResidentModels: []models.ResidentModel{{
+		Name: "weights", Runtime: "llama.cpp", Port: 23456, State: models.ModelCatalogLoaded, LoadSignal: "health-ok"}}}
+	before := nodeCatalogEntries(n)[0]
+	n.LocalEndpoints = &models.LocalEndpoints{Confirmed: []models.LocalEndpoint{{Port: 23456, Bind: "loopback", Engine: "llama.cpp", Models: []models.LocalEndpointModel{{Name: "weights"}}}}}
+	got := nodeCatalogEntries(n)
+	if len(got) != 1 || !got[0].LoopbackOnly || got[0].InstanceID != before.InstanceID || got[0].State != before.State || got[0].LoadSignal != before.LoadSignal || got[0].Port != before.Port {
+		t.Fatalf("merged resident lost bind or runtime facts: %+v", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/agent"
 	"github.com/toasterbook88/axis/internal/config"
@@ -24,7 +25,7 @@ func catalogChoicesRuntime(t *testing.T) *runtimectx.Context {
 	if err != nil || hn == "" {
 		t.Skip("hostname unavailable")
 	}
-	return &runtimectx.Context{
+	rt := &runtimectx.Context{
 		Snapshot: &models.ClusterSnapshot{
 			Nodes: []models.NodeFacts{
 				{
@@ -47,6 +48,18 @@ func catalogChoicesRuntime(t *testing.T) *runtimectx.Context {
 			},
 		},
 		Config: &config.Config{},
+	}
+	markPickerCurrent(rt.Snapshot)
+	return rt
+}
+
+func markPickerCurrent(s *models.ClusterSnapshot) {
+	s.Timestamp = time.Now()
+	for i := range s.Nodes {
+		n := &s.Nodes[i]
+		n.CollectedAt = s.Timestamp
+		n.Resources = &models.Resources{RAMTotalMB: 1024}
+		n.RecordDirectRuntime(nil)
 	}
 }
 
@@ -361,4 +374,15 @@ func TestCollectModelChoicesPrivateCloudComputeDisabled(t *testing.T) {
 	if !ok || !pcc.Disabled || !pcc.CloudProxy || pcc.SecurityClass == agent.BackendLocal {
 		t.Fatalf("pcc = %+v", pcc)
 	}
+}
+func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
+	return pickerCatalog(snap, nil, nil, time.Now())
+}
+
+func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
+	cfg, err := inferenceAILoadFn(inferenceAIPathFn())
+	if err != nil {
+		return nil
+	}
+	return roleChoices(cfg, nodeCfg, nil)
 }

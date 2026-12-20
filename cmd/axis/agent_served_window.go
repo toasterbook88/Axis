@@ -40,6 +40,11 @@ func modelWindowLimit(ctx context.Context, target ModelChoice, rt *runtimectx.Co
 // probeModelWindow returns observed evidence and whether the route may have
 // additional deployments whose serving windows are unknown.
 func probeModelWindow(ctx context.Context, target ModelChoice, nodes *config.Config) (int, bool) {
+	// A managed endpoint has just been verified. Do not open another metadata
+	// connection outside its approved path or raise its budget from a pooled alias.
+	if target.Managed != nil {
+		return 0, true
+	}
 	if target.Protocol != agent.ProtocolOpenAI {
 		return 0, false
 	}

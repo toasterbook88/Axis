@@ -22,7 +22,7 @@ type launcherBound struct {
 	run         consoleRunner
 	slash       func(string) (string, error)
 	safety      agent.ShellSafetyGate
-	modelSwitch func(choice ModelChoice, out io.Writer) error
+	modelSwitch func(ctx context.Context, choice ModelChoice, out io.Writer) error
 	skillEffect func(ctx context.Context, turn console.TurnID, command string, out io.Writer) error
 	mcpAction   func(server, action string, out io.Writer)
 	mcpRegistry func() *mcpclient.Registry
@@ -203,23 +203,6 @@ func (l *consoleLauncher) finishStartupModel(gen uint64, finish func(current boo
 	l.modelMu.Lock()
 	defer l.modelMu.Unlock()
 	finish(gen == l.modelGen)
-}
-
-// startupTunnelInstall is the tunnel installer the background resolver uses.
-// A tunnel found after the operator switched models is closed instead of
-// installed, so it cannot close the operator's tunnel.
-func (l *consoleLauncher) startupTunnelInstall(gen uint64) func(func()) {
-	return func(tunnel func()) {
-		l.modelMu.Lock()
-		defer l.modelMu.Unlock()
-		if gen != l.modelGen {
-			if tunnel != nil {
-				tunnel()
-			}
-			return
-		}
-		installModelTunnel(tunnel)
-	}
 }
 
 // bindAgentModelChoice installs backend as the agent's model for choice. It

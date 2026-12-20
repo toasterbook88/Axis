@@ -17,6 +17,9 @@ func appendExplicitAIModelChoice(ctx context.Context, requested string, rt *runt
 	if requested == "" {
 		return choices
 	}
+	if _, managed, _ := managedRef(choices, requested); managed {
+		return choices
+	}
 	for _, choice := range choices {
 		if !choice.Disabled && choice.ProviderKind == "local" && strings.EqualFold(choice.Model, requested) {
 			return choices
@@ -47,7 +50,7 @@ func appendExplicitAIModelChoice(ctx context.Context, requested string, rt *runt
 		if ctx.Err() != nil {
 			break
 		}
-		if !backend.IsEnabled() {
+		if !backend.IsEnabled() || remoteLoopback(cfg, backend, nodes) {
 			continue
 		}
 		protocol := agent.ProtocolOpenAI
