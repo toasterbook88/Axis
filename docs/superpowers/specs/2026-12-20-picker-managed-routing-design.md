@@ -33,9 +33,27 @@ configured choices and explicitly addressed unmanaged endpoints.
 
 Exercise each clock independently just inside, at and outside the limit, with
 missing and future clocks, invalid core and runtime coverage, plus picker and
-startup integration. Saved or explicit managed references must fail closed on
+startup integration. Reserve `managed:<binding-id>` for durable defaults and explicit references.
+Reject missing bindings for that namespace before any direct lookup, even on
+a fresh start with a raw namesake. In-flight managed choices also fail closed on
 ambiguity, policy loss, invalid configuration, or failed activation without
 substituting another route. Preserve existing startup behavior for unrelated
-models. No changes to fact collection, placement or deployment.
+models. Bare names and legacy catalog IDs are aliases only while a binding
+exists. After complete policy removal these have no persistent identity and
+retain ordinary unmanaged behavior. Test this control alongside the reserved
+reference. Two runtime ports matching a single selector disable the binding
+and clear all residency metadata, even if the states or windows agree.
+No changes to fact collection, placement or deployment.
 
 ## Review
+
+Kind: spec
+Reviewer: pickerspec
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 2dae0c632d291ec921882ee6e0c313f7faafd172
+Date: 2026-12-20
+Verdict: revise
+
+F1. Reserve managed IDs across policy loss. Ordinary aliases require a present
+binding. Q1. Distinct resident ports are ambiguous and disable the selection.
