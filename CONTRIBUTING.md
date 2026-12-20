@@ -44,7 +44,9 @@ AXIS release artifacts are built from `v*` tags by GitHub Actions and GoReleaser
 **GoReleaser creates the GitHub Release.** Do not run `gh release create` before
 the tag workflow — that breaks repo-truth gates and leaves releases without assets.
 
-1. Update `internal/buildinfo/version.go` and `CHANGELOG.md`.
+1. Reconcile the merged PRs since the last release with `CHANGELOG.md`.
+   Update `internal/buildinfo/version.go` and the version lines in the
+   `cmd/axis/testdata/summary_*.golden` fixtures.
 2. Regenerate the facts in `docs/current-state.md` with
    `./hack/refresh-current-state.sh`. They name the source version only:
    `hack/repo-truth-tests.sh` requires that they carry no release comparison and do
@@ -77,7 +79,11 @@ and GitHub provenance attestations. Operators install with `axis update` or
 authorization; a failed tag may already have been consumed through the Go
 module ecosystem even when no GitHub Release exists.
 
-Format the code before submitting (`make lint` must pass).
+After the release is published, verify its assets and resolve the annotated
+tag to the commit with `git rev-parse 'vX.Y.Z^{}'`. Open a follow-up PR that
+updates every installer pin and the Status table in `README.md` together
+with the supported line in `SECURITY.md`. Run `./hack/verify-doc-facts.sh`
+with the release tags available.
 
 ## Scope Discipline
 
@@ -124,6 +130,15 @@ For security-sensitive issues, follow [SECURITY.md](SECURITY.md) and use
 private vulnerability reporting instead of a public issue.
 
 ## Pull Requests
+
+Start independent work from a freshly fetched `origin/main`. If a change
+depends on an open PR, name that dependency in the description. Run
+`make ci-preflight` before opening the PR.
+
+After a squash merge, compare the reviewed head with the landed commit
+before retiring the branch. A squash changes ancestry. Check for later
+commits, dependent PRs and worktrees with uncommitted changes. Keep any
+unmatched work until its owner has reviewed it.
 
 - Keep PRs small and focused on a single concern
 - New features need a spec reviewed before code is written and a review of the finished diff;

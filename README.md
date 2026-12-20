@@ -19,11 +19,14 @@
 
 ## Quick start
 
+Upgrading to v0.36.0? Read the [upgrade notes](CHANGELOG.md#v0360-2026-12-20)
+for managed model IDs, inventory freshness and evidence handling.
+
 Install to `~/.local/bin` (no `sudo`), then check the binary. macOS and Linux only.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.35.0 AXIS_REQUIRE_PINNED=1 \
+  | AXIS_VERSION=v0.36.0 AXIS_REQUIRE_PINNED=1 \
     AXIS_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
@@ -128,7 +131,7 @@ The [Quick start](#quick-start) command is the recommended workstation install. 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.35.0 AXIS_REQUIRE_PINNED=1 bash
+  | AXIS_VERSION=v0.36.0 AXIS_REQUIRE_PINNED=1 bash
 ```
 
 A system install may remove verified user-local AXIS copies so only one `axis` is on `PATH`. Set `AXIS_KEEP_LEGACY=1` to keep them.
@@ -176,7 +179,7 @@ Preview an install without writing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.35.0 bash
+  | AXIS_DRY_RUN=1 AXIS_VERSION=v0.36.0 bash
 ```
 
 </details>
@@ -346,8 +349,8 @@ For a system-wide install, remove `/usr/local/bin/axis` with `sudo` instead.
 
 | Item | Value |
 | --- | --- |
-| Latest release | [**v0.35.0**](https://github.com/toasterbook88/axis/releases/tag/v0.35.0) (tag commit `d61b24f4`) |
-| Supported security line | `v0.35.x` (see [`SECURITY.md`](SECURITY.md)) |
+| Latest release | [**v0.36.0**](https://github.com/toasterbook88/axis/releases/tag/v0.36.0) (tag commit `67063365`) |
+| Supported security line | `v0.36.x` (see [`SECURITY.md`](SECURITY.md)) |
 | Release builds | darwin and linux × amd64 and arm64 (reproducible GoReleaser builds) |
 
 ## Build and test
