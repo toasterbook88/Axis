@@ -6,7 +6,7 @@ One-shot agents accept positional prompts. Operators with a separate semantic ra
 
 ## Design
 
-Example `{"question":"alpha","chunks":["alpha","beta"],"semantic":[1],"keep":1}`. Require question and chunks. Use standard Go JSON replacement semantics for escaped unpaired surrogates. Reject duplicate, case-variant, unknown and null fields and null entries. Reject --select with --evidence-stdin before startup. Use k1=1.2, b=0.75 and IDF log((N+1)/(df+0.5)), so the example retains index 0. With no match prefer semantic order.
+Example `{"question":"alpha","chunks":["alpha","beta"],"semantic":[1],"keep":1}`. Require question and chunks. Use standard Go JSON replacement semantics for escaped unpaired surrogates. Reject duplicate, case-variant, unknown and null fields and null entries. Reject --select with --evidence-stdin before startup. Use k1=1.2, b=0.75 and IDF log((N+1)/(df+0.5)), so the example retains index 0. Count each query word occurrence. For the query "alpha alpha beta" over ["beta","alpha"] with keep=1, retain index 1. With no match prefer semantic order. Do not prompt for interactive model selection after consuming stdin.
 
 Add one opt-in to `axis agent -p`. Reject use outside print mode or with resume or desk leases before cluster work. Keep existing defaults, permissions and JSON error handling.
 
@@ -28,3 +28,19 @@ Wrapping positional prompts leaks arguments to process listings. The evidence se
 Test a recording remote backend, lexical ties and zero-match behavior, plus explicit picker conflicts before startup. Replay the corpus in cmd/axis/testdata/evidence.json.
 
 Exercise lexical and merged ordering, ties in both input orders, missing or invalid evidence, stdin and flag conflicts, JSON startup failures, byte limits, preserved history and unchanged default requests. Run isolated CLI and agent tests and repository truth checks.
+
+## Review
+
+Kind: spec
+Reviewer: input_spec
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 85b49962969b4b2a483ade7b5c5c4d4258a7ac70
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Specify repeated query terms. Fixed in this design by counting each occurrence and specifying the expected winner.
+
+Questions:
+- Can all three rankings be replayed? verified: the retained fixture contains both sets, questions, expected indices and frozen semantic rankings. Include it with the implementation.
+- Can selection re-read the input? verified: startupPickerWanted requires a non-nil input for implicit selection. Withhold the consumed stream and cover the terminal case.
