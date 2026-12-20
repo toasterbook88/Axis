@@ -1,6 +1,7 @@
 package facts
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -70,13 +71,14 @@ type pathShellExec struct{ env []string }
 func (p pathShellExec) Connect(context.Context) error { return nil }
 func (p pathShellExec) Close() error                  { return nil }
 func (p pathShellExec) Run(ctx context.Context, cmd string) (string, error) {
+	return p.RunWithStdin(ctx, cmd, nil)
+}
+func (p pathShellExec) RunWithStdin(ctx context.Context, cmd string, stdin []byte) (string, error) {
 	c := exec.CommandContext(ctx, "bash", "-c", cmd)
+	c.Stdin = bytes.NewReader(stdin)
 	c.Env = p.env
 	out, err := c.Output()
 	return string(out), err
-}
-func (p pathShellExec) RunWithStdin(ctx context.Context, cmd string, _ []byte) (string, error) {
-	return p.Run(ctx, cmd)
 }
 
 func TestRemoteToolsReadTheLlamaVersionFromStderr(t *testing.T) {
