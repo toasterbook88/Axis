@@ -1,8 +1,12 @@
 # Managed picker routes
 
-## Problem and scope
+## Problem
 
-The picker can offer a runtime port alongside an independent gateway alias. A raw selection can skip admission. Preserve process facts and lifecycle identity. No fleet changes, new publisher, queue implementation, or endpoint scans.
+The picker can offer a runtime port alongside an independent gateway alias. A raw selection can skip admission. Preserve process facts and lifecycle identity.
+
+## Non-goals
+
+No fleet changes, new publisher, queue implementation, or endpoint scans.
 
 ## Design
 
@@ -10,7 +14,7 @@ Optional ai.yaml `policy_revision` and `bindings` define managed choices. Each u
 
 Join before probing. Merge loopback evidence and keep runtime ports for inventory only on managed choices. Unknown or expired inventory cannot establish load. Keep configured choices with unknown load, disable stale inventory-only rows, reject ambiguity. Preserve unmanaged valid routes. Resolve picker, explicit and saved names through the same guard. Require exact served ID before activation. Block redirects, scope secrets to the backend, recheck policy and cancellation at commit, and release only staged resources on failure. Never fall back from a managed selection. Policy distribution and preventing older clients from directly reaching a runtime remain deployment responsibilities.
 
-## Alternatives and research
+## Alternatives
 
 Inferring a proxy from adjacent ports or shared filenames cannot establish authorization. Reuse [backend URLs](../../runbooks/ai-config.md) and [route staging](../../../cmd/axis/agent_model_route.go). No performance optimization is proposed.
 
@@ -55,8 +59,10 @@ Head: 2dae0c632d291ec921882ee6e0c313f7faafd172
 Date: 2026-12-20
 Verdict: revise
 
-F1. Reserve managed IDs across policy loss. Ordinary aliases require a present
-binding. Q1. Distinct resident ports are ambiguous and disable the selection.
+1. Managed aliases lose identity after policy removal. Fixed in ed287285f by reserving managed IDs.
+
+Questions:
+- What happens with two matching runtime ports? Became the rule disabling ambiguous selectors in ed287285f.
 
 Kind: spec
 Reviewer: pickerspec
@@ -66,4 +72,4 @@ Head: ed287285f849516cc18f3b45f1d6e92ea48d2606
 Date: 2026-12-20
 Verdict: approve
 
-F1 and Q1 fixed in ed287285f849516cc18f3b45f1d6e92ea48d2606. No open questions.
+Note: F1 and Q1 fixed in ed287285f849516cc18f3b45f1d6e92ea48d2606. No open questions.
