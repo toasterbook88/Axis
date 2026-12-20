@@ -35,3 +35,24 @@ Date: 2026-12-20
 Verdict: approve-with-changes
 
 1. [minor] Keep existing names intact. Limit the server key exclusion to SOURCE. Fixed in 640fba9.
+
+Kind: diff
+Reviewer: prov_diff
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 7817742372270806e564b1c960d498d1e7286968
+Date: 2026-12-20
+Verdict: revise
+
+1. [major] Correct the table headers and assert row descriptions. Fixed in ef8f5217.
+2. [minor] Exercise a locally registered name with an MCP-like prefix through the renderer. Fixed in eb0c9c6e.
+
+Kind: diff
+Reviewer: provenance_checked
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: eb0c9c6e81ee3ce4f2c31d5f4f44792a7fefd177
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Check the entire source cell for both bridge tools. Fixed in a2d1b6c4.
