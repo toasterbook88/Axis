@@ -102,7 +102,7 @@ func consumeGatewayEvents(reader *io.LimitedReader, output io.Writer, state *gat
 func (state *gatewayStreamResult) acceptFrame(output io.Writer, payload string) error {
 	var frame gatewayStreamFrame
 	raw := []byte(payload)
-	if !validGatewayUnicode(raw) || json.Unmarshal(raw, &frame) != nil {
+	if !validGatewayJSON(raw) || json.Unmarshal(raw, &frame) != nil {
 		return gatewayRequestFailure("invalid gateway completion frame")
 	}
 	if frame.Error != nil {

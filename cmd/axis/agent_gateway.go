@@ -131,9 +131,9 @@ func gatewayInference(ctx context.Context, cmd *cobra.Command, output io.Writer,
 		return ExitCodeError{Code: ExitErrGeneric, Message: "gateway --select requires terminal input and stderr"}
 	}
 
-	client := &http.Client{Transport: newGatewayTransport(), CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	// One transport round trip, so even malformed redirect locations leave
+	// the original status intact and can never cause an additional request.
+	client := newGatewayTransport()
 	defer client.CloseIdleConnections()
 	key := os.Getenv("AXIS_GATEWAY_API_KEY")
 	catalogCtx, cancelCatalog := context.WithTimeout(ctx, opts.timeout)
@@ -233,7 +233,7 @@ func parseGatewayEndpoint(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func sendGatewayRequest(ctx context.Context, client *http.Client, method, endpoint, key, body string) (*http.Response, error) {
+func sendGatewayRequest(ctx context.Context, client http.RoundTripper, method, endpoint, key, body string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(body))
 	if err != nil {
 		return nil, gatewayRequestFailure("could not prepare gateway request")
@@ -246,7 +246,7 @@ func sendGatewayRequest(ctx context.Context, client *http.Client, method, endpoi
 		req.Header.Set("Accept", "text/event-stream")
 		req.GetBody = nil // Do not replay the completion, including on a broken reused connection.
 	}
-	resp, err := client.Do(req)
+	resp, err := client.RoundTrip(req)
 	if err != nil {
 		return nil, gatewayRequestFailure("gateway request failed (check connectivity, TLS, or timeout)")
 	}
@@ -257,7 +257,7 @@ func sendGatewayRequest(ctx context.Context, client *http.Client, method, endpoi
 	return resp, nil
 }
 
-func listGatewayModels(ctx context.Context, client *http.Client, endpoint, key string) ([]string, error) {
+func listGatewayModels(ctx context.Context, client http.RoundTripper, endpoint, key string) ([]string, error) {
 	resp, err := sendGatewayRequest(ctx, client, http.MethodGet, endpoint+"/models", key, "")
 	if err != nil {
 		return nil, err
@@ -274,7 +274,7 @@ func listGatewayModels(ctx context.Context, client *http.Client, endpoint, key s
 			ID *string `json:"id"`
 		} `json:"data"`
 	}
-	if !validGatewayUnicode(body) || json.Unmarshal(body, &catalog) != nil || catalog.Data == nil || catalog.Error != nil {
+	if !validGatewayJSON(body) || json.Unmarshal(body, &catalog) != nil || catalog.Data == nil || catalog.Error != nil {
 		return nil, gatewayRequestFailure("invalid gateway model catalog")
 	}
 	models := make([]string, 0, len(catalog.Data))
@@ -359,4 +359,52 @@ func validGatewayUnicode(b []byte) bool {
 		}
 		b = b[6:]
 	}
+}
+
+// Go field matching folds case and accepts repeated names. Reject ambiguous
+// objects before decoding, including fields within choices and model entries.
+func validGatewayJSON(raw []byte) bool {
+	if !validGatewayUnicode(raw) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return uniqueGatewayValue(dec, 0) // Unmarshal separately rejects trailing data.
+}
+
+func uniqueGatewayValue(dec *json.Decoder, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	token, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, nested := token.(json.Delim)
+	if !nested {
+		return true
+	}
+	var seen map[string]bool
+	if delim == '{' {
+		seen = make(map[string]bool)
+	}
+	for dec.More() {
+		if seen != nil {
+			k, err := dec.Token()
+			name, ok := k.(string)
+			if err != nil || !ok {
+				return false
+			}
+			name = strings.ToUpper(strings.ToLower(name))
+			if seen[name] {
+				return false
+			}
+			seen[name] = true
+		}
+		if !uniqueGatewayValue(dec, depth+1) {
+			return false
+		}
+	}
+	_, err = dec.Token()
+	return err == nil
 }

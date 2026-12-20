@@ -205,6 +205,11 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 		name, listing, stream, redirect string
 		status, expected, posts         int
 	}{
+		{name: "duplicate catalog id", listing: `{"data":[{"id":"other","ID":"model/a"}]}`, expected: ExitErrCommandFail},
+		{name: "malformed location", redirect: "list-malformed", status: 302, expected: ExitErrCommandFail},
+		{name: "contradictory finish", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "duplicate case", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","Finish_Reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "duplicate error", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"stop"}],"error":{},"error":null}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "unlisted", listing: `{"data":[{"id":"Model/a"}]}`, expected: ExitErrModelUnlisted},
 		{name: "failed catalog", listing: `{"error":{},"data":[{"id":"model/a"}]}`, expected: ExitErrCommandFail},
 		{name: "null row", listing: `{"data":[null,{"id":"model/a"}]}`, expected: ExitErrCommandFail},
@@ -245,6 +250,8 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 				}
 				if tc.status != 0 {
 					switch {
+					case tc.redirect == "list-malformed":
+						w.Header().Set("Location", "https://example.com/%")
 					case strings.HasSuffix(tc.redirect, "-same"):
 						w.Header().Set("Location", "/unexpected")
 					case strings.HasSuffix(tc.redirect, "-other"):
@@ -269,7 +276,10 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 			if strings.Contains(out+stderr+err.Error(), "sentinel-secret") || strings.Contains(out+stderr+err.Error(), "fixture-token") {
 				t.Fatal("gateway error exposed credential or response body")
 			}
-			if tc.name == "partial" && result["final_text"] != "fixture reply" {
+			if tc.status != 0 && !strings.Contains(out, fmt.Sprintf("HTTP %d", tc.status)) {
+				t.Errorf("missing HTTP status: %s", out)
+			}
+			if tc.stream != "" && result["final_text"] != "fixture reply" {
 				t.Fatalf("partial answer missing: %v", result)
 			}
 		})
@@ -363,7 +373,7 @@ func TestGatewayCatalogKeepsExactSortedIDs(t *testing.T) {
 	endpoint, _ := gatewayTLSFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, fixtureCatalog)
 	})
-	models, err := listGatewayModels(t.Context(), &http.Client{Transport: newGatewayTransport()}, endpoint+"/v1", "")
+	models, err := listGatewayModels(t.Context(), newGatewayTransport(), endpoint+"/v1", "")
 	if err != nil || !reflect.DeepEqual(models, []string{"model/a", "zeta"}) {
 		t.Fatalf("catalog = %q, err = %v", models, err)
 	}

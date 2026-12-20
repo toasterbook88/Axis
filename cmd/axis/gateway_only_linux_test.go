@@ -54,7 +54,7 @@ func TestGatewayRootTTYSelectionPreservesExactIDs(t *testing.T) {
 
 	var screen strings.Builder
 	for !strings.Contains(screen.String(), "Select a gateway model by number") {
-		if err := waitGatewayDescriptor(ctx, master, unix.POLLIN); err != nil {
+		if err := waitGatewayDescriptor(ctx, master.Fd(), unix.POLLIN); err != nil {
 			t.Fatalf("reading model menu: %v", err)
 		}
 		var chunk [4096]byte
@@ -209,4 +209,41 @@ func openGatewayTestPTY(t *testing.T) (*os.File, *os.File) {
 	}
 	t.Cleanup(func() { slave.Close() })
 	return master, slave
+}
+func TestGatewayStalledMultilineTerminalWriteHonorsDeadline(t *testing.T) {
+	endpoint, _ := gatewayTLSFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, fixtureCatalog)
+			return
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n%s", strings.Repeat("x\n", 25000), fixtureDone)
+	})
+	master, slave := openGatewayTestPTY(t)
+	before, err := unix.FcntlInt(slave.Fd(), unix.F_GETFL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		after, err := unix.FcntlInt(slave.Fd(), unix.F_GETFL, 0)
+		if err != nil || after != before {
+			t.Errorf("descriptor flags changed: %d -> %d (%v)", before, after, err)
+		}
+	}()
+	root := newRootCmd()
+	root.SetOut(slave)
+	root.SetErr(io.Discard)
+	done := make(chan error, 1)
+	go func() {
+		done <- executeRoot(root, []string{"agent", "-p", "--gateway", endpoint, "--model", "model/a", "--timeout", "150ms", "reply"})
+	}()
+	select {
+	case err := <-done:
+		if ExitCode(err) != ExitErrIO || !strings.Contains(err.Error(), "could not write gateway completion") {
+			t.Fatalf("err=%v; want output failure on stalled terminal", err)
+		}
+	case <-time.After(2 * time.Second):
+		master.Close()
+		<-done
+		t.Fatal("unread terminal blocked past the completion deadline")
+	}
 }
