@@ -42,12 +42,16 @@ func readPeerStatus(path string) (*models.ClusterSnapshot, error) {
 	}
 	if len(raw) > peerFileLimit || json.Unmarshal(raw, &env) != nil ||
 		strings.TrimSpace(env.Data.Source) == "" || env.Schema != machineOutputSchemaV1 || env.Command != "status" ||
-		env.Warnings == nil || env.OK == nil || env.Data.Snapshot == nil ||
-		!((env.Status == "fresh" && *env.OK) || (env.Status == "degraded" && !*env.OK)) {
+		env.Warnings == nil || env.OK == nil || env.Data.Snapshot == nil {
 		return nil, fmt.Errorf("expected %s status envelope with snapshot", machineOutputSchemaV1)
 	}
-	for _, warning := range env.Warnings {
-		if warning.Kind == nil || warning.Message == nil {
+	status, ok := envelopeDisposition(env.Data.Source, len(env.Data.Snapshot.Warnings))
+	if env.Status != status || *env.OK != ok || len(env.Warnings) != len(env.Data.Snapshot.Warnings) {
+		return nil, fmt.Errorf("inconsistent peer status or warnings")
+	}
+	for i, warning := range env.Warnings {
+		original := env.Data.Snapshot.Warnings[i]
+		if warning.Kind == nil || warning.Message == nil || *warning.Kind != original.Kind || *warning.Message != original.Message {
 			return nil, fmt.Errorf("invalid peer warning entry")
 		}
 	}

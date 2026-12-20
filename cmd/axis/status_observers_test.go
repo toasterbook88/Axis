@@ -19,14 +19,16 @@ func observerFixture(name string, state models.NodeStatus, at time.Time) *models
 func writeObserverFixture(t *testing.T, s *models.ClusterSnapshot) string {
 	t.Helper()
 	var b bytes.Buffer
-	warnings := 0
+	copySnapshot := *s
+	s = &copySnapshot
+	s.Warnings = nil
 	for _, node := range s.Nodes {
 		if node.Status == models.StatusUnreachable {
-			warnings++
+			s.Warnings = append(s.Warnings, models.Warning{Kind: "unreachable", Message: "fixture"})
 		}
 	}
-	status, ok := envelopeDisposition("daemon-cache", warnings)
-	if err := writeMachineOutput(&b, "status", status, ok, statusOutput{Source: "daemon-cache", Snapshot: s}, nil); err != nil {
+	status, ok := envelopeDisposition("daemon-cache", len(s.Warnings))
+	if err := writeMachineOutput(&b, "status", status, ok, statusOutput{Source: "daemon-cache", Snapshot: s}, machineWarningsFromSnapshot(s)); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "status.json")
@@ -216,5 +218,25 @@ func TestObserverComparisonIdentity(t *testing.T) {
 	b.Nodes[0].Epistemic = nil
 	if out, err := compare(); err != nil || strings.Contains(out, "unreachable") || !strings.Contains(out, "mesh") || !strings.HasSuffix(strings.TrimSpace(out), "unknown") {
 		t.Fatal(out, err)
+	}
+}
+
+func TestObserverMisleadingDisposition(t *testing.T) {
+	for _, source := range []string{"live-fallback", "daemon-cache"} {
+		s := observerFixture("peer", models.StatusUnreachable, time.Now().UTC())
+		if source == "daemon-cache" {
+			s.Warnings = []models.Warning{{Kind: "unreachable", Message: "fixture"}}
+		}
+		var out bytes.Buffer
+		if err := writeMachineOutput(&out, "status", "fresh", true, statusOutput{Source: source, Snapshot: s}, machineWarningsFromSnapshot(s)); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "peer.json")
+		if err := os.WriteFile(path, out.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readPeerStatus(path); err == nil {
+			t.Errorf("accepted fresh export from %s", source)
+		}
 	}
 }
