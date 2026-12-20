@@ -44,6 +44,9 @@ func (b *hardwareOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// The executable ran but reported a denied read. Other data types may work.
+var errHardwareReadDenied = fmt.Errorf("probe read: %w", fs.ErrPermission)
+
 func runHardwareProbe(ctx context.Context, name string, args ...string) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -62,7 +65,7 @@ func runHardwareProbe(ctx context.Context, name string, args ...string) ([]byte,
 	if err != nil {
 		message := strings.ToLower(string(stderr.data))
 		if hardwarePermissionDenied(message) {
-			return out.data, fs.ErrPermission
+			return out.data, errHardwareReadDenied
 		}
 	}
 	return out.data, err
@@ -135,7 +138,7 @@ func hardwareSection(r *models.HardwareReport, name string) *models.HardwareSect
 	panic("unknown hardware section: " + name)
 }
 
-func (c *HardwareCollector) inventoryReport(ctx context.Context) (*models.HardwareReport, error) {
+func (c *HardwareCollector) inventoryReport(ctx context.Context, interval time.Duration) (*models.HardwareReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -148,7 +151,7 @@ func (c *HardwareCollector) inventoryReport(ctx context.Context) (*models.Hardwa
 	case "linux":
 		c.linuxHardwareInventory(ctx, r)
 	case "darwin":
-		c.macHardwareInventory(ctx, r)
+		c.macHardwareInventory(ctx, r, interval)
 	default:
 		return nil, fmt.Errorf("hardware facts are supported on macOS and Linux, not %s", c.osName)
 	}
@@ -177,7 +180,7 @@ func (c *HardwareCollector) Sample(ctx context.Context, interval time.Duration) 
 		return nil, err
 	}
 	if c.inventory == nil {
-		r, err := c.inventoryReport(ctx)
+		r, err := c.inventoryReport(ctx, interval)
 		if err != nil {
 			return nil, err
 		}

@@ -3,18 +3,34 @@ package facts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
 
 var macHardwareTypes = []string{"SPHardwareDataType", "SPMemoryDataType", "SPDisplaysDataType", "SPStorageDataType", "SPNetworkDataType", "SPPowerDataType", "SPUSBDataType", "SPPCIDataType", "SPAudioDataType"}
+
+var macHardwareSectionByType = map[string]string{
+	"SPHardwareDataType": "System",
+	"SPMemoryDataType":   "Memory",
+	"SPDisplaysDataType": "GPU",
+	"SPStorageDataType":  "Storage",
+	"SPNetworkDataType":  "Network",
+	"SPPowerDataType":    "Sensors",
+	"SPUSBDataType":      "Devices",
+	"SPPCIDataType":      "Devices",
+	"SPAudioDataType":    "Devices",
+}
 
 // Explicit field selection prevents profiler serials, UUIDs, addresses and
 // battery identifiers from escaping into the report.
@@ -35,19 +51,57 @@ var macHardwareFields = map[string]string{
 	"coreaudio_device_manufacturer": "manufacturer", "coreaudio_device_srate": "sample rate", "coreaudio_device_transport": "transport",
 }
 
-func (c *HardwareCollector) macHardwareInventory(ctx context.Context, r *models.HardwareReport) {
-	args := append([]string{"-json", "-detailLevel", "mini"}, macHardwareTypes...)
-	raw, err := c.run(ctx, "system_profiler", args...)
-	if err == nil {
-		err = c.parseMacHardwareInventory(raw, r)
+// Keep the sample interval and at least a third of the remaining frame for
+// sysctl, live counters and metrics. Even without a caller deadline the CLI's
+// usual 30-second allowance must not turn into 8s + nine 3s attempts.
+func (c *HardwareCollector) macProfilerInventory(ctx context.Context, r *models.HardwareReport, interval time.Duration) {
+	budget := 20 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, max(0, time.Until(deadline)-interval)/3*2)
 	}
-	if err != nil {
-		for _, name := range []string{"Memory", "GPU", "Storage", "Network", "System", "Devices"} {
-			d := hardwareDevice(strings.ToLower(name), "Hardware inventory")
-			d.Specs = append(d.Specs, c.unavailable("inventory", "system_profiler -json", err))
-			hardwareSection(r, name).Devices = append(hardwareSection(r, name).Devices, d)
+	profile, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	probe := func(limit time.Duration, types ...string) error {
+		probeCtx, stop := context.WithTimeout(profile, limit)
+		defer stop()
+		if err := probeCtx.Err(); err != nil {
+			return err
+		}
+		args := append([]string{"-json", "-detailLevel", "mini"}, types...)
+		raw, err := c.run(probeCtx, "system_profiler", args...)
+		if probeCtx.Err() != nil {
+			return probeCtx.Err()
+		}
+		if err != nil {
+			return err
+		}
+		return c.parseMacHardwareInventory(raw, r)
+	}
+
+	err := probe(min(8*time.Second, budget/2), macHardwareTypes...)
+	if err == nil {
+		return
+	}
+	// A missing or forbidden executable cannot be repaired by isolating types.
+	retry := errors.Is(err, errHardwareReadDenied) || (!errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrPermission))
+	deadline, _ := profile.Deadline()
+	for i, typ := range macHardwareTypes {
+		if retry {
+			// Let fast probes donate their unused time to the remaining types.
+			share := time.Until(deadline) / time.Duration(len(macHardwareTypes)-i)
+			err = probe(min(3*time.Second, share), typ)
+		}
+		if err != nil {
+			d := hardwareDevice(strings.ToLower(typ), typ)
+			d.Specs = append(d.Specs, c.unavailable("inventory", "system_profiler "+typ, err))
+			s := hardwareSection(r, macHardwareSectionByType[typ])
+			s.Devices = append(s.Devices, d)
 		}
 	}
+}
+
+func (c *HardwareCollector) macHardwareInventory(ctx context.Context, r *models.HardwareReport, interval time.Duration) {
+	c.macProfilerInventory(ctx, r, interval)
 	d := hardwareDevice("cpu", "Processor")
 	keys := []string{"machdep.cpu.brand_string", "hw.model", "hw.physicalcpu", "hw.logicalcpu", "hw.packages", "hw.cachelinesize", "hw.l1icachesize", "hw.l1dcachesize", "hw.l2cachesize", "hw.l3cachesize", "hw.cpufrequency", "hw.cpufrequency_min", "hw.cpufrequency_max", "machdep.cpu.features", "machdep.cpu.leaf7_features", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu"}
 	raw, probeErr := c.run(ctx, "sysctl", keys...)
@@ -93,7 +147,7 @@ func (c *HardwareCollector) parseMacHardwareInventory(raw []byte, r *models.Hard
 	if err := json.Unmarshal(raw, &tree); err != nil {
 		return err
 	}
-	section := map[string]string{"SPHardwareDataType": "System", "SPMemoryDataType": "Memory", "SPDisplaysDataType": "GPU", "SPStorageDataType": "Storage", "SPNetworkDataType": "Network", "SPPowerDataType": "Sensors", "SPUSBDataType": "Devices", "SPPCIDataType": "Devices", "SPAudioDataType": "Devices"}
+	section := macHardwareSectionByType
 	for _, typ := range macHardwareTypes {
 		nextID := 0
 		var walk func(map[string]any, string, string)
