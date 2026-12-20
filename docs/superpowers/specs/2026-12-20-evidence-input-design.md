@@ -39,8 +39,28 @@ Head: 85b49962969b4b2a483ade7b5c5c4d4258a7ac70
 Date: 2026-12-20
 Verdict: approve-with-changes
 
-1. [minor] Specify repeated query terms. Fixed in this design by counting each occurrence and specifying the expected winner.
+1. [minor] Specify repeated query terms. Fixed in 728b78b0 by counting each occurrence and specifying the expected winner.
 
 Questions:
 - Can all three rankings be replayed? verified: the retained fixture contains both sets, questions, expected indices and frozen semantic rankings. Include it with the implementation.
 - Can selection re-read the input? verified: startupPickerWanted requires a non-nil input for implicit selection. Withhold the consumed stream and cover the terminal case.
+
+Kind: diff
+Reviewer: in1
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: f77a64ad2eec51f593974d0e61df2faf197a8832
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Isolate the question length and chunk count checks with passing and failing boundary values. Fixed in 49dbed84.
+
+Kind: diff
+Reviewer: in2
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: f77a64ad2eec51f593974d0e61df2faf197a8832
+Date: 2026-12-20
+Verdict: approve
+
+Note: Verified the ranking replay, recording backend, session handling and cancellation with a real pipe.
