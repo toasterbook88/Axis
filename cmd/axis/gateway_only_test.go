@@ -122,8 +122,13 @@ func TestGatewayOnlyRootCompletesWithOneTrustedOrigin(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			t.Setenv("AXIS_CORTEX_URL", "https://cortex.example.com/mcp")
-			t.Setenv("OLLAMA_HOST", "https://ollama.example.com")
+			tripwire := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("unexpected request outside gateway transport")
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			t.Cleanup(tripwire.Close)
+			t.Setenv("AXIS_CORTEX_URL", tripwire.URL+"/mcp")
+			t.Setenv("OLLAMA_HOST", tripwire.URL)
 			if err := os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("private workspace tripwire"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -209,6 +214,8 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 		{name: "malformed location", redirect: "list-malformed", status: 302, expected: ExitErrCommandFail},
 		{name: "contradictory finish", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "duplicate case", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"length","Finish_Reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "choice error", stream: fixtureText + gatewayFrame(`{"choices":[{"delta":{},"error":{"message":"sentinel-secret"}}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
+		{name: "delta error", stream: fixtureText + gatewayFrame(`{"choices":[{"delta":{"content":"bad","error":{"message":"sentinel-secret"}}}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "duplicate error", stream: fixtureText + gatewayFrame(`{"choices":[{"finish_reason":"stop"}],"error":{},"error":null}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "mixed message", stream: fixtureText + gatewayFrame(`{"choices":[{"message":{"tool_calls":[{}]},"finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
 		{name: "message suffix", stream: fixtureText + gatewayFrame(`{"choices":[{"message":{"content":"suffix"},"finish_reason":"stop"}]}`) + fixtureDone, expected: ExitErrCommandFail, posts: 1},
@@ -303,6 +310,7 @@ func TestGatewayStreamTerminalCases(t *testing.T) {
 		{name: "error without payload", stream: fixtureText + fixtureStop + "event: error\n\n"},
 		{name: "partial error event", stream: fixtureText + fixtureStop + "event: error\n"},
 		{name: "no usage or choice", stream: fixtureText + fixtureStop + gatewayFrame(`{"choices":[]}`)},
+		{name: "null nested errors", stream: fixtureText + gatewayFrame(`{"choices":[{"delta":{"error":null},"error":null}]}`) + fixtureDone, success: true},
 		{name: "empty usage", stream: fixtureText + fixtureStop + gatewayFrame(`{"usage":{}}`)},
 		{name: "stop", stream: fixtureText + fixtureStop, success: true},
 		{name: "BOM", stream: "\uFEFF" + fixtureText + fixtureStop, success: true},

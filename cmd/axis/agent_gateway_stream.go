@@ -19,11 +19,13 @@ type gatewayStreamFrame struct {
 	FunctionCall json.RawMessage  `json:"function_call"`
 	Error        *json.RawMessage `json:"error"`
 	Choices      []*struct {
-		Index        json.RawMessage `json:"index"`
-		Message      json.RawMessage `json:"message"`
-		ToolCalls    json.RawMessage `json:"tool_calls"`
-		FunctionCall json.RawMessage `json:"function_call"`
+		Error        *json.RawMessage `json:"error"`
+		Index        json.RawMessage  `json:"index"`
+		Message      json.RawMessage  `json:"message"`
+		ToolCalls    json.RawMessage  `json:"tool_calls"`
+		FunctionCall json.RawMessage  `json:"function_call"`
 		Delta        *struct {
+			Error        *json.RawMessage  `json:"error"`
 			Role         string            `json:"role"`
 			Content      string            `json:"content"`
 			ToolCalls    []json.RawMessage `json:"tool_calls"`
@@ -128,11 +130,14 @@ func (state *gatewayStreamResult) acceptFrame(output io.Writer, payload string) 
 	choice := frame.Choices[0]
 	if len(frame.Choices) != 1 || choice == nil || state.stop ||
 		(choice.Index != nil && string(choice.Index) != "0") ||
-		choice.Message != nil || choice.ToolCalls != nil || choice.FunctionCall != nil ||
+		choice.Error != nil || choice.Message != nil || choice.ToolCalls != nil || choice.FunctionCall != nil ||
 		(choice.Delta == nil && choice.FinishReason == "") {
 		return gatewayRequestFailure("unexpected choice in gateway completion")
 	}
 	if delta := choice.Delta; delta != nil {
+		if delta.Error != nil {
+			return gatewayRequestFailure("gateway reported a delta error")
+		}
 		if delta.Role != "" && delta.Role != "assistant" {
 			return gatewayRequestFailure("gateway returned an unexpected completion role")
 		}
