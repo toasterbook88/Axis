@@ -14,6 +14,10 @@ Refresh this section with `./hack/refresh-current-state.sh`.
 - Repo version: `0.35.0`
 <!-- END GENERATED CURRENT STATE FACTS -->
 
+## Bounded one-shot evidence
+
+In this source tree, `axis agent -p --evidence-stdin` accepts a JSON question, chunks and optional semantic indices and keep count. The agent combines local BM25 with supplied rankings. Selected excerpts follow the usual inference route and may reach remote models and session logs. See the [input contract](superpowers/specs/2026-12-20-evidence-input-design.md).
+
 ## Executive Summary
 
 AXIS is no longer just a read-only Phase 1 fact collector.
