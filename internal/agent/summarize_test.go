@@ -304,3 +304,72 @@ func TestSummarizeNodeFactsWithResidentAndOllama(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarizeNodeFactsPowerAndThermalEvidence(t *testing.T) {
+	tests := []struct {
+		name        string
+		power       string
+		battery     *int
+		thermal     string
+		noResources bool
+		want        []string
+		wantAbsent  []string
+	}{
+		{
+			name:       "unknown readings are explicit",
+			want:       []string{"Power: not observed", "Thermal: not observed"},
+			wantAbsent: []string{"Battery:"},
+		},
+		{
+			name:        "missing resources are explicit",
+			noResources: true,
+			want:        []string{"Power: not observed", "Thermal: not observed"},
+		},
+		{
+			name:  "unknown power source remains unknown",
+			power: "unknown",
+			want:  []string{"Power: unknown", "Thermal: not observed"},
+		},
+		{
+			name:    "nominal thermal and AC power",
+			power:   "ac",
+			thermal: "nominal",
+			want:    []string{"Power: ac", "Thermal: nominal"},
+		},
+		{
+			name:    "critical thermal and battery power",
+			power:   "battery",
+			battery: new(23),
+			thermal: "critical",
+			want:    []string{"Power: battery", "Battery: 23%", "Thermal: critical"},
+		},
+		{
+			name:    "zero percent battery remains visible",
+			power:   "battery",
+			battery: new(0),
+			thermal: "nominal",
+			want:    []string{"Power: battery", "Battery: 0%", "Thermal: nominal"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node := models.NodeFacts{}
+			if !tt.noResources {
+				node.Resources = &models.Resources{
+					PowerSource: tt.power, BatteryPercent: tt.battery, ThermalState: tt.thermal,
+				}
+			}
+			got := summarizeNodeFacts(node)
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("summary missing %q:\n%s", want, got)
+				}
+			}
+			for _, absent := range tt.wantAbsent {
+				if strings.Contains(got, absent) {
+					t.Errorf("summary unexpectedly contains %q:\n%s", absent, got)
+				}
+			}
+		})
+	}
+}

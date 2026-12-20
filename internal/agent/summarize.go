@@ -82,6 +82,7 @@ func summarizeNodeFacts(n models.NodeFacts) string {
 	if n.Role != "" {
 		fmt.Fprintf(&b, "Role: %s\n", n.Role)
 	}
+	writePowerThermalSummary(&b, n.Resources)
 	if n.Resources != nil {
 		r := n.Resources
 		fmt.Fprintf(&b, "CPU: %d cores (%s)\n", r.CPUCores, truncateRunes(r.CPUModel, 50))
@@ -97,9 +98,6 @@ func summarizeNodeFacts(n models.NodeFacts) string {
 		}
 		if r.Pressure != "" && r.Pressure != "none" {
 			fmt.Fprintf(&b, "Pressure: %s\n", r.Pressure)
-		}
-		if r.ThermalState != "" && r.ThermalState != "nominal" {
-			fmt.Fprintf(&b, "Thermal: %s\n", r.ThermalState)
 		}
 	}
 	if len(n.ResidentModels) > 0 {
@@ -134,6 +132,22 @@ func summarizeNodeFacts(n models.NodeFacts) string {
 		fmt.Fprintf(&b, "Error: %s\n", n.Error)
 	}
 	return b.String()
+}
+
+func writePowerThermalSummary(b *strings.Builder, r *models.Resources) {
+	powerSource, thermalState := "not observed", "not observed"
+	if r != nil {
+		if r.PowerSource != "" {
+			powerSource = r.PowerSource
+		}
+		if r.BatteryPercent != nil {
+			fmt.Fprintf(b, "Battery: %d%%\n", *r.BatteryPercent)
+		}
+		if r.ThermalState != "" {
+			thermalState = r.ThermalState
+		}
+	}
+	fmt.Fprintf(b, "Power: %s\nThermal: %s\n", powerSource, thermalState)
 }
 
 // summarizePlacementDecision returns a compact human-readable summary.
