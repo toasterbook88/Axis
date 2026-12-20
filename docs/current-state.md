@@ -138,6 +138,11 @@ The live repo currently contains:
 
 The core observation pipeline is reasonably clean. The execution and chat surfaces are where most of the risk now lives.
 
+For local llama-server instances, readiness and query access are separate.
+The CLI checks process ownership and public health for readiness. It binds
+authenticated queries to a single configured local backend. See
+[direct llama-server queries](runbooks/ai-config.md#direct-llama-server-queries).
+
 ## Command Surface
 
 Top-level commands currently registered in the binary:
