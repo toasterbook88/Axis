@@ -39,3 +39,15 @@ Verdict: approve-with-changes
 
 Questions:
 - Which host defines the key? verified: the collector retains the configured primary hostname independently of the observed hostname and the route in use.
+
+Kind: diff
+Reviewer: disk_diff
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 646b841769ef8ed5685e158fe14f1c17f2d2922e
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [major] Record both spec findings using the required resolution format. Fixed in cd4066ab.
+2. [minor] Bound test cleanup and verify immediate reuse. Fixed in cd4066ab.
+3. [minor] Distinguish an alias for the same primary host from reuse of the node label on another primary host. Fixed in cd4066ab.
