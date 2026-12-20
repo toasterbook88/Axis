@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -205,6 +206,11 @@ func TestGatewayOnlyRootFailureDoesNotRedirectOrRetry(t *testing.T) {
 		status, expected, posts         int
 	}{
 		{name: "unlisted", listing: `{"data":[{"id":"Model/a"}]}`, expected: ExitErrModelUnlisted},
+		{name: "failed catalog", listing: `{"error":{},"data":[{"id":"model/a"}]}`, expected: ExitErrCommandFail},
+		{name: "null row", listing: `{"data":[null,{"id":"model/a"}]}`, expected: ExitErrCommandFail},
+		{name: "null id", listing: `{"data":[{"id":null}]}`, expected: ExitErrCommandFail},
+		{name: "missing id", listing: `{"data":[{}]}`, expected: ExitErrCommandFail},
+		{name: "invalid model Unicode", listing: `{"data":[{"id":"\ud800"}]}`, expected: ExitErrCommandFail},
 		{name: "catalog without data", listing: `{"another":[]}`, expected: ExitErrCommandFail},
 		{name: "oversized catalog", listing: strings.Repeat(" ", gatewayCatalogLimit+1), expected: ExitErrCommandFail},
 		{name: "same-origin listing redirect", redirect: "list-same", status: 307, expected: ExitErrCommandFail},
@@ -275,6 +281,12 @@ func TestGatewayStreamTerminalCases(t *testing.T) {
 		name, stream, reason string
 		success              bool
 	}{
+		{name: "unpaired high surrogate", stream: gatewayFrame(`{"choices":[{"delta":{"content":"\ud800"}}]}`) + fixtureDone},
+		{name: "unpaired low surrogate", stream: gatewayFrame(`{"choices":[{"delta":{"content":"\udc00"}}]}`) + fixtureDone},
+		{name: "error without payload", stream: fixtureText + fixtureStop + "event: error\n\n"},
+		{name: "partial error event", stream: fixtureText + fixtureStop + "event: error\n"},
+		{name: "no usage or choice", stream: fixtureText + fixtureStop + gatewayFrame(`{"choices":[]}`)},
+		{name: "empty usage", stream: fixtureText + fixtureStop + gatewayFrame(`{"usage":{}}`)},
 		{name: "stop", stream: fixtureText + fixtureStop, success: true},
 		{name: "BOM", stream: "\uFEFF" + fixtureText + fixtureStop, success: true},
 		{name: "CR boundaries", stream: strings.ReplaceAll(fixtureText, "\r\n", "\r") + strings.ReplaceAll(fixtureDone, "\n", "\r"), success: true},
@@ -427,4 +439,12 @@ func gatewayFixtureFiles(t *testing.T, home string) map[string]string {
 		t.Fatal(err)
 	}
 	return files
+}
+
+func TestGatewayPreservesUnicode(t *testing.T) {
+	data := gatewayFrame(`{"error":null,"choices":[{"delta":{"content":"\ud83d\ude03�\\ud800"}}]}`) + fixtureDone
+	got, _, _, err := readGatewayStream(strings.NewReader(data), io.Discard)
+	if err != nil || got != "😃�\\ud800" {
+		t.Fatalf("got %q err=%v", got, err)
+	}
 }

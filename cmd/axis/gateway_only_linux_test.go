@@ -114,13 +114,13 @@ func TestGatewayStalledTerminalWriteHonorsDeadline(t *testing.T) {
 	}
 }
 
-func TestGatewayFinalDiagnosticDoesNotBlockOnUnreadStderr(t *testing.T) {
+func gatewayFullPipe(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
-	defer w.Close()
+	t.Cleanup(func() { r.Close(); w.Close() })
 
 	fd := int(w.Fd())
 	if err := unix.SetNonblock(fd, true); err != nil {
@@ -140,9 +140,35 @@ func TestGatewayFinalDiagnosticDoesNotBlockOnUnreadStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return r, w
+}
+
+func TestGatewayParseFailureBoundsUnreadStdout(t *testing.T) {
+	r, w := gatewayFullPipe(t)
+	root := newRootCmd()
+	root.SetOut(w)
+	root.SetErr(io.Discard)
+	done := make(chan error, 1)
+	go func() {
+		done <- executeRoot(root, []string{"agent", "-p", "--format", "json", "--gateway", "https://example.com", "--timeout", "invalid"})
+	}()
+	select {
+	case err := <-done:
+		if ExitCode(err) != ExitErrIO {
+			t.Fatalf("expected output failure, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		r.Close()
+		<-done
+		t.Fatal("parse diagnostic stuck on full stdout")
+	}
+}
+
+func TestGatewayFinalDiagnosticDoesNotBlockOnUnreadStderr(t *testing.T) {
+	r, w := gatewayFullPipe(t)
 	root := newRootCmd()
 	args := []string{"agent", "-p", "--gateway", "http://example.com", "--model", "model/a", "reply"}
-	err = executeRoot(root, args)
+	err := executeRoot(root, args)
 	if ExitCode(err) != ExitErrGeneric {
 		t.Fatalf("startup error = %v", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -15,7 +14,7 @@ const (
 )
 
 type gatewayStreamFrame struct {
-	Error   json.RawMessage `json:"error"`
+	Error   *json.RawMessage `json:"error"`
 	Choices []*struct {
 		Index int `json:"index"`
 		Delta *struct {
@@ -74,14 +73,13 @@ func consumeGatewayEvents(reader *io.LimitedReader, output io.Writer, state *gat
 			}
 			continue
 		}
-		if data.Len() == 0 {
-			event = ""
-			continue
-		}
 		if event == "error" {
 			return gatewayRequestFailure("gateway reported a completion error")
 		}
 		event = ""
+		if data.Len() == 0 {
+			continue
+		}
 		payload := strings.TrimSpace(data.String())
 		data.Reset()
 		if reader.N == 0 {
@@ -95,7 +93,7 @@ func consumeGatewayEvents(reader *io.LimitedReader, output io.Writer, state *gat
 			return err
 		}
 	}
-	if scanner.Err() != nil || reader.N == 0 || data.Len() != 0 || !state.stop || strings.TrimSpace(state.text.String()) == "" {
+	if event == "error" || scanner.Err() != nil || reader.N == 0 || data.Len() != 0 || !state.stop || strings.TrimSpace(state.text.String()) == "" {
 		return gatewayRequestFailure("gateway did not return a complete assistant answer")
 	}
 	return nil
@@ -103,13 +101,14 @@ func consumeGatewayEvents(reader *io.LimitedReader, output io.Writer, state *gat
 
 func (state *gatewayStreamResult) acceptFrame(output io.Writer, payload string) error {
 	var frame gatewayStreamFrame
-	if !utf8.ValidString(payload) || json.Unmarshal([]byte(payload), &frame) != nil {
+	raw := []byte(payload)
+	if !validGatewayUnicode(raw) || json.Unmarshal(raw, &frame) != nil {
 		return gatewayRequestFailure("invalid gateway completion frame")
 	}
-	if len(frame.Error) > 0 {
+	if frame.Error != nil {
 		return gatewayRequestFailure("gateway reported a completion error")
 	}
-	if frame.Choices == nil && frame.Usage == nil {
+	if len(frame.Choices) == 0 && (frame.Usage == nil || frame.Usage.PromptTokens == nil || frame.Usage.CompletionTokens == nil || *frame.Usage.PromptTokens < 0 || *frame.Usage.CompletionTokens < 0) {
 		return gatewayRequestFailure("invalid gateway completion frame")
 	}
 	if usage := frame.Usage; usage != nil && usage.PromptTokens != nil && usage.CompletionTokens != nil &&

@@ -124,6 +124,8 @@ do not claim the `axis.output/v1` envelope until explicitly migrated.
 
 ### Explicit gateway mode
 
+The gateway budget is advisory. AXIS divides the combined byte length of the system message and prompt by four, rounding down. It subtracts this estimate and a 64-token protocol reserve from the smaller of `--max-tokens` and 32768. The request needs at least one remaining output token and asks for at most 4096. The server may count tokens differently and refuse the request.
+
 Use `axis agent -p --format json --gateway https://models.example.com --model <id> "instruction"`
 for one plain inference request using an exact advertised model ID. Set
 `AXIS_GATEWAY_API_KEY` when the gateway requires a bearer credential. Use

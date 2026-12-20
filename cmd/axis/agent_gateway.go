@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -268,17 +269,21 @@ func listGatewayModels(ctx context.Context, client *http.Client, endpoint, key s
 		return nil, gatewayRequestFailure("could not read gateway model catalog within its size limit")
 	}
 	var catalog struct {
-		Data []struct {
-			ID string `json:"id"`
+		Error *json.RawMessage `json:"error"`
+		Data  []struct {
+			ID *string `json:"id"`
 		} `json:"data"`
 	}
-	if !utf8.Valid(body) || json.Unmarshal(body, &catalog) != nil || catalog.Data == nil {
+	if !validGatewayUnicode(body) || json.Unmarshal(body, &catalog) != nil || catalog.Data == nil || catalog.Error != nil {
 		return nil, gatewayRequestFailure("invalid gateway model catalog")
 	}
 	models := make([]string, 0, len(catalog.Data))
 	for _, model := range catalog.Data {
-		if model.ID != "" {
-			models = append(models, model.ID)
+		if model.ID == nil {
+			return nil, gatewayRequestFailure("missing gateway model ID")
+		}
+		if *model.ID != "" {
+			models = append(models, *model.ID)
 		}
 	}
 	slices.Sort(models)
@@ -312,4 +317,46 @@ func selectGatewayModel(ctx context.Context, terminal ui.TerminalIO, models []st
 
 func gatewayRequestFailure(message string) error {
 	return ExitCodeError{Code: ExitErrCommandFail, Message: message}
+}
+
+// encoding/json silently replaces lone surrogate escapes with U+FFFD. Check
+// the wire representation first so an advertised ID or answer cannot change.
+// The JSON decoder still checks syntax. Skip escaped backslashes as a pair.
+func validGatewayUnicode(b []byte) bool {
+	if !utf8.Valid(b) {
+		return false
+	}
+	for {
+		i := bytes.IndexByte(b, '\\')
+		if i < 0 {
+			return true
+		}
+		b = b[i+1:]
+		if len(b) < 1 {
+			return false
+		}
+		if b[0] != 'u' {
+			b = b[1:]
+			continue
+		}
+		if len(b) < 5 {
+			return false
+		}
+		unit, err := strconv.ParseUint(string(b[1:5]), 16, 16)
+		if err != nil {
+			return false
+		}
+		b = b[5:]
+		if unit < 0xd800 || unit > 0xdfff {
+			continue
+		}
+		if unit >= 0xdc00 || len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+			return false
+		}
+		low, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+		if err != nil || low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		b = b[6:]
+	}
 }

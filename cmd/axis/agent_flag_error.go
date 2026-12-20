@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -34,7 +38,12 @@ func executeRoot(root *cobra.Command, args []string) error {
 					Outcome: pipedOutcomeFailed, State: "failed", ExitCode: ExitCode(fe.err), MaxTurns: 1,
 					PendingApprovals: []pendingApproval{}, Error: fe.err.Error(), Usage: pipedRunUsage{Estimated: true},
 				}
-				if writeErr := writeGatewayResult(cmd.Context(), cmd.OutOrStdout(), result); writeErr != nil {
+				// Flag errors bypass the signal handler in RunE.
+				ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+				defer stop()
+				ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+				defer cancel()
+				if writeErr := writeGatewayResult(ctx, cmd.OutOrStdout(), result); writeErr != nil {
 					return ExitCodeError{Code: ExitErrIO, Message: "could not write gateway result"}
 				}
 			} else {
