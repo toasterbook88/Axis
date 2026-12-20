@@ -28,6 +28,7 @@ type statusOutput struct {
 
 func statusCmd() *cobra.Command {
 	var format string
+	var peers []string
 	var cached bool
 	var cachedOnly bool
 	var live bool
@@ -49,6 +50,9 @@ func statusCmd() *cobra.Command {
 			}
 			if err := rejectLiveAndCachedOnly(live, cachedOnly); err != nil {
 				return err
+			}
+			if len(peers) > 8 || len(peers) > 0 && (watch || format != "text") {
+				return fmt.Errorf("--peer-status supports up to eight files in one-shot text mode")
 			}
 			if watch && format != "text" {
 				return fmt.Errorf("--watch only supports --format text")
@@ -147,11 +151,23 @@ func statusCmd() *cobra.Command {
 				// YAML stays the unwrapped statusOutput (no axis.output/v1 envelope).
 				return printOutput(cmd.OutOrStdout(), payload, format)
 			default:
-				return printStatusText(cmd, read.snap, read.source, read.age)
+				if len(peers) == 0 {
+					return printStatusText(cmd, read.snap, read.source, read.age)
+				}
+				comparison, err := observerComparison(read.snap, peers, time.Now())
+				if err != nil {
+					return err
+				}
+				if err := printStatusText(cmd, read.snap, read.source, read.age); err != nil {
+					return err
+				}
+				_, err = io.WriteString(cmd.OutOrStdout(), comparison)
+				return err
 			}
 		},
 	}
 
+	cmd.Flags().StringArrayVar(&peers, "peer-status", nil, "Compare trusted status JSON files by node name (repeat up to eight times, one-shot text only)")
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: text, json, or yaml")
 	cmd.Flags().BoolVar(&cached, "cached", false, "Read the daemon publication when it is inside the 5-minute stale threshold (this is the default)")
 	cmd.Flags().BoolVar(&cachedOnly, "cached-only", false, "Require a fresh daemon publication; fail instead of falling back to a live sweep")
@@ -176,6 +192,11 @@ func printStatusText(cmd *cobra.Command, snap *models.ClusterSnapshot, source, a
 	fmt.Fprintf(out, "%s (%d nodes, %d healthy)\n\n",
 		ui.Bold("CLUSTER STATUS"), len(snap.Nodes), healthy)
 
+	observer := "unknown"
+	if snap.Vantage != nil && strings.TrimSpace(snap.Vantage.NodeName) != "" {
+		observer = fmt.Sprintf("%q", snap.Vantage.NodeName)
+	}
+	fmt.Fprintf(out, "Collection observer: %s (unreachable here does not establish fleet-wide downtime)\n\n", observer)
 	var listItems []NodeListItem
 	for _, n := range snap.Nodes {
 		var ramTotal, ramFree int

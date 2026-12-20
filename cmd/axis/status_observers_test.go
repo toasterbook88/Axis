@@ -1,0 +1,189 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/models"
+)
+
+func observerFixture(name string, state models.NodeStatus, at time.Time) *models.ClusterSnapshot {
+	return &models.ClusterSnapshot{Timestamp: at, Vantage: &models.VantageInfo{NodeName: name, StableID: "id-" + name, ObservedAt: at}, Nodes: []models.NodeFacts{{Name: "target", Status: state, CollectedAt: at}}}
+}
+
+func writeObserverFixture(t *testing.T, s *models.ClusterSnapshot) string {
+	t.Helper()
+	var b bytes.Buffer
+	warnings := 0
+	for _, node := range s.Nodes {
+		if node.Status == models.StatusUnreachable {
+			warnings++
+		}
+	}
+	status, ok := envelopeDisposition("daemon-cache", warnings)
+	if err := writeMachineOutput(&b, "status", status, ok, statusOutput{Source: "daemon-cache", Snapshot: s}, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "status.json")
+	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestObserverComparison(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusComplete, now)
+	b := observerFixture("second", models.StatusUnreachable, now)
+	c := observerFixture("third", models.StatusPartial, now)
+	for _, tc := range []struct {
+		primary *models.ClusterSnapshot
+		others  []*models.ClusterSnapshot
+		want    string
+	}{
+		{a, []*models.ClusterSnapshot{b}, "disagreement"},
+		{b, []*models.ClusterSnapshot{a}, "disagreement"},
+		{c, []*models.ClusterSnapshot{a, b}, "disagreement"},
+		{b, []*models.ClusterSnapshot{c}, "unknown"},
+		{a, []*models.ClusterSnapshot{c}, "observed complete"},
+	} {
+		var files []string
+		for _, s := range tc.others {
+			files = append(files, writeObserverFixture(t, s))
+		}
+		got, err := observerComparison(tc.primary, files, now)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(got), tc.want) || !strings.Contains(got, now.Format(time.RFC3339)) {
+			t.Fatalf("%s %v", got, err)
+		}
+	}
+}
+
+func TestObserverUnknown(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusUnreachable, now)
+	b := observerFixture("second", models.StatusComplete, now)
+	check := func() {
+		t.Helper()
+		got, err := observerComparison(a, []string{writeObserverFixture(t, b)}, now)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(got), "unknown") || strings.Contains(got, "complete") {
+			t.Fatalf("%s %v", got, err)
+		}
+	}
+	for _, field := range []*time.Time{&b.Timestamp, &b.Vantage.ObservedAt, &b.Nodes[0].CollectedAt} {
+		for _, bad := range []time.Time{{}, now.Add(time.Second), now.Add(-5*time.Minute - time.Nanosecond)} {
+			*field = bad
+			check()
+		}
+		*field = now
+	}
+	b.Nodes = nil
+	check()
+}
+
+func TestObserverValidation(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusComplete, now)
+	reject := func(path string) {
+		t.Helper()
+		if _, err := observerComparison(a, []string{path}, now); err == nil {
+			t.Fatal("accepted invalid input")
+		}
+	}
+	b := observerFixture("second", models.StatusComplete, now)
+	for _, field := range []*string{&b.Vantage.NodeName, &b.Vantage.StableID, &b.Nodes[0].Name} {
+		original := *field
+		*field = "   "
+		reject(writeObserverFixture(t, b))
+		*field = original
+	}
+	good := writeObserverFixture(t, b)
+	raw, err := os.ReadFile(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(good, bytes.Replace(raw, []byte(`"source":`), []byte(`"other":`), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject(good)
+	for _, replacement := range []string{
+		`"warnings": false`, `"warnings": null`, `"other": []`,
+		`"warnings": [null]`, `"warnings": [{}]`, `"warnings": [{"kind":"partial"}]`,
+		`"warnings": [{"kind":null,"message":"none"}]`,
+	} {
+		invalid := bytes.Replace(raw, []byte(`"warnings": []`), []byte(replacement), 1)
+		if err := os.WriteFile(good, invalid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject(good)
+	}
+	b.Vantage.StableID = strings.ToUpper(a.Vantage.StableID)
+	reject(writeObserverFixture(t, b))
+	b.Vantage.StableID = a.Vantage.StableID
+	reject(writeObserverFixture(t, b))
+	b.Vantage.StableID = "unique"
+	b.Vantage.NodeName = "first"
+	reject(writeObserverFixture(t, b))
+	b.Vantage.NodeName = "second"
+	b.Nodes = append(b.Nodes, b.Nodes[0])
+	reject(writeObserverFixture(t, b))
+	b.Nodes = nil
+	b.Vantage = nil
+	reject(writeObserverFixture(t, b))
+	reject(t.TempDir())
+	p := filepath.Join(t.TempDir(), "bad")
+	for _, v := range []string{"{", `{"schema_version":"axis.output/v1","command":"status","ok":true,"status":"fresh","data":{}}`} {
+		if err := os.WriteFile(p, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject(p)
+	}
+	if err := os.Truncate(p, peerFileLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	reject(p)
+}
+
+func TestObserverCommand(t *testing.T) {
+	now := time.Now().Add(-time.Second)
+	a := observerFixture("first", models.StatusComplete, now)
+	defer stubStatusLiveLoader(t, func(context.Context) (*models.ClusterSnapshot, string, error) { return a, "live", nil })()
+	path := writeObserverFixture(t, observerFixture("second\nline", models.StatusUnreachable, now))
+	run := func(args ...string) (string, error) {
+		cmd := statusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--live"}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	got, err := run("--peer-status", path)
+	if err != nil || !strings.Contains(got, "disagreement") || !strings.Contains(got, `"second\nline"`) {
+		t.Fatalf("%v %s", err, got)
+	}
+	for _, flag := range []string{"--format=json", "--format=yaml", "--watch"} {
+		if _, err := run("--peer-status", path, flag); err == nil {
+			t.Fatal(flag)
+		}
+	}
+	var peers []string
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+		peers = append(peers, "--peer-status", writeObserverFixture(t, observerFixture(name, models.StatusComplete, now)))
+	}
+	if out, err := run(peers[:16]...); err != nil || !strings.Contains(out, `"h"`) {
+		t.Fatalf("eight peers: %v %s", err, out)
+	}
+	if _, err := run(peers...); err == nil {
+		t.Fatal("accepted nine peers")
+	}
+	a.Vantage = nil
+	got, err = run()
+	if err != nil || !strings.Contains(got, "Collection observer: unknown") {
+		t.Fatalf("%v %s", err, got)
+	}
+}
