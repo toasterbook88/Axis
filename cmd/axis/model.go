@@ -67,7 +67,7 @@ func modelCmd() *cobra.Command {
 	}
 	cmd.AddCommand(modelListCmd(), modelCatalogCmd())
 	cmd.AddCommand(modelInspectCmd())
-	cmd.AddCommand(modelPlanCmd())
+	cmd.AddCommand(modelPlanCmd(), modelCompareCmd())
 	cmd.AddCommand(modelLaunchManifestCmd())
 	addManagedGuardCommand(cmd)
 	addManagedApplyCommand(cmd)
