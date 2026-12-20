@@ -17,7 +17,7 @@ import (
 func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 	reg := mcpclient.NewRegistry()
 	reg.Add(&mcpclient.ServerConnection{
-		Name:       "mock",
+		Name:       "mock_server",
 		InitResult: &mcp.InitializeResult{},
 		Tools:      []mcp.Tool{{Name: "echo", Description: "echo text", InputSchema: mcp.ToolInputSchema{Type: "object"}}},
 	})
@@ -39,11 +39,23 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 		t.Fatalf("slashTools = (%v,%v,%v), want (true,false,nil)", handled, shouldExit, err)
 	}
 	out := ui.StripANSIAndControls(w.String())
-	if !strings.Contains(out, "mcp_mock_echo") || !strings.Contains(out, "[deferred]") {
-		t.Fatalf("slashTools output missing deferred tag for mcp_mock_echo:\n%s", out)
+	rows := make(map[string]string)
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(strings.ReplaceAll(line, "│", " "))
+		if len(fields) > 0 {
+			rows[fields[0]] = strings.Join(fields[1:], " ")
+		}
 	}
-	if !strings.Contains(out, "tool_search") || !strings.Contains(out, "tool_call") {
-		t.Fatalf("slashTools output missing bridge tools:\n%s", out)
+	for name, want := range map[string]string{
+		"mcp_mock_server_echo": "mcp Execute [deferred]",
+		"tool_search":          "binary ", "tool_call": "binary ", "read_file": "binary Auto-approved",
+	} {
+		if !strings.HasPrefix(rows[name], want) {
+			t.Errorf("%s: got %q, want prefix %q", name, rows[name], want)
+		}
+	}
+	if a.ToolFromMCP("mcp_unregistered") {
+		t.Fatal("inferred registration from prefix")
 	}
 }
 

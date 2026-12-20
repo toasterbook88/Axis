@@ -547,7 +547,7 @@ func slashMCPListTools(w io.Writer, sc *mcpclient.ServerConnection) {
 		return
 	}
 	fmt.Fprintf(w, "\nTools exposed by %s:\n", sc.Name)
-	tbl := ui.NewTable("TOOL NAME", "SAFETY", "DESCRIPTION")
+	tbl := ui.NewTable("TOOL NAME", "SOURCE", "SAFETY", "DESCRIPTION")
 	for _, t := range tools {
 		name := sanitizeDiagnosticsText(t.Name)
 		desc := sanitizeDiagnosticsText(t.Description)
@@ -717,7 +717,11 @@ func slashTools(session *agentREPLSession, _ []string) (bool, bool, error) {
 		if entry.Deferred {
 			safety += ui.Dim(" [deferred]")
 		}
-		tbl.AddRow(d.Function.Name, safety, d.Function.Description)
+		source := "binary"
+		if session.Agent.ToolFromMCP(d.Function.Name) {
+			source = "mcp"
+		}
+		tbl.AddRow(d.Function.Name, source, safety, d.Function.Description)
 	}
 	fmt.Fprintln(w, "\nAvailable Tools:")
 	tbl.Render(w)
