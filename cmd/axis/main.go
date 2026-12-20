@@ -26,12 +26,24 @@ const Version = buildinfo.Version
 
 func main() {
 	root := newRootCmd()
-	err := executeRoot(root, normalizeHardwareArgs(os.Args[1:]))
+	args := normalizeHardwareArgs(os.Args[1:])
+	err := executeRoot(root, args)
 	_ = events.FlushEvents(1 * time.Second)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		writeCommandError(root, args, os.Stderr, err)
 		os.Exit(ExitCode(err))
 	}
+}
+
+func writeCommandError(root *cobra.Command, args []string, out io.Writer, err error) {
+	if cmd, _, findErr := root.Find(args); findErr == nil && cmd.Name() == "agent" {
+		if _, gateway := pipedFlagModes(cmd, args); gateway {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			out = gatewayStreamOutput(ctx, out)
+		}
+	}
+	fmt.Fprintf(out, "error: %v\n", err)
 }
 
 func newRootCmd() *cobra.Command {
@@ -56,7 +68,7 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			ui.Init(noColor)
-			if isEngineIntentPlan(cmd) || isModelLaunchManifest(cmd) {
+			if isEngineIntentPlan(cmd) || isModelLaunchManifest(cmd) || (cmd.Name() == "agent" && cmd.Flags().Changed("gateway")) {
 				return nil
 			}
 			// Initialize and register Cortex client globally (optional cluster integration)

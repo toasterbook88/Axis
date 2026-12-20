@@ -122,6 +122,26 @@ Other commands with `--format json` retain their command-specific payloads.
 They must still keep stdout parseable and send diagnostic prose to stderr; they
 do not claim the `axis.output/v1` envelope until explicitly migrated.
 
+### Explicit gateway mode
+
+Use `axis agent -p --format json --gateway https://models.example.com --model <id> "instruction"`
+for one plain inference request using an exact advertised model ID. Set
+`AXIS_GATEWAY_API_KEY` when the gateway requires a bearer credential. Use
+`--select` with text output and a terminal on stdin and stderr to pick an ID by number. `--help` prints command help without starting a request.
+
+Gateway mode reports one maximum turn and counts a turn when it attempts the
+completion request. Pending approvals are always empty. Failed completions can
+include partial `final_text`. A model output limit produces the reason
+`output_cap`. Usage is estimated when the gateway supplies no token counts. A `stop` frame completes the answer at a clean stream ending. The client treats a timeout or a following stream error as failed.
+
+| Exit | Gateway outcome |
+| --- | --- |
+| 0 | Completed answer |
+| 1 | Invalid arguments, URL, budget or selection |
+| 4 | Catalog, connection, auth, redirect or completion failure |
+| 6 | Output write failure |
+| 7 | Exact model ID absent from a valid catalog |
+
 ## `ok` / `status` for status and task place
 
 Keyed by the command’s `source` string and whether the snapshot has warnings

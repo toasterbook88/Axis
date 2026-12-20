@@ -48,6 +48,7 @@ var agentStartupBackendFn = setupAgentStartupBackend
 func agentCmd() *cobra.Command {
 	var (
 		model                   string
+		gatewayURL              string
 		roleFlag                string
 		timeout                 time.Duration
 		maxTokens               int
@@ -86,6 +87,12 @@ func agentCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if cmd.Flags().Changed("gateway") {
+				return runGatewayOnly(ctx, cmd, args, gatewayOnlyOptions{
+					endpoint: gatewayURL, model: model, format: format, system: systemMsg,
+					print: printMode, selectModel: selectModel, timeout: timeout, maxTokens: maxTokens,
+				})
+			}
 			if err := validateOutputFormat(&format, "text", "json")(cmd, args); err != nil {
 				return err
 			}
@@ -363,6 +370,7 @@ func agentCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&gatewayURL, "gateway", "", "Use an explicit HTTPS inference gateway with --print and --model or --select (optional AXIS_GATEWAY_API_KEY)")
 	cmd.Flags().StringVarP(&model, "model", "m", "", "Model tag (default: agent.default_model, warm preferred, or ai.yaml role default)")
 
 	cmd.Flags().StringVar(&roleFlag, "role", "", "Inference role from ~/.axis/ai.yaml (sets model from that role when --model is empty)")
