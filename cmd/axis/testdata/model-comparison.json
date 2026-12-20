@@ -1,0 +1,191 @@
+{
+  "schema": "axis.model-comparison/v1",
+  "policy": "axis.model-comparison-policy/v1",
+  "objective": "speed",
+  "allowed_modes": [
+    "accelerator",
+    "group"
+  ],
+  "workload": {
+    "artifact_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "artifact_bytes": 536870912,
+    "quantization": "Q4",
+    "layers": 8,
+    "context": 2048,
+    "input": 128,
+    "output": 128,
+    "concurrency": 1,
+    "state": "warm"
+  },
+  "hosts": [
+    {
+      "id": "alpha",
+      "os": "darwin",
+      "status": "complete",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "ledger_at": "2026-01-01T00:00:00Z",
+      "ledger_available": true,
+      "thermal": "nominal",
+      "topology": "unified",
+      "total_mib": 8192,
+      "free_mib": 4096,
+      "system_reserve_mib": 1024,
+      "reserved_mib": 128,
+      "allocatable_mib": 3968,
+      "unified_outstanding_mib": 64,
+      "devices": [
+        {
+          "id": "integrated",
+          "backend": "metal",
+          "idle": true
+        }
+      ],
+      "engines": [
+        {
+          "path": "/opt/example/bin/engine",
+          "sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "backend": "metal",
+          "compatible": true
+        }
+      ],
+      "free_ports": [
+        8080
+      ],
+      "artifact": {
+        "path": "/opt/example/model.gguf",
+        "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 536870912,
+        "quantization": "Q4"
+      }
+    },
+    {
+      "id": "beta",
+      "os": "darwin",
+      "status": "complete",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "ledger_at": "2026-01-01T00:00:00Z",
+      "ledger_available": true,
+      "thermal": "nominal",
+      "topology": "unified",
+      "total_mib": 8192,
+      "free_mib": 4096,
+      "system_reserve_mib": 1024,
+      "reserved_mib": 128,
+      "allocatable_mib": 3968,
+      "unified_outstanding_mib": 64,
+      "devices": [
+        {
+          "id": "integrated",
+          "backend": "metal",
+          "idle": true
+        }
+      ],
+      "engines": [
+        {
+          "path": "/opt/example/bin/engine",
+          "sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "backend": "metal",
+          "compatible": true
+        }
+      ],
+      "free_ports": [
+        8080
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "hop": {
+        "id": "direct",
+        "from": "alpha",
+        "to": "beta",
+        "transport": "ethernet"
+      },
+      "observed_at": "2026-01-01T00:00:00Z",
+      "available": true
+    }
+  ],
+  "candidates": [
+    {
+      "id": "local",
+      "profile": {
+        "mode": "accelerator",
+        "settings_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "artifact_path": "/opt/example/model.gguf",
+        "context": 2048,
+        "concurrency": 1,
+        "workers": [
+          {
+            "host": "alpha",
+            "backend": "metal",
+            "device": "integrated",
+            "engine_path": "/opt/example/bin/engine",
+            "engine_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 8080,
+            "cpu_layers": 0,
+            "accelerator_layers": 8,
+            "ram": {
+              "weights_mib": 512,
+              "kv_per_request_mib": 32,
+              "workspace_mib": 128,
+              "headroom_mib": 256
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "split",
+      "profile": {
+        "mode": "group",
+        "settings_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "artifact_path": "/opt/example/model.gguf",
+        "context": 2048,
+        "concurrency": 1,
+        "workers": [
+          {
+            "host": "alpha",
+            "backend": "metal",
+            "device": "integrated",
+            "engine_path": "/opt/example/bin/engine",
+            "engine_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 8080,
+            "cpu_layers": 0,
+            "accelerator_layers": 4,
+            "ram": {
+              "weights_mib": 256,
+              "kv_per_request_mib": 32,
+              "workspace_mib": 128,
+              "headroom_mib": 256
+            }
+          },
+          {
+            "host": "beta",
+            "backend": "metal",
+            "device": "integrated",
+            "engine_path": "/opt/example/bin/engine",
+            "engine_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 8080,
+            "cpu_layers": 0,
+            "accelerator_layers": 4,
+            "ram": {
+              "weights_mib": 256,
+              "kv_per_request_mib": 32,
+              "workspace_mib": 128,
+              "headroom_mib": 256
+            }
+          }
+        ],
+        "hops": [
+          {
+            "id": "direct",
+            "from": "alpha",
+            "to": "beta",
+            "transport": "ethernet"
+          }
+        ]
+      }
+    }
+  ],
+  "samples": []
+}
