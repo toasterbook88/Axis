@@ -437,4 +437,4 @@ Head: 5b822e610353a32f21f33431f45c68399ff1fe8d
 Date: 2026-12-20
 Verdict: approve-with-changes
 
-1. [minor] Require delayed input regression coverage. Added a clock-crossing acceptance case.
+1. [minor] Require delayed input regression coverage. Fixed in 72304a7 and tested in 3a5ef19.
