@@ -60,3 +60,27 @@ request deadline, cancellation and availability of the ledger lock during
 the fetch. Run hermetic tests, race checks and repository gates.
 
 ## Review
+
+Kind: spec
+Reviewer: listing_spec
+Model: OpenAI GPT
+Base: 19943a5edc8c94f3065be0f45f907986676ea359
+Head: 54550829ba505a42dce75291afb778ca5b0f4a1d
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. Cover source selection, isolation, cancellation and lock ordering. Fixed in 1a496c1 with tests in ec32dcf.
+
+Note: The reviewer reproduced the summary and listing mismatch in a separate clone before implementation.
+
+Kind: diff
+Reviewer: listing_diff
+Model: OpenAI GPT
+Base: 19943a5edc8c94f3065be0f45f907986676ea359
+Head: ec32dcfaa528f78ea8d4d6a7da81c22e62ae7688
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. Record both reviews so the spec gate can verify them. Fixed in this review record.
+
+Note: The reviewer ran both affected race suites in an independent clone and checked failures reading snapshots and the ledger, name normalization and the freshness boundary.
