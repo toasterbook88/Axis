@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -169,6 +170,10 @@ func observerComparison(primary *models.ClusterSnapshot, paths []string, now tim
 	return b.String(), nil
 }
 
+// time.Time accepts some non-RFC3339 strings, including offsets that roll
+// into the next day. Check syntax before the typed decode checks the date.
+var peerTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
 // The typed decoder accepts mixed-case keys and silently replaces duplicate
 // fields. Validate the objects used by comparison first. Unrelated maps such
 // as labels have case-sensitive keys and must not be treated as structs.
@@ -203,6 +208,11 @@ func checkPeerFields(dec *json.Decoder, depth int) bool {
 				}
 			}
 			switch key {
+			case "timestamp", "observed_at", "collected_at":
+				var stamp *string
+				if dec.Decode(&stamp) != nil || (stamp != nil && !peerTimestamp.MatchString(*stamp)) {
+					return false
+				}
 			case "data", "snapshot", "warnings", "vantage", "nodes", "epistemic":
 				if !checkPeerFields(dec, depth+1) {
 					return false

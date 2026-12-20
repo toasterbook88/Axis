@@ -386,3 +386,29 @@ func TestObserverDisplayNameEncoding(t *testing.T) {
 		}
 	}
 }
+
+func TestObserverPeerTimeSyntax(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	path := writeObserverFixture(t, observerFixture("peer", models.StatusComplete, now))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"timestamp", "observed_at", "collected_at"} {
+		prefix := `"` + field + `":`
+		start := strings.Index(string(raw), prefix)
+		if start < 0 {
+			t.Fatal(field)
+		}
+		for _, stamp := range []string{"2026-12-16T12:00:00+24:00", "2026-12-15T13:00:00+00:60", "2026-12-15T9:00:00-03:00", "2026-12-15T12:00:00,1Z", "2026-12-15T13:00:00+01:00"} {
+			mod := string(raw[:start]) + strings.Replace(string(raw[start:]), now.Format(time.RFC3339), stamp, 1)
+			if err := os.WriteFile(path, []byte(mod), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readPeerStatus(path)
+			if (err == nil) != strings.HasSuffix(stamp, "+01:00") {
+				t.Errorf("%s %s err=%v", field, stamp, err)
+			}
+		}
+	}
+}
