@@ -14,8 +14,11 @@ const (
 )
 
 type gatewayStreamFrame struct {
-	Error   *json.RawMessage `json:"error"`
-	Choices []*struct {
+	Message      json.RawMessage  `json:"message"`
+	ToolCalls    json.RawMessage  `json:"tool_calls"`
+	FunctionCall json.RawMessage  `json:"function_call"`
+	Error        *json.RawMessage `json:"error"`
+	Choices      []*struct {
 		Index        json.RawMessage `json:"index"`
 		Message      json.RawMessage `json:"message"`
 		ToolCalls    json.RawMessage `json:"tool_calls"`
@@ -83,7 +86,7 @@ func consumeGatewayEvents(reader *io.LimitedReader, output io.Writer, state *gat
 		if data.Len() == 0 {
 			continue
 		}
-		payload := strings.TrimSpace(data.String())
+		payload := strings.Trim(data.String(), " \t\r\n")
 		data.Reset()
 		if reader.N == 0 {
 			return gatewayRequestFailure("gateway completion exceeded its size limit")
@@ -108,7 +111,7 @@ func (state *gatewayStreamResult) acceptFrame(output io.Writer, payload string) 
 	if !validGatewayJSON(raw) || json.Unmarshal(raw, &frame) != nil {
 		return gatewayRequestFailure("invalid gateway completion frame")
 	}
-	if frame.Error != nil {
+	if frame.Error != nil || frame.Message != nil || frame.ToolCalls != nil || frame.FunctionCall != nil {
 		return gatewayRequestFailure("gateway reported a completion error")
 	}
 	if usage := frame.Usage; usage != nil {
