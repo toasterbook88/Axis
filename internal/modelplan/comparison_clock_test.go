@@ -181,3 +181,18 @@ func TestComparisonRuntimeWire(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonPressureRounding(t *testing.T) {
+	for _, tc := range []struct {
+		literal string
+		valid   bool
+	}{
+		{"70.000000000000001", false}, {"-1e-400", false}, {"7.0000000000000001e1", false},
+		{"70", true}, {"7.0e1", true}, {"69.999999999999999", true}, {"-0", true}, {"0", true}, {"71", true},
+	} {
+		in, err := DecodeComparison([]byte(`{"hosts":[{"psi_full_avg10":` + tc.literal + `}]}`))
+		if (err == nil) != tc.valid || err == nil && in.Hosts[0].PSIFullAvg10 == nil {
+			t.Errorf("pressure %s: %v", tc.literal, err)
+		}
+	}
+}

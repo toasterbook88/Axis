@@ -3,8 +3,10 @@ package modelplan
 import (
 	"encoding/json"
 	"errors"
+	"math/big"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -42,6 +44,35 @@ func (t *comparisonTimestamp) UnmarshalJSON(data []byte) error {
 	return err
 }
 
+// Reject readings that round across an eligibility boundary. Only parse
+// an exact rational near 70, where a bounded mantissa also bounds the
+// exponent. Negative underflow may have an arbitrarily large exponent.
+type comparisonPressure float64
+
+func (p *comparisonPressure) UnmarshalJSON(data []byte) error {
+	if len(data) > 128 {
+		return errors.New("memory pressure number too long")
+	}
+	var v float64
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if v == 0 && data[0] == '-' {
+		mantissa, _, _ := strings.Cut(strings.ToLower(string(data)), "e")
+		if strings.ContainsAny(mantissa, "123456789") {
+			return errors.New("negative memory pressure underflow")
+		}
+	}
+	if v == 70 {
+		exact, ok := new(big.Rat).SetString(string(data))
+		if !ok || exact.Cmp(big.NewRat(70, 1)) > 0 {
+			return errors.New("memory pressure rounds across cutoff")
+		}
+	}
+	*p = comparisonPressure(v)
+	return nil
+}
+
 // DecodeComparison keeps the ordinary time.Time fields in the pure API.
 // Override time.Time on the wire so JSON escapes are decoded before parsing
 // and invalid offsets cannot be normalized away.
@@ -53,6 +84,7 @@ func DecodeComparison(data []byte) (Comparison, error) {
 		Comparison
 		Hosts []struct {
 			HostObservation
+			Pressure *comparisonPressure `json:"psi_full_avg10"`
 			Runtime  json.RawMessage     `json:"runtime_evidence"`
 			Observed comparisonTimestamp `json:"observed_at"`
 			Ledger   comparisonTimestamp `json:"ledger_at"`
@@ -71,6 +103,7 @@ func DecodeComparison(data []byte) (Comparison, error) {
 	}
 	out := wire.Comparison
 	for _, h := range wire.Hosts {
+		h.PSIFullAvg10 = (*float64)(h.Pressure)
 		if h.Runtime != nil {
 			var record struct {
 				Observed comparisonTimestamp `json:"observed_at"`
