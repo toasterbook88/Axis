@@ -24,6 +24,8 @@ AXIS is no longer just a read-only Phase 1 fact collector.
 
 The live repo currently contains:
 
+- MCP `list_reservations` uses the same [charge ownership](reservations.md#listing-after-a-rename) for its node filter and global summary. Each entry retains the name recorded at grant time.
+
 - At startup or model selection, `axis agent` and `axis tui` can use a directly observed local serving window or the smallest observed window of an exact model group. An incomplete group is capped at 32768 tokens or a smaller known limit. An explicit `--max-tokens` remains a ceiling. Cross-group fallback can reach a smaller backend and uses the existing provider overflow handling.
 
 - Explicit `axis agent --model` and `axis tui --model` requests that no enabled local catalog entry has (a disabled or cloud entry with that name does not stop it) and that this machine's Ollama does not have can use positively observed configured inference backends without adding a role. Only the requested model is considered; gateway IDs match exactly, endpoint proof uses the viewer-selected URL, and implicit/default, cloud and interactive selection keep their existing precedence. No backend configuration or model lifecycle changes occur.

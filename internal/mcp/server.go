@@ -387,7 +387,7 @@ func registerTools(s *mcpserver.MCPServer, cache *SessionCache) {
 	)
 
 	registerTriangleTools(s, cache.useCache, cache.cacheAddr)
-	registerReservationReadTools(s)
+	registerReservationReadTools(s, cache)
 	registerTerminalTools(s)
 }
 

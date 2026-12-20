@@ -39,6 +39,21 @@ MCP provides `inspect_reservation` and `list_reservations`. A missing entry
 cannot establish whether an earlier grant committed. Resolve uncertain
 outcomes and outstanding deliveries before authorizing new work.
 
+### Listing after a rename
+
+The optional exact `node` filter on MCP `list_reservations` follows the same
+charge owner as its whole-ledger summary. If a unique physical target moves
+from `alpha` to `beta`, filtering by `beta` finds the hold. The entry still
+records `alpha`, as does `inspect_reservation`. A legacy hold without a target
+stays with the original name. Neither read reclaims expired entries.
+
+With `--cached`, the reader asks the configured daemon for identity evidence.
+Otherwise it uses an existing snapshot in this session or, on a session miss,
+the local daemon snapshot file. Listing never starts discovery. The snapshot
+and owner observation must both be current (under 90 seconds old). Missing,
+ambiguous, isolated or outdated evidence leaves the charge under its recorded
+name. An empty filtered result alone cannot prove that a hold was released.
+
 ### Isolated issuer trial
 
 Only a separately provisioned local issuer with an authenticated HTTP
