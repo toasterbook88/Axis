@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/toasterbook88/axis/internal/api"
@@ -631,7 +632,7 @@ func humanReadSource(source string) string {
 // Keep ordinary names unchanged. Escape controls even in the primary table
 // where names may have been learned from other machines.
 func statusDisplayName(name string) string {
-	if strings.IndexFunc(name, func(r rune) bool { return !strconv.IsPrint(r) }) >= 0 {
+	if !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return !strconv.IsPrint(r) }) >= 0 {
 		return strconv.Quote(name)
 	}
 	return name

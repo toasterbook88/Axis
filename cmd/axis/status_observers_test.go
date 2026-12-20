@@ -373,3 +373,16 @@ func TestObserverPeerFieldCase(t *testing.T) {
 		}
 	}
 }
+
+func TestObserverDisplayNameEncoding(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"valid-λ", "valid-λ"},
+		{"valid-\uFFFD", "valid-\uFFFD"},
+		{"broken-\xff", "\"broken-\\xff\""},
+		{"truncated-\xe2\x82", "\"truncated-\\xe2\\x82\""},
+	} {
+		if got := statusDisplayName(tc.name); got != tc.want {
+			t.Errorf("statusDisplayName(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
