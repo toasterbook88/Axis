@@ -1,3 +1,51 @@
+## v0.36.0 (2026-12-20)
+
+### Read before upgrading
+
+* Use `managed:<binding-id>` for saved models that must stay on a managed
+  route. If that binding disappears, selection fails. Bare names and legacy
+  catalog IDs can resolve to unmanaged models after policy removal. See the
+  [routing configuration](docs/runbooks/ai-config.md) (#773).
+* The model picker no longer treats stale inventory as proof that a model
+  is loaded. A configured backend can still answer a live check. Multiple
+  runtime ports for the same managed selector block that selection (#773).
+* With `axis agent -p --evidence-stdin`, selected excerpts can reach the
+  configured provider and session logs. Send only material appropriate for
+  that destination (#770).
+
+### Features
+
+* Compare placements offline with `axis model compare FILE`. For current
+  decisions, host and ledger observations must be under 90 seconds old.
+  Runtime and route observations must be under 120 seconds old. Explicit
+  `--as-of` replay accepts up to five minutes of history. The command
+  neither reserves resources nor launches models (#772).
+* Compare cached observations from different observers with
+  `axis status --cached-only --peer-status peer.json` (#769).
+* Rank supplied evidence locally for one-shot requests (#770), or send a
+  one-shot request through an explicit HTTPS gateway with `--gateway`
+  and `--model` without loading tools or session history (#771).
+* Inspect tool registration sources in `/tools` (#766). Agent summaries
+  show observed power and thermal readings (#759).
+
+### Fixes
+
+* Count successful MCP handshakes in the session banner (#758). Distinguish
+  authentication responses, skipped checks and unreachable AI backends in
+  text output (#762).
+* Allow up to 65 seconds for an explicit daemon refresh and honor earlier
+  cancellation during model operations (#765).
+* Verify local llama-server identity before authenticated queries (#768).
+  Preserve remote probe scripts and report incomplete discovery (#761).
+* Avoid overlapping disk inventory walks (#767), detect MLX without
+  importing it (#763), and limit macOS profiler retries so other readings
+  can still complete (#764).
+
+### Maintenance
+
+* Isolate network tests to the connection under test (#760). Installation
+  and security documentation tracked the previous release (#757).
+
 ## v0.35.0 (2026-12-19)
 
 ### Read before upgrading
