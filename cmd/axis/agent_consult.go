@@ -80,6 +80,12 @@ func consultResolver(
 			}
 			return nil, "", nil, fmt.Errorf("consult: seat %q is not answering", quoted)
 		}
+		if err := checkManagedPolicy(ctx, rt, routed); err != nil {
+			if tunnel != nil {
+				tunnel()
+			}
+			return nil, "", nil, err
+		}
 		if c, ok := backend.(*chat.Client); ok {
 			c.DisableAutoStart()
 		}

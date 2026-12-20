@@ -637,3 +637,30 @@ func TestManagedRejoinBeforeActivation(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedConsultWithdrawnDuringBuild(t *testing.T) {
+	for _, cancelled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cancelled=%v", cancelled), func(t *testing.T) {
+			f := pickerPolicy(t, true)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			resolve := consultResolver(func(context.Context) []ModelChoice { return []ModelChoice{f.choice(t)} }, f.session.Runtime, func(target agent.ModelTarget, opts agent.CloudBackendOptions) (agent.ChatBackend, error) {
+				backend, err := agent.BuildBackend(target, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cancelled {
+					cancel()
+				} else {
+					f.cfg = nil
+				}
+				return backend, nil
+			})
+			backend, id, stop, err := resolve(ctx, "managed:chat")
+			if err == nil || backend != nil || id != "" || stop != nil || f.opened != 1 || f.closed != 1 || cancelled && !errors.Is(err, context.Canceled) {
+				t.Fatalf("withdrawn route: %q err=%v opened=%d closed=%d", id, err, f.opened, f.closed)
+			}
+			f.intact(t)
+		})
+	}
+}
