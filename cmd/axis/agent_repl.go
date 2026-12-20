@@ -74,7 +74,7 @@ func writeAgentREPLIntro(cfg agentREPLConfig) {
 	ui.PrintLogo(cfg.ErrOut, buildinfo.Version)
 	mcpCount := 0
 	if cfg.MCPRegistry != nil {
-		mcpCount = len(cfg.MCPRegistry.Names())
+		mcpCount = len(cfg.MCPRegistry.ConnectedNames())
 	}
 	printAgentSessionDetails(cfg.ErrOut, cfg.ActiveTarget, cfg.AutoApprove, cfg.Autonomy, mcpCount, cfg.MaxTurns)
 }

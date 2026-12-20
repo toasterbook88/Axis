@@ -30,7 +30,7 @@ type RoleRouteDecision struct {
 	// Node is an optional nodes.yaml binding from the backend config.
 	Node string `json:"node,omitempty" yaml:"node,omitempty"`
 
-	// Probed is true when live health probes ran. When false (SkipProbe),
+	// Probed is true when live health probes ran. When false,
 	// Healthy and ModelPresent are unset and must not be treated as failures.
 	Probed bool `json:"probed" yaml:"probed"`
 
@@ -142,6 +142,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 	}
 
 	var probes []BackendProbe
+	attempted := false
 	probeByName := map[string]BackendProbe{}
 	if !opts.SkipProbe {
 		for _, name := range prefer {
@@ -152,6 +153,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 			}
 			p := ProbeBackendForNodes(ctx, b, opts.HTTPClient, opts.NodeConfig)
 			probes = append(probes, p)
+			attempted = attempted || p.ProbedURL != ""
 			probeByName[strings.ToLower(name)] = p
 		}
 	} else {
@@ -194,7 +196,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 			continue
 		}
 		if !p.OK {
-			reasoning = append(reasoning, fmt.Sprintf("skip %q: unhealthy (%s)", name, p.Message))
+			reasoning = append(reasoning, fmt.Sprintf("skip %q: %s (%s)", name, p.StatusLabel(), p.Message))
 			continue
 		}
 
@@ -293,7 +295,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 		return RoleRouteDecision{
 			Role:      roleName,
 			Model:     model,
-			Probed:    true,
+			Probed:    attempted,
 			Reasoning: append(reasoning, "no healthy backend available under require_model_listed"),
 			Probes:    probes,
 			Upstreams: upstreams,
@@ -313,7 +315,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 			Endpoint:   b.BaseURL,
 			Kind:       b.Kind,
 			Node:       b.Node,
-			Probed:     true,
+			Probed:     attempted,
 			Healthy:    false,
 			Confidence: 0.2,
 			Reasoning:  reasoning,

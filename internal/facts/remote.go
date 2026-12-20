@@ -111,7 +111,12 @@ func (c *RemoteCollector) Collect(ctx context.Context) (*models.NodeFacts, error
 				Class:   models.ToolClassAICLI,
 			})
 		}
-		if llamaResidents := c.discoverLlamaServerRobust(ctx); len(llamaResidents) > 0 {
+		if llamaResidents, err := c.discoverLlamaServerRobust(ctx); err != nil {
+			facts.PartialReasons = append(facts.PartialReasons, models.PartialReason{
+				Probe:   "llama_server",
+				Message: err.Error(),
+			})
+		} else {
 			facts.ResidentModels = append(facts.ResidentModels, llamaResidents...)
 		}
 		facts.ResidentModels = append(facts.ResidentModels, c.discoverMLXRobust(ctx)...)
@@ -631,16 +636,29 @@ func (c *RemoteCollector) discoverOllamaRobust(ctx context.Context) (models.Olla
 
 // discoverLlamaServerRobust probes for a running llama-server process on the
 // remote node via a single SSH command and returns its resident models.
-func (c *RemoteCollector) discoverLlamaServerRobust(ctx context.Context) []models.ResidentModel {
-	out, err := c.Exec.Run(ctx, LlamaServerDiscoveryScript)
+func (c *RemoteCollector) discoverLlamaServerRobust(ctx context.Context) ([]models.ResidentModel, error) {
+	// The remote login shell can reinterpret backslashes in a quoted script.
+	// Keep the command short and send the script unchanged on stdin.
+	out, err := c.Exec.RunWithStdin(ctx, "bash --noprofile --norc -s", []byte(LlamaServerDiscoveryScript))
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("execute probe: %w", err)
 	}
-	var parsed llamaServerDiscoveryPayload
-	if json.Unmarshal([]byte(out), &parsed) == nil && parsed.Installed {
-		return withResidentPort(parsed.ResidentModels, parsed.Port)
+
+	var parsed struct {
+		Installed      *bool                  `json:"installed"`
+		Port           int                    `json:"port"`
+		ResidentModels []models.ResidentModel `json:"resident_models"`
 	}
-	return nil
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		return nil, fmt.Errorf("decode probe response: %w", err)
+	}
+	if parsed.Installed == nil {
+		return nil, fmt.Errorf("probe response missing installed field")
+	}
+	if !*parsed.Installed {
+		return nil, nil
+	}
+	return withResidentPort(parsed.ResidentModels, parsed.Port), nil
 }
 
 // discoverMLXRobust probes for a running mlx_lm.server process on the remote
