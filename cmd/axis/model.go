@@ -1617,8 +1617,7 @@ func (r liveModelRunner) Await(ctx context.Context, node models.NodeFacts, cfgNo
 func (r liveModelRunner) Query(ctx context.Context, node models.NodeFacts, cfgNode *config.NodeConfig, instance models.ModelInstance, req modellife.QueryRequest) (modellife.QueryResult, error) {
 	start := time.Now()
 	if models.IsLocalNode(node) {
-		endpoint := fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", instance.Port)
-		return modellife.QueryHTTP(ctx, endpoint, req, nil)
+		return queryLocalModel(ctx, node, cfgNode, instance, req)
 	}
 	script, err := shellQuery(instance.Port, req)
 	if err != nil {
@@ -1765,14 +1764,21 @@ func shellGenerationGuard(target modellife.StopTarget) string {
 	)
 }
 
-func shellProbe(port int) string {
+func shellLlamaListenerGuard(port int) string {
 	return shellListenerLookup(port) + fmt.Sprintf(
 		"if test -z \"$_axis_pids\"; then echo \"no listener on port %d\" >&2; exit 1; fi; ",
 		port,
-	) + shellLlamaServerOwnerGuard(port) + fmt.Sprintf(
-		"curl -fsS --max-time 5 http://127.0.0.1:%d/v1/models >/dev/null",
-		port,
-	)
+	) + shellLlamaServerOwnerGuard(port)
+}
+
+func shellProbe(port int) string {
+	// A healthy llama-server may protect its model list. Only fall back to
+	// that endpoint when /health is unsupported, never while loading.
+	curl := fmt.Sprintf("curl -q --noproxy '*' -sS --max-time 5 -o /dev/null -w '%%{http_code}' http://127.0.0.1:%d", port)
+	return shellLlamaListenerGuard(port) +
+		"_axis_status=$(" + curl + "/health) || exit $?; " +
+		"case \"$_axis_status\" in 404|405) _axis_status=$(" + curl + "/v1/models) || exit $?;; esac; " +
+		"test \"$_axis_status\" = 200"
 }
 
 func shellMLXProbe(port int) string {

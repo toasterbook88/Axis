@@ -494,28 +494,67 @@ func TestShellStartFailsWithoutPortInspectionTool(t *testing.T) {
 
 func TestShellProbeRequiresLlamaServerOwnerAndHealth(t *testing.T) {
 	dir := t.TempDir()
-	curlLog := filepath.Join(dir, "curl.log")
 	writeModelTestExecutable(t, filepath.Join(dir, "lsof"), `#!/bin/sh
 printf '%s\n' 4242
 `)
 	writeModelTestExecutable(t, filepath.Join(dir, "ps"), `#!/bin/sh
-printf '%s\n' llama-server
+printf '%s\n' "$AXIS_TEST_OWNER"
 `)
 	writeModelTestExecutable(t, filepath.Join(dir, "curl"), `#!/bin/sh
-printf '%s\n' "$*" > "$AXIS_TEST_LOG"
+printf '%s\n' "$*" >> "$AXIS_TEST_LOG"
+case "$*" in
+  */health) printf %s "$AXIS_TEST_HEALTH" ;;
+  */v1/models) printf %s "$AXIS_TEST_MODELS" ;;
+  *) exit 1 ;;
+esac
+exit "$AXIS_TEST_EXIT"
 `)
 
-	cmd := exec.Command("/bin/sh", "-c", shellProbe(8084))
-	cmd.Env = []string{"PATH=" + dir, "AXIS_TEST_LOG=" + curlLog}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("shellProbe: %v: %s", err, out)
-	}
-	data, err := os.ReadFile(curlLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(data); !strings.Contains(got, "http://127.0.0.1:8084/v1/models") {
-		t.Fatalf("curl call = %q", got)
+	for _, tc := range []struct {
+		name, owner, health, models string
+		exit, calls                 int
+		ready                       bool
+	}{
+		{"ready", "llama-server", "200", "401", 0, 1, true},
+		{"loading", "llama-server", "503", "200", 0, 1, false},
+		{"redirect", "llama-server", "302", "200", 0, 1, false},
+		{"unauthorized", "llama-server", "401", "200", 0, 1, false},
+		{"transport error", "llama-server", "200", "200", 28, 1, false},
+		{"legacy missing", "llama-server", "404", "200", 0, 2, true},
+		{"legacy unsupported", "llama-server", "405", "200", 0, 2, true},
+		{"legacy redirect", "llama-server", "404", "301", 0, 2, false},
+		{"wrong owner", "other", "200", "200", 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			curlLog := filepath.Join(t.TempDir(), "curl.log")
+			cmd := exec.Command("/bin/sh", "-c", shellProbe(8084))
+			cmd.Env = []string{"PATH=" + dir, "AXIS_TEST_LOG=" + curlLog,
+				"AXIS_TEST_OWNER=" + tc.owner, "AXIS_TEST_HEALTH=" + tc.health,
+				"AXIS_TEST_MODELS=" + tc.models, "AXIS_TEST_EXIT=" + strconv.Itoa(tc.exit)}
+			if out, err := cmd.CombinedOutput(); (err == nil) != tc.ready {
+				t.Fatalf("want ready=%t, got err=%v, output=%s", tc.ready, err, out)
+			}
+			data, err := os.ReadFile(curlLog)
+			if tc.calls == 0 && os.IsNotExist(err) {
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(calls) != tc.calls {
+				t.Fatalf("want %d curl calls, got %q", tc.calls, calls)
+			}
+			for i, call := range calls {
+				path := []string{"/health", "/v1/models"}[i]
+				if !strings.HasSuffix(call, "http://127.0.0.1:8084"+path) ||
+					!strings.HasPrefix(call, "-q ") || !strings.Contains(call, "--noproxy *") ||
+					!strings.Contains(call, "--max-time 5") || !strings.Contains(call, "%{http_code}") ||
+					strings.Contains(call, "--location") || strings.Contains(call, "-L") {
+					t.Fatalf("unexpected curl arguments %q", call)
+				}
+			}
+		})
 	}
 }
 
