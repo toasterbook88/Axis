@@ -701,3 +701,34 @@ func TestRunOnNodeAllowsUnconfiguredLocalNode(t *testing.T) {
 		t.Fatalf("run local node: %v", err)
 	}
 }
+
+func TestModelRefreshHonorsOperationBudget(t *testing.T) {
+	stubModelSnapshot(t, testSnap())
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	prev := signalModelDaemonRefresh
+	t.Cleanup(func() { signalModelDaemonRefresh = prev })
+	for _, budget := range []time.Duration{time.Second, time.Minute} {
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		called := false
+		signalModelDaemonRefresh = func(refresh context.Context, _, _ string) error {
+			called = true
+			deadline, ok := refresh.Deadline()
+			limit, _ := ctx.Deadline()
+			if !ok || deadline.After(limit) || time.Until(deadline) > 5*time.Second {
+				t.Errorf("operation budget %s, unexpected refresh deadline %v", budget, deadline)
+			}
+			cancel()
+			if !errors.Is(refresh.Err(), context.Canceled) {
+				t.Error("refresh detached from operation cancellation")
+			}
+			return nil
+		}
+		cmd := modelStartCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		err := runModelStart(ctx, cmd, "storage", "/mnt/models/a.gguf", 12345, &fakeModelRunner{})
+		cancel()
+		if err != nil || !called {
+			t.Fatalf("refresh called=%t err=%v", called, err)
+		}
+	}
+}
