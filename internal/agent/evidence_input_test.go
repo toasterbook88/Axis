@@ -20,7 +20,7 @@ func TestEvidenceInput(t *testing.T) {
 			t.Fatal(add)
 		}
 	}
-	for _, chunks := range [][]string{{" "}, {strings.Repeat("b", 1251)}, strings.Split(strings.Repeat("a ", 129), " "), {strings.Repeat("<", 1200), strings.Repeat(">", 1200)}} {
+	for _, chunks := range [][]string{{" "}, {strings.Repeat("b", 1251)}, {strings.Repeat("<", 1200), strings.Repeat(">", 1200)}} {
 		buf, _ := json.Marshal(map[string]any{"chunks": chunks, "question": "a"})
 		if _, err := EvidencePrompt(strings.NewReader(string(buf))); err == nil {
 			t.Fatal("invalid chunk set accepted")
@@ -38,6 +38,23 @@ func TestEvidenceInput(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceInputLimits(t *testing.T) {
+	for _, tc := range []struct {
+		runes, chunks int
+		accept        bool
+	}{{900, 0, true}, {901, 0, false}, {1, 128, true}, {1, 129, false}} {
+		raw, err := json.Marshal(map[string]any{"question": strings.Repeat("λ", tc.runes), "chunks": strings.Fields(strings.Repeat("a ", tc.chunks))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = EvidencePrompt(strings.NewReader(string(raw)))
+		if (err == nil) != tc.accept {
+			t.Errorf("question runes=%d, chunks=%d: err=%v", tc.runes, tc.chunks, err)
+		}
+	}
+}
+
 func TestSelectedRemoteEvidence(t *testing.T) {
 	prompt, err := EvidencePrompt(strings.NewReader(`{"question":"query","chunks":["omit-canary","retain-canary"],"semantic":[1],"keep":1}`))
 	if err != nil {
