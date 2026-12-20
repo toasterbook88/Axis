@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -26,8 +30,26 @@ func executeRoot(root *cobra.Command, args []string) error {
 	root.SetArgs(args)
 	cmd, err := root.ExecuteC()
 	var fe agentFlagError
-	if errors.As(err, &fe) && cmd != nil && pipedJSONRequested(cmd, args) {
-		writePipedStartupFailure(cmd.OutOrStdout(), fe.err, parsedMaxTurns(cmd))
+	if errors.As(err, &fe) && cmd != nil {
+		jsonMode, gateway := pipedFlagModes(cmd, args)
+		if jsonMode {
+			if gateway {
+				result := pipedRunResult{
+					Outcome: pipedOutcomeFailed, State: "failed", ExitCode: ExitCode(fe.err), MaxTurns: 1,
+					PendingApprovals: []pendingApproval{}, Error: fe.err.Error(), Usage: pipedRunUsage{Estimated: true},
+				}
+				// Flag errors bypass the signal handler in RunE.
+				ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+				defer stop()
+				ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+				defer cancel()
+				if writeErr := writeGatewayResult(ctx, cmd.OutOrStdout(), result); writeErr != nil {
+					return ExitCodeError{Code: ExitErrIO, Message: "could not write gateway result"}
+				}
+			} else {
+				writePipedStartupFailure(cmd.OutOrStdout(), fe.err, parsedMaxTurns(cmd))
+			}
+		}
 	}
 	return err
 }
@@ -48,12 +70,11 @@ func parsedMaxTurns(cmd *cobra.Command) int {
 	return n
 }
 
-// pipedJSONRequested reports whether args ask the agent command for -p and
-// --format json. Flag parsing stopped at an error, so it reads the raw args:
+// pipedFlagModes detects machine output and explicit gateway mode. Flag parsing stopped at an error, so it reads the raw args:
 // in order up to "--" (a later --format or --print wins), skipping the value
 // of each flag that takes one so a value such as `--model -p` is not read as
 // a flag. Unknown flags are skipped on their own.
-func pipedJSONRequested(cmd *cobra.Command, args []string) bool {
+func pipedFlagModes(cmd *cobra.Command, args []string) (machine, gateway bool) {
 	lookup := func(name string) *pflag.Flag {
 		if f := cmd.Flags().Lookup(name); f != nil {
 			return f
@@ -89,6 +110,8 @@ func pipedJSONRequested(cmd *cobra.Command, args []string) bool {
 				val, hasVal = args[i], true
 			}
 			switch f.Name {
+			case "gateway":
+				gateway = true
 			case "print":
 				printMode = !hasVal || isTrue(val)
 			case "format":
@@ -124,5 +147,5 @@ func pipedJSONRequested(cmd *cobra.Command, args []string) bool {
 		}
 	}
 	// RunE normalizes --format the same way (validateOutputFormat).
-	return printMode && strings.ToLower(strings.TrimSpace(format)) == "json"
+	return printMode && strings.ToLower(strings.TrimSpace(format)) == "json", gateway
 }
