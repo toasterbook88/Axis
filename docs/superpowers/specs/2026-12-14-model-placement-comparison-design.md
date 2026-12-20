@@ -438,3 +438,43 @@ Date: 2026-12-20
 Verdict: approve-with-changes
 
 1. [minor] Require delayed input regression coverage. Fixed in 72304a7 and tested in 3a5ef19.
+
+Kind: diff
+Reviewer: compare_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 937ef09bef9232d1789f5a3f30727302a3dc9943
+Date: 2026-12-20
+Verdict: approve
+
+Note: Checked delayed reads, replay, live evidence limits, gateway handling and timing profiles. Focused tests passed.
+
+Kind: diff
+Reviewer: compare_second
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: 937ef09bef9232d1789f5a3f30727302a3dc9943
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. Minor: Pressure readings can round across the eligibility cutoff. Fixed in c2e435b with boundary decoding tests.
+
+Kind: diff
+Reviewer: compare_second
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: c2e435b4239f719385c87dcc3da5b86ddab8b163
+Date: 2026-12-20
+Verdict: approve
+
+Note: Verified pressure cutoffs and malformed readings using a built CLI, including negative underflow and values barely above 70.
+
+Kind: diff
+Reviewer: compare_review
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: c2e435b4239f719385c87dcc3da5b86ddab8b163
+Date: 2026-12-20
+Verdict: approve
+
+Note: Rechecked the pressure decoding delta in isolation and ran the comparison tests.
