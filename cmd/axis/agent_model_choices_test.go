@@ -375,3 +375,14 @@ func TestCollectModelChoicesPrivateCloudComputeDisabled(t *testing.T) {
 		t.Fatalf("pcc = %+v", pcc)
 	}
 }
+func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
+	return pickerCatalog(snap, nil, nil, time.Now())
+}
+
+func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
+	cfg, err := inferenceAILoadFn(inferenceAIPathFn())
+	if err != nil {
+		return nil
+	}
+	return roleChoices(cfg, nodeCfg, nil)
+}

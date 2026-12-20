@@ -113,17 +113,6 @@ func modelFromAIRole(role string) string {
 	return ""
 }
 
-// modelChoicesFromAIConfig builds agent catalog entries from ai.yaml roles.
-// Resolves prefer order offline, then probes endpoints and marks unreachable
-// entries Disabled. Dedupes by backend, endpoint and exact model. Resolves API keys for hubs.
-func modelChoicesFromAIConfig(nodeCfg *config.Config) []ModelChoice {
-	cfg, err := inferenceAILoadFn(inferenceAIPathFn())
-	if err != nil {
-		return nil
-	}
-	return roleChoices(cfg, nodeCfg, nil)
-}
-
 func roleChoices(cfg *config.AIConfig, nodeCfg *config.Config, choices []ModelChoice) []ModelChoice {
 	if cfg == nil || len(cfg.Roles) == 0 || len(cfg.Backends) == 0 {
 		return nil

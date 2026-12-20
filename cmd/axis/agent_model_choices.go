@@ -69,10 +69,6 @@ func collectRequestedChoices(rt *runtimectx.Context, ref string) []ModelChoice {
 	return choices
 }
 
-func catalogModelChoices(snap *models.ClusterSnapshot) []ModelChoice {
-	return pickerCatalog(snap, nil, nil, time.Now())
-}
-
 func pickerCatalog(snap *models.ClusterSnapshot, nodeCfg *config.Config, cfg *config.AIConfig, now time.Time) []ModelChoice {
 	if snap == nil {
 		snap = &models.ClusterSnapshot{}
