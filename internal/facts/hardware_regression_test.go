@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/models"
@@ -535,5 +538,126 @@ func TestHardwareSMARTPermissionIsClassifiedWithoutExposingMessages(t *testing.T
 	raw, _ := json.Marshal(v)
 	if v.Status != "permission_denied" || strings.Contains(string(raw), "PRIVATE-") {
 		t.Fatalf("incorrect SMART permission diagnostic: %s", raw)
+	}
+}
+
+func TestMacHardwareInventoryIsolatesTimedOutDataType(t *testing.T) {
+	c := testHardwareCollector()
+	c.osName = "darwin"
+	c.arch = "arm64"
+	c.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name != "system_profiler" {
+			return nil, exec.ErrNotFound
+		}
+		if slices.Contains(args, "SPAudioDataType") {
+			return nil, context.DeadlineExceeded
+		}
+		switch args[len(args)-1] {
+		case "SPHardwareDataType":
+			return []byte(`{"SPHardwareDataType":[{"_name":"hardware","machine_model":"Example1,1","chip_type":"Example Chip"}]}`), nil
+		case "SPDisplaysDataType":
+			return []byte(`{"SPDisplaysDataType":[{"sppci_model":"Example GPU","sppci_cores":"10"}]}`), nil
+		case "SPStorageDataType":
+			return []byte(`{"SPStorageDataType":[{"_name":"ExampleVolume","bsd_name":"disk0s2","size_in_bytes":250000000000,"physical_drive":{"bsd_name":"disk0","device_name":"Example SSD","smart_status":"Verified"}}]}`), nil
+		default:
+			return []byte(`{}`), nil
+		}
+	}
+
+	r, err := c.Sample(context.Background(), 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sysDevices := hardwareSection(r, "System").Devices
+	if len(sysDevices) == 0 {
+		t.Fatalf("System section empty after SPAudioDataType timeout")
+	}
+	model := findHardwareReading(t, sysDevices[0].Specs, "model identifier")
+	if model.Value != "Example1,1" || model.Status != "observed" {
+		t.Fatalf("expected observed system model despite SPAudioDataType timeout, got %+v", model)
+	}
+
+	gpuDevices := hardwareSection(r, "GPU").Devices
+	if len(gpuDevices) == 0 || gpuDevices[0].Name != "Example GPU" {
+		t.Fatalf("expected observed GPU despite SPAudioDataType timeout, got %+v", gpuDevices)
+	}
+
+	var sawAudioTimeout bool
+	for _, d := range hardwareSection(r, "Devices").Devices {
+		for _, spec := range d.Specs {
+			if spec.Source == "system_profiler SPAudioDataType" && spec.Status == "timeout" {
+				sawAudioTimeout = true
+			}
+		}
+	}
+	if !sawAudioTimeout {
+		t.Fatalf("expected explicit timeout reading for SPAudioDataType in Devices, got %+v", hardwareSection(r, "Devices").Devices)
+	}
+}
+
+func TestMacProfilerAvoidsFutileRetries(t *testing.T) {
+	for status, failure := range map[string]error{"tool_missing": exec.ErrNotFound, "permission_denied": os.ErrPermission} {
+		c := testHardwareCollector()
+		c.osName = "darwin"
+		calls := 0
+		c.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+			if name == "system_profiler" {
+				calls++
+			}
+			return nil, failure
+		}
+		r, err := c.Sample(context.Background(), 100*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := findHardwareReading(t, hardwareSection(r, "System").Devices[0].Specs, "inventory")
+		if calls != 1 || got.Status != status {
+			t.Fatalf("%s: calls=%d result=%+v", status, calls, got)
+		}
+	}
+}
+
+// Simulate probes that each consume their entire deadline. The CLI grants
+// 30s beyond the sample interval; callers may have considerably less.
+func TestMacProfilerReservesSamplingTime(t *testing.T) {
+	for _, overhead := range []time.Duration{30 * time.Second, 6 * time.Second} {
+		t.Run(overhead.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const interval = time.Minute
+				ctx, cancel := context.WithTimeout(context.Background(), interval+overhead)
+				defer cancel()
+				c := testHardwareCollector()
+				c.osName = "darwin"
+				probes, counters := 0, 0
+				c.run = func(ctx context.Context, cmd string, args ...string) ([]byte, error) {
+					switch cmd {
+					case "system_profiler":
+						probes++
+						// Match runHardwareProbe's own ceiling.
+						probe, stop := context.WithTimeout(ctx, 8*time.Second)
+						defer stop()
+						<-probe.Done()
+						return nil, probe.Err()
+					case "netstat":
+						counters++
+					case "top":
+						time.Sleep(time.Second)
+					}
+					return nil, exec.ErrNotFound
+				}
+				start := time.Now()
+				report, err := c.Sample(ctx, interval)
+				if err != nil {
+					t.Fatalf("sample lost after %s (%d profiler calls): %v", time.Since(start), probes, err)
+				}
+				if report.Status != "partial" || counters != 2 || probes != 1+len(macHardwareTypes) || report.SampleSeconds != interval.Seconds() {
+					t.Fatalf("status=%s counters=%d profiler=%d sample=%v", report.Status, counters, probes, report.SampleSeconds)
+				}
+				if elapsed := time.Since(start); elapsed > interval+overhead*2/3+time.Second {
+					t.Fatalf("profiling consumed the live counter reserve: %v", elapsed)
+				}
+			})
+		})
 	}
 }

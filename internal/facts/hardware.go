@@ -135,7 +135,7 @@ func hardwareSection(r *models.HardwareReport, name string) *models.HardwareSect
 	panic("unknown hardware section: " + name)
 }
 
-func (c *HardwareCollector) inventoryReport(ctx context.Context) (*models.HardwareReport, error) {
+func (c *HardwareCollector) inventoryReport(ctx context.Context, interval time.Duration) (*models.HardwareReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (c *HardwareCollector) inventoryReport(ctx context.Context) (*models.Hardwa
 	case "linux":
 		c.linuxHardwareInventory(ctx, r)
 	case "darwin":
-		c.macHardwareInventory(ctx, r)
+		c.macHardwareInventory(ctx, r, interval)
 	default:
 		return nil, fmt.Errorf("hardware facts are supported on macOS and Linux, not %s", c.osName)
 	}
@@ -177,7 +177,7 @@ func (c *HardwareCollector) Sample(ctx context.Context, interval time.Duration) 
 		return nil, err
 	}
 	if c.inventory == nil {
-		r, err := c.inventoryReport(ctx)
+		r, err := c.inventoryReport(ctx, interval)
 		if err != nil {
 			return nil, err
 		}
