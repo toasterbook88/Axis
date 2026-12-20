@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func stubSSHConfigPerHost(t *testing.T, home string, outputs map[string]string) {
@@ -71,6 +72,17 @@ func TestConnectRefusesProxyDirectives(t *testing.T) {
 	}
 }
 
+// Observe only TCP attempts by this Connect call. Unrelated clients can
+// reach a loopback fixture, so accepting a connection cannot identify its caller.
+func connectWithDialCount(exec *SSHExecutor) (int32, error) {
+	var attempts atomic.Int32
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		ConnectStart: func(_, _ string) { attempts.Add(1) },
+	})
+	err := exec.Connect(ctx)
+	return attempts.Load(), err
+}
+
 func TestConnectProxyJumpNoneStillDials(t *testing.T) {
 	server, home := liveProxyServer(t)
 	stubSSHConfigPerHost(t, home, map[string]string{
@@ -78,34 +90,26 @@ func TestConnectProxyJumpNoneStillDials(t *testing.T) {
 	})
 	exec := NewSSHExecutor("direct", server.Port(), "axis", 5)
 	defer exec.Close()
-	if err := exec.Connect(context.Background()); err != nil {
+	dials, err := connectWithDialCount(exec)
+	if err != nil {
 		t.Fatalf("Connect with proxyjump none: %v", err)
+	}
+	if dials == 0 {
+		t.Fatal("no TCP attempt observed for the successful direct connection")
 	}
 }
 
 func TestConnectRefusedHostIsNeverDialed(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer listener.Close()
-	port := listener.Addr().(*net.TCPAddr).Port
-	clientKey, _ := generateTestKeyPair(t)
-	_, hostSigner := generateTestKeyPair(t)
-	home := writeSSHClientEnv(t, clientKey, hostSigner, "127.0.0.1", port)
+	server, home := liveProxyServer(t)
 	stubSSHConfigPerHost(t, home, map[string]string{
-		"jumped": proxyTestKeys + "hostname 127.0.0.1\nproxyjump jump.example.com\n",
+		"jumped": proxyTestKeys + "hostname " + server.Host() + "\nproxyjump jump.example.com\n",
 	})
-
-	exec := NewSSHExecutorWithDialTarget("jumped", port, "axis", 1, "127.0.0.1")
-	wantDirectiveError(t, exec.Connect(context.Background()), "jumped", "ProxyJump")
-
-	if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
-		t.Fatalf("set deadline: %v", err)
-	}
-	if conn, err := listener.Accept(); err == nil {
-		conn.Close()
-		t.Fatal("a TCP connection reached the refused host")
+	exec := NewSSHExecutorWithDialTarget("jumped", server.Port(), "axis", 1, server.Host())
+	defer exec.Close()
+	dials, err := connectWithDialCount(exec)
+	wantDirectiveError(t, err, "jumped", "ProxyJump")
+	if dials != 0 {
+		t.Fatalf("observed %d TCP attempts by the refused executor, want zero", dials)
 	}
 }
 

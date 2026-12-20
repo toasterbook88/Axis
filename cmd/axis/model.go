@@ -819,12 +819,16 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if startErr != nil {
 		return fmt.Errorf("started but probe failed: %w", startErr)
 	}
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
-func warnModelDaemonRefresh(cmd *cobra.Command, cacheAddr, trigger string) {
-	if err := signalModelDaemonRefresh(context.Background(), cacheAddr, trigger); err != nil {
+func warnModelDaemonRefresh(ctx context.Context, cmd *cobra.Command, cacheAddr, trigger string) {
+	// Post-operation refresh is best effort. Keep its original five-second
+	// cap and stop sooner if the model operation is canceled.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := signalModelDaemonRefresh(ctx, cacheAddr, trigger); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: daemon cache refresh failed: %v\n", err)
 	}
 }
@@ -884,7 +888,7 @@ func runModelStop(ctx context.Context, cmd *cobra.Command, nodeName string, port
 		return writeErr
 	}
 	if disposition == modelStopStopped {
-		warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+		warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 		return nil
 	}
 	return ExitCodeError{
@@ -980,7 +984,7 @@ func runModelStopGeneration(ctx context.Context, cmd *cobra.Command, generationI
 		return stopErr
 	}
 	if disposition == modelStopStopped {
-		warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+		warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 		return nil
 	}
 	return ExitCodeError{
@@ -1205,7 +1209,7 @@ func runModelEvict(ctx context.Context, cmd *cobra.Command, targetSpec, nodeName
 			Message: fmt.Sprintf("eviction failed on %s: %v", nf.Name, evictErr),
 		}
 	}
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
@@ -1360,7 +1364,7 @@ func runModelResume(ctx context.Context, cmd *cobra.Command, targetSpec, receipt
 			Message: fmt.Sprintf("resume failed on %s: %v", nf.Name, resumeErr),
 		}
 	}
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
@@ -2126,7 +2130,7 @@ func placeMLXModel(ctx context.Context, cmd *cobra.Command, node models.NodeFact
 		return writeErr
 	}
 	cacheAddr, _ := cmd.Flags().GetString("cache-addr")
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
@@ -2190,7 +2194,7 @@ func placeOllamaModel(ctx context.Context, cmd *cobra.Command, node models.NodeF
 		return writeErr
 	}
 	cacheAddr, _ := cmd.Flags().GetString("cache-addr")
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
@@ -2228,7 +2232,7 @@ func runOllamaModelStop(ctx context.Context, cmd *cobra.Command, nodeName, model
 	if unloadErr != nil {
 		return unloadErr
 	}
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
@@ -2263,7 +2267,7 @@ func stopOllamaGeneration(ctx context.Context, cmd *cobra.Command, snap *models.
 	if unloadErr != nil {
 		return unloadErr
 	}
-	warnModelDaemonRefresh(cmd, cacheAddr, "manual")
+	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
 }
 
