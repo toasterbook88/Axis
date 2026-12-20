@@ -21,6 +21,10 @@ const (
 
 // BackendProbe is the result of probing a configured AI backend.
 type BackendProbe struct {
+	// Preserve the response classification even if the body is truncated.
+	// Text rendering only. The JSON/YAML contract and routing use OK as before.
+	httpStatus int
+
 	Backend   string `json:"backend" yaml:"backend"`
 	Kind      string `json:"kind" yaml:"kind"`
 	BaseURL   string `json:"base_url" yaml:"base_url"`
@@ -35,6 +39,27 @@ type BackendProbe struct {
 	Models  []string      `json:"models,omitempty" yaml:"models,omitempty"`
 	Node    string        `json:"node,omitempty" yaml:"node,omitempty"`
 	Enabled bool          `json:"enabled" yaml:"enabled"`
+}
+
+// StatusLabel describes what this probe observed without implying that an
+// HTTP rejection or a skipped check means the server is unreachable.
+func (p BackendProbe) StatusLabel() string {
+	switch {
+	case !p.Enabled:
+		return "disabled"
+	case p.Skipped:
+		return "unprobed"
+	case p.OK:
+		return "ok"
+	case p.httpStatus == http.StatusUnauthorized:
+		return "auth-required"
+	case p.httpStatus == http.StatusForbidden:
+		return "forbidden"
+	case p.httpStatus != 0 || p.ProbedURL == "":
+		return "error"
+	default:
+		return "down"
+	}
 }
 
 // ProbeBackend checks reachability and lists models when possible.
@@ -67,6 +92,9 @@ func ProbeBackendForNodes(ctx context.Context, b config.AIBackendConfig, client 
 		defer cancel()
 	}
 
+	if err := ctx.Err(); err != nil {
+		return skippedBackendProbe(b, err)
+	}
 	start := time.Now()
 	url, err := probeURL(b, nodes)
 	if err != nil {
@@ -74,13 +102,13 @@ func ProbeBackendForNodes(ctx context.Context, b config.AIBackendConfig, client 
 		out.Latency = time.Since(start)
 		return out
 	}
-	out.ProbedURL = url
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		out.Message = err.Error()
 		out.Latency = time.Since(start)
 		return out
 	}
+	out.ProbedURL = url
 	if key := resolveBackendAPIKey(b); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
@@ -88,17 +116,22 @@ func ProbeBackendForNodes(ctx context.Context, b config.AIBackendConfig, client 
 	resp, err := client.Do(req)
 	out.Latency = time.Since(start)
 	if err != nil {
+		if ctx.Err() == context.Canceled {
+			return skippedBackendProbe(b, ctx.Err())
+		}
 		out.Message = err.Error()
 		return out
 	}
 	defer resp.Body.Close()
+	out.httpStatus = resp.StatusCode
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		out.Message = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		return out
+	}
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeResponseBytes))
 	if err != nil {
 		out.Message = err.Error()
-		return out
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		out.Message = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		return out
 	}
 

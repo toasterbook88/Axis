@@ -165,14 +165,10 @@ func printAIBackendsText(w io.Writer, probes []llmrouter.BackendProbe, nodeCfg *
 		fmt.Fprintln(&out, "No backends configured. Copy ai.example.yaml to ~/.axis/ai.yaml")
 	} else {
 		for _, p := range probes {
-			status := "down"
-			if !p.Enabled {
-				status = "disabled"
-			} else if p.OK {
-				status = "ok"
-			} else if skipProbe {
-				status = "unprobed"
+			if skipProbe {
+				p.Skipped = true
 			}
+			status := p.StatusLabel()
 			displayURL := p.BaseURL
 			if p.ProbedURL != "" && p.ProbedURL != p.BaseURL {
 				displayURL = p.ProbedURL

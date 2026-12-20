@@ -194,7 +194,7 @@ func ResolveRole(ctx context.Context, cfg *config.AIConfig, opts ResolveRoleOpti
 			continue
 		}
 		if !p.OK {
-			reasoning = append(reasoning, fmt.Sprintf("skip %q: unhealthy (%s)", name, p.Message))
+			reasoning = append(reasoning, fmt.Sprintf("skip %q: %s (%s)", name, p.StatusLabel(), p.Message))
 			continue
 		}
 
