@@ -3,16 +3,19 @@ package facts
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/toasterbook88/axis/internal/models"
+	"github.com/toasterbook88/axis/internal/transport"
 )
 
 // minimalRemoteExec builds the base fake executor map that satisfies the
@@ -84,6 +87,11 @@ func TestRemoteCollectorCollectsResidentModelsFromLlamaServerProbe(t *testing.T)
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
+	// Fish changes escaping in a quoted command. Keep the discovery script
+	// in stdin, where the fake looks up its response by the exact script bytes.
+	if !slices.Contains(exec.runs, transport.WrapBash("bash --noprofile --norc -s")) {
+		t.Error("llama-server probe should send its script to bash on stdin")
+	}
 	if len(facts.ResidentModels) != 1 {
 		t.Fatalf("resident models = %#v, want 1 llama-server model", facts.ResidentModels)
 	}
@@ -99,6 +107,78 @@ func TestRemoteCollectorCollectsResidentModelsFromLlamaServerProbe(t *testing.T)
 	}
 	if got.WeightSizeMB != 4384 || got.SizeVRAMMB != 0 {
 		t.Errorf("memory facts = %+v, want weight size 4384 and unknown VRAM", got)
+	}
+}
+
+func TestRemoteCollectorReportsLlamaServerProbeOutcome(t *testing.T) {
+	tests := []struct {
+		name       string
+		result     fakeRunResult
+		wantStatus models.NodeStatus
+		wantReason string
+	}{
+		{
+			name:       "execution_failure",
+			result:     fakeRunResult{out: `{"installed":true,"resident_models":[{"name":"untrusted"}]}`, err: errors.New("exit status 2")},
+			wantStatus: models.StatusPartial,
+			wantReason: "execute probe",
+		},
+		{
+			name:       "invalid_json",
+			result:     fakeRunResult{out: `{"installed":`},
+			wantStatus: models.StatusPartial,
+			wantReason: "decode probe response",
+		},
+		{
+			name:       "missing_installed",
+			result:     fakeRunResult{out: `{}`},
+			wantStatus: models.StatusPartial,
+			wantReason: "missing installed field",
+		},
+		{
+			name:       "null_installed",
+			result:     fakeRunResult{out: `{"installed":null}`},
+			wantStatus: models.StatusPartial,
+			wantReason: "missing installed field",
+		},
+		{
+			name:       "not_installed",
+			result:     fakeRunResult{out: `{"installed":false}`},
+			wantStatus: models.StatusComplete,
+		},
+	}
+	mem := base64.StdEncoding.EncodeToString([]byte("MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n"))
+	disk := base64.StdEncoding.EncodeToString([]byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 1048576 524288 524288 50% /\n"))
+	bundle := `__AXIS_BUNDLE_V1__
+os=Linux
+arch=x86_64
+hostname=worker
+cpu_cores=4
+loadavg=0.10 0.20 0.30
+meminfo_b64=` + mem + "\ndf_b64=" + disk + "\n__AXIS_BUNDLE_END__\n"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := minimalRemoteExec()
+			m[remoteFactBundleScript] = fakeRunResult{out: bundle}
+			m[LlamaServerDiscoveryScript] = tt.result
+			collector := NewRemoteCollector("worker", "worker", "worker.example", &fakeRemoteExecutor{exact: m})
+
+			facts, err := collector.Collect(context.Background())
+			if err != nil {
+				t.Fatalf("Collect() error = %v", err)
+			}
+			if facts.Status != tt.wantStatus {
+				t.Errorf("status = %s, want %s, partial reasons = %+v", facts.Status, tt.wantStatus, facts.PartialReasons)
+			}
+			if tt.wantReason != "" && !slices.ContainsFunc(facts.PartialReasons, func(reason models.PartialReason) bool {
+				return reason.Probe == "llama_server" && strings.Contains(reason.Message, tt.wantReason)
+			}) {
+				t.Errorf("partial reasons = %+v, want llama_server reason containing %q", facts.PartialReasons, tt.wantReason)
+			}
+			if len(facts.ResidentModels) != 0 {
+				t.Errorf("resident models = %+v, want none", facts.ResidentModels)
+			}
+		})
 	}
 }
 
@@ -486,6 +566,15 @@ func TestLlamaServerDiscoveryScriptFindsRunningBinaryOutsidePATH(t *testing.T) {
 	writeStub("lsof", `exit 1`)
 	writeStub("ss", `exit 1`)
 	writeStub("netstat", `exit 1`)
+
+	// Exercise the full remote launcher with real bash processes, including
+	// stdin forwarding through the outer shell.
+	env := withExactToolPATH(t, bin, "bash", "head", "awk", "grep", "basename", "sed", "stat")
+	collector := &RemoteCollector{Exec: transport.WithBashForced(pathShellExec{env: env})}
+	residents, err := collector.discoverLlamaServerRobust(t.Context())
+	if err != nil || len(residents) != 1 || residents[0].Name != "qwen-outside-path" || residents[0].Port != 8181 {
+		t.Fatalf("remote probe residents = %+v, err = %v", residents, err)
+	}
 
 	cmd := exec.Command("bash", "-c", LlamaServerDiscoveryScript)
 	cmd.Env = withExactToolPATH(t, bin, "head", "awk", "grep", "basename", "sed", "stat")

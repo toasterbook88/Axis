@@ -142,7 +142,7 @@ func daemonCmd() *cobra.Command {
 		Use:   "refresh",
 		Short: "Refresh the local AXIS daemon snapshot cache now",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), 65*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), daemonRefreshTimeout)
 			defer cancel()
 
 			if err := refreshDaemonCache(ctx, cacheAddr); err != nil {
@@ -185,6 +185,8 @@ func daemonStartCmd() *cobra.Command {
 	return cmd
 }
 
+const daemonRefreshTimeout = 65 * time.Second
+
 func newDaemonRequest(ctx context.Context, addr, method, path string, query url.Values) (*http.Request, *http.Client, error) {
 	// newDaemonRequest attaches the cluster bearer to the target; refuse
 	// off-box addresses unless the break-glass env is set (shared gate).
@@ -192,6 +194,11 @@ func newDaemonRequest(ctx context.Context, addr, method, path string, query url.
 		return nil, nil, err
 	}
 	client, baseURLAddr := daemon.HttpClientForAddr(addr)
+	// Refresh waits for a full sweep. This request owns the client and the
+	// caller context can still cancel earlier than the CLI's hard limit.
+	if method == http.MethodPost && path == "/refresh" {
+		client.Timeout = daemonRefreshTimeout
+	}
 	baseURL := daemon.NormalizeAddr(baseURLAddr)
 	u := baseURL + path
 	if query != nil {
