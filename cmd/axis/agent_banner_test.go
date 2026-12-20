@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/toasterbook88/axis/internal/mcpclient"
 )
 
 // The session banner must name cluster mode instead of falling through to
@@ -20,4 +24,21 @@ func TestPrintAgentSessionDetailsNamesClusterMode(t *testing.T) {
 			t.Fatalf("auto-approve=%v: banner fell through to non-cluster wording: %q", autoApprove, got)
 		}
 	}
+}
+
+func TestAgentIntroCountsSuccessfulHandshakes(t *testing.T) {
+	reg := mcpclient.NewRegistry()
+	check := func(want string) {
+		t.Helper()
+		var b bytes.Buffer
+		writeAgentREPLIntro(agentREPLConfig{ErrOut: &b, MCPRegistry: reg})
+		if !strings.Contains(b.String(), want) {
+			t.Fatalf("want %q in %q", want, b.String())
+		}
+	}
+	check("None connected")
+	reg.Add(&mcpclient.ServerConnection{Name: "failed", Err: errors.New("refused")})
+	check("None connected")
+	reg.Add(&mcpclient.ServerConnection{Name: "ready", InitResult: &mcp.InitializeResult{}})
+	check("1 connected")
 }
