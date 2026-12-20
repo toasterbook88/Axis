@@ -77,7 +77,9 @@ func TestSlashToolsListsDeferredMCPTools(t *testing.T) {
 			t.Errorf("%s: got %q, want prefix %q", name, rows[name], want)
 		}
 	}
-	if a.ToolFromMCP("mcp_unregistered") {
+	var local agent.ToolCatalogEntry
+	local.Def.Function.Name = "mcp_unregistered"
+	if row := toolCatalogRow(a, local); row[0] != "mcp_unregistered" || row[1] != "binary" {
 		t.Fatal("inferred registration from prefix")
 	}
 }

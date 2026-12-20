@@ -34,4 +34,4 @@ Head: e24c256e03a3e1d31892ff7022e1319b8c686527
 Date: 2026-12-20
 Verdict: approve-with-changes
 
-1. [minor] Keep existing names intact. Limit the server key exclusion to SOURCE. Resolved in Design and Tests.
+1. [minor] Keep existing names intact. Limit the server key exclusion to SOURCE. Fixed in 640fba9.

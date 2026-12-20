@@ -709,22 +709,26 @@ func slashTools(session *agentREPLSession, _ []string) (bool, bool, error) {
 	}
 	tbl := ui.NewTable("TOOL NAME", "SOURCE", "SAFETY", "DESCRIPTION")
 	for _, entry := range entries {
-		d := entry.Def
-		safety := ui.YellowColor.Sprint("Execute")
-		if session.Agent.ToolAutoApproved(d.Function.Name) {
-			safety = ui.GreenColor.Sprint("Auto-approved")
-		}
-		if entry.Deferred {
-			safety += ui.Dim(" [deferred]")
-		}
-		source := "binary"
-		if session.Agent.ToolFromMCP(d.Function.Name) {
-			source = "mcp"
-		}
-		tbl.AddRow(d.Function.Name, source, safety, d.Function.Description)
+		tbl.AddRow(toolCatalogRow(session.Agent, entry)...)
 	}
 	fmt.Fprintln(w, "\nAvailable Tools:")
 	tbl.Render(w)
 	fmt.Fprintln(w)
 	return true, false, nil
+}
+
+func toolCatalogRow(a *agent.Agent, entry agent.ToolCatalogEntry) []string {
+	d := entry.Def
+	safety := ui.YellowColor.Sprint("Execute")
+	if a.ToolAutoApproved(d.Function.Name) {
+		safety = ui.GreenColor.Sprint("Auto-approved")
+	}
+	if entry.Deferred {
+		safety += ui.Dim(" [deferred]")
+	}
+	source := "binary"
+	if a.ToolFromMCP(d.Function.Name) {
+		source = "mcp"
+	}
+	return []string{d.Function.Name, source, safety, d.Function.Description}
 }
