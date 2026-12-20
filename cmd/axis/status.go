@@ -631,7 +631,7 @@ func humanReadSource(source string) string {
 // Keep ordinary names unchanged. Escape controls even in the primary table
 // where names may have been learned from other machines.
 func statusDisplayName(name string) string {
-	if !strconv.CanBackquote(name) || strings.ContainsRune(name, '\t') {
+	if strings.IndexFunc(name, func(r rune) bool { return !strconv.IsPrint(r) }) >= 0 {
 		return strconv.Quote(name)
 	}
 	return name

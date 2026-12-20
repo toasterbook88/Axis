@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/models"
 )
 
@@ -304,5 +305,71 @@ func TestObserverPrimaryMeshName(t *testing.T) {
 	}
 	if strings.Contains(out.String(), a.Nodes[0].Name) {
 		t.Fatalf("rendered raw mesh name:\n%s", out.String())
+	}
+}
+
+func TestObserverPeerLabelRoundTrip(t *testing.T) {
+	now := time.Now().UTC()
+	b := observerFixture("second", models.StatusComplete, now)
+	n := config.NodeConfig{Name: "target", Labels: map[string]string{"Zone": "east", "zone": "west"}}
+	if err := n.ValidateLabels(); err != nil {
+		t.Fatal(err)
+	}
+	b.Nodes[0].Labels = n.Labels
+	defer stubStatusCachedLoader(t, func(context.Context, string) (*models.ClusterSnapshot, string, error) { return b, "daemon-cache", nil })()
+	cmd := statusCmd()
+	var buf bytes.Buffer
+	cmd.SetArgs([]string{"--cached-only", "--format", "json"})
+	cmd.SetOut(&buf)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "export.json")
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPeerStatus(path); err != nil {
+		t.Errorf("Validated labels %v exported by status --cached-only --format json rejected: %v", n.Labels, err)
+	}
+}
+
+func TestObserverPrimaryDisplayNames(t *testing.T) {
+	for _, name := range []string{"one\u0085two", "one\u2028two", "one\u2029two", "one\u202Etwo"} {
+		a := observerFixture("first", models.StatusComplete, time.Now().UTC())
+		a.Nodes[0].Name = name
+		a.Nodes[0].Epistemic = &models.EpistemicState{VerifiedBy: models.VerifiedByMesh}
+		var buf bytes.Buffer
+		cmd := statusCmd()
+		cmd.SetOut(&buf)
+		if err := printStatusText(cmd, a, "daemon-cache", "0s"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buf.String(), name) {
+			t.Errorf("raw untrusted node name %q printed", name)
+		}
+	}
+}
+
+func TestObserverPeerFieldCase(t *testing.T) {
+	now := time.Now().UTC()
+	a := observerFixture("first", models.StatusComplete, now)
+	b := observerFixture("second", models.StatusUnreachable, now)
+	for _, tc := range [][2]string{{"source", "SOURCE"}, {"snapshot", "SNAPSHOT"}, {"kind", "KIND"}, {"message", "MESSAGE"}, {"observed_at", "OBSERVED_AT"}} {
+		path := writeObserverFixture(t, b)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := bytes.ReplaceAll(data, []byte("\""+tc[0]+"\""), []byte("\""+tc[1]+"\""))
+		if bytes.Equal(changed, data) {
+			t.Fatal("unchanged")
+		}
+		if err := os.WriteFile(path, changed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := observerComparison(a, []string{path}, now)
+		if err == nil {
+			t.Errorf("missing %q, replaced by %q: accepted (disagreement=%t)", tc[0], tc[1], strings.Contains(result, "disagreement"))
+		}
 	}
 }

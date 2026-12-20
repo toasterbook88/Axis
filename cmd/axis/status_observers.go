@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,10 +9,10 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/toasterbook88/axis/internal/daemon"
 	"github.com/toasterbook88/axis/internal/models"
-	"github.com/toasterbook88/axis/internal/persist"
 )
 
 const peerFileLimit = 16 << 20
@@ -42,14 +43,8 @@ func readPeerStatus(path string) (*models.ClusterSnapshot, error) {
 		Warnings []struct{ Kind, Message *string }
 	}
 	// A second value for a field must not replace an earlier observation.
-	var outer map[string]json.RawMessage
-	if len(raw) > peerFileLimit || persist.DecodeStrictJSON(raw, &outer) != nil {
+	if len(raw) > peerFileLimit || !utf8.Valid(raw) || !checkPeerFields(json.NewDecoder(bytes.NewReader(raw)), 0) {
 		return nil, fmt.Errorf("invalid peer status JSON")
-	}
-	for _, name := range []string{"schema_version", "command", "status", "ok", "data", "warnings"} {
-		if outer[name] == nil {
-			return nil, fmt.Errorf("missing peer field %q", name)
-		}
 	}
 	if json.Unmarshal(raw, &env) != nil ||
 		strings.TrimSpace(env.Data.Source) == "" || env.Schema != machineOutputSchemaV1 || env.Command != "status" ||
@@ -172,4 +167,56 @@ func observerComparison(primary *models.ClusterSnapshot, paths []string, now tim
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// The typed decoder accepts mixed-case keys and silently replaces duplicate
+// fields. Validate the objects used by comparison first. Unrelated maps such
+// as labels have case-sensitive keys and must not be treated as structs.
+func checkPeerFields(dec *json.Decoder, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	t, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	switch t {
+	case json.Delim('['):
+		for dec.More() {
+			if !checkPeerFields(dec, depth+1) {
+				return false
+			}
+		}
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for dec.More() {
+			t, err := dec.Token()
+			key, ok := t.(string)
+			if err != nil || !ok || seen[key] {
+				return false
+			}
+			seen[key] = true
+			// Only aliases of contract fields are ambiguous. Permit unrelated extensions.
+			for _, field := range []string{"schema_version", "command", "status", "ok", "data", "warnings", "kind", "message", "source", "snapshot", "timestamp", "vantage", "nodes", "name", "node_name", "observed_at", "stable_id", "collected_at", "epistemic", "verified_by"} {
+				if field != key && strings.EqualFold(field, key) {
+					return false
+				}
+			}
+			switch key {
+			case "data", "snapshot", "warnings", "vantage", "nodes", "epistemic":
+				if !checkPeerFields(dec, depth+1) {
+					return false
+				}
+			default:
+				var value json.RawMessage
+				if dec.Decode(&value) != nil {
+					return false
+				}
+			}
+		}
+	default:
+		return true
+	}
+	_, err = dec.Token()
+	return err == nil
 }
