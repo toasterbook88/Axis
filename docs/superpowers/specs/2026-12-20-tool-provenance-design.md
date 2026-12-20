@@ -6,7 +6,7 @@ The interactive `/tools` table exposes tool availability and confirmation policy
 
 ## Design
 
-Add a SOURCE column to the text table. Label entries with MCP registration metadata `mcp` and other entries `binary`, including the built-in search and call bridges. Here binary means registered inside the agent, including extensions registered directly by the host. Use membership of the exact catalog name in the existing registration map. Expose the result through a read-only agent method for this display. Do not emit server keys.
+Add a SOURCE column to the text table. Label entries with MCP registration metadata `mcp` and other entries `binary`, including the built-in search and call bridges. Here binary means registered inside the agent, including extensions registered directly by the host. Use membership of the exact catalog name in the existing registration map. Expose the result through a read-only agent method for this display. Keep the canonical TOOL NAME unchanged, including its server component. Only SOURCE excludes server keys.
 
 ## Non-goals
 
@@ -22,4 +22,16 @@ Parsing tool names would mislabel local tools with similar names and cannot reli
 
 ## Tests
 
-Verify a registered MCP row, an unregistered prefixed name, a built-in and both bridges. Check that a deferred row stays marked and an auto-approved row retains its label.
+Verify exact source and name cells together on a registered MCP row with an underscored server key, an unregistered prefixed name, a built-in and both bridges. Check that a deferred row stays marked and an auto-approved row retains its label.
+
+## Review
+
+Kind: spec
+Reviewer: prov_spec
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: e24c256e03a3e1d31892ff7022e1319b8c686527
+Date: 2026-12-20
+Verdict: approve-with-changes
+
+1. [minor] Keep existing names intact. Limit the server key exclusion to SOURCE. Resolved in Design and Tests.
