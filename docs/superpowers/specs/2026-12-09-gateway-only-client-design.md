@@ -109,3 +109,48 @@ Verdict: approve
 
 1. The final error diagnostic could outlive the cancelled terminal write. Fixed in a5b25a6301dd1e0f4cfd1c85a7311fe4e3d55c02.
 2. Request cancellation overwrote the interrupted stream writer exit status. Fixed in a5b25a6301dd1e0f4cfd1c85a7311fe4e3d55c02.
+
+Kind: diff
+Reviewer: gw1
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 08ab6db635b05262be7ce8767db488986d0f7123
+Date: 2026-12-20
+Verdict: revise
+
+1. [major] Reject choice and delta errors following partial content. Fixed in 3bf9ce63.
+2. [minor] Observe clients outside the gateway transport. Fixed in 3bf9ce63.
+
+Kind: diff
+Reviewer: gw2
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 08ab6db635b05262be7ce8767db488986d0f7123
+Date: 2026-12-20
+Verdict: revise
+
+1. [major] Verify command isolation at process scope with a positive control. Fixed in 3bf9ce63.
+
+Questions:
+- Do the historical records cover this change? verified: two new independent reviews below cover the recovered implementation.
+- Is deployment acceptance complete? open: rollout and live inference were outside the fixture-based review.
+
+Kind: diff
+Reviewer: gw1
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 3bf9ce633b1ece09b30d78bebc02030932538f15
+Date: 2026-12-20
+Verdict: approve
+
+Note: Rechecked the recovered diff including the nested error regressions and process isolation evidence. Historical reviews above cover older code.
+
+Kind: diff
+Reviewer: gw2
+Model: OpenAI GPT
+Base: 5585a0a62b012aaf403901a91b4ab1601e27996c
+Head: 3bf9ce633b1ece09b30d78bebc02030932538f15
+Date: 2026-12-20
+Verdict: approve
+
+Note: Rechecked the recovered diff including the nested error regressions and process isolation evidence. Historical reviews above cover older code.
