@@ -57,3 +57,13 @@ Verdict: revise
 
 F1. Reserve managed IDs across policy loss. Ordinary aliases require a present
 binding. Q1. Distinct resident ports are ambiguous and disable the selection.
+
+Kind: spec
+Reviewer: pickerspec
+Model: OpenAI GPT
+Base: 3cb77f6175ea1b4c3bba68b615e9b8ed3f8080ef
+Head: ed287285f849516cc18f3b45f1d6e92ea48d2606
+Date: 2026-12-20
+Verdict: approve
+
+F1 and Q1 fixed in ed287285f849516cc18f3b45f1d6e92ea48d2606. No open questions.
