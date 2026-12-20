@@ -661,3 +661,37 @@ func TestMacProfilerReservesSamplingTime(t *testing.T) {
 		})
 	}
 }
+
+func TestMacProfilerIsolatesPermissionFailure(t *testing.T) {
+	bin := t.TempDir()
+	const script = `#!/bin/sh
+case "$*" in
+  *SPAudioDataType*) echo "audio: operation not permitted" >&2; exit 1 ;;
+  *SPHardwareDataType*) echo '{"SPHardwareDataType":[{"machine_model":"Example1,1"}]}' ;;
+  *) echo '{}' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "system_profiler"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	c := testHardwareCollector()
+	c.run = runHardwareProbe
+	c.osName = "darwin"
+	r, err := c.Sample(t.Context(), 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := hardwareSection(r, "System").Devices
+	if len(sys) == 0 || findHardwareReading(t, sys[0].Specs, "model identifier").Status != "observed" {
+		t.Fatal("audio permissions hid the system model")
+	}
+	for _, d := range hardwareSection(r, "Devices").Devices {
+		for _, spec := range d.Specs {
+			if spec.Source == "system_profiler SPAudioDataType" && spec.Status == "permission_denied" {
+				return
+			}
+		}
+	}
+	t.Fatal("missing audio permission diagnostic")
+}

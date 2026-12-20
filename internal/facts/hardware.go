@@ -44,6 +44,9 @@ func (b *hardwareOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// The executable ran but reported a denied read. Other data types may work.
+var errHardwareReadDenied = fmt.Errorf("probe read: %w", fs.ErrPermission)
+
 func runHardwareProbe(ctx context.Context, name string, args ...string) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -62,7 +65,7 @@ func runHardwareProbe(ctx context.Context, name string, args ...string) ([]byte,
 	if err != nil {
 		message := strings.ToLower(string(stderr.data))
 		if hardwarePermissionDenied(message) {
-			return out.data, fs.ErrPermission
+			return out.data, errHardwareReadDenied
 		}
 	}
 	return out.data, err

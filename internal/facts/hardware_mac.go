@@ -83,7 +83,7 @@ func (c *HardwareCollector) macProfilerInventory(ctx context.Context, r *models.
 		return
 	}
 	// A missing or forbidden executable cannot be repaired by isolating types.
-	retry := !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrPermission)
+	retry := errors.Is(err, errHardwareReadDenied) || (!errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrPermission))
 	deadline, _ := profile.Deadline()
 	for i, typ := range macHardwareTypes {
 		if retry {
