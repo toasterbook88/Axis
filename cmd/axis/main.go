@@ -73,7 +73,7 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			ui.Init(noColor)
-			if isEngineIntentPlan(cmd) || isModelLaunchManifest(cmd) || (cmd.Name() == "agent" && cmd.Flags().Changed("gateway")) {
+			if isEngineIntentPlan(cmd) || isModelLaunchManifest(cmd) || isModelCompare(cmd) || (cmd.Name() == "agent" && cmd.Flags().Changed("gateway")) {
 				return nil
 			}
 			// Initialize and register Cortex client globally (optional cluster integration)
