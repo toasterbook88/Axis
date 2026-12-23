@@ -63,13 +63,17 @@ grep -qF '| `nodes[].ssh_user` |' "$cfg_page" || fail "Configuration-Reference.m
 for f in nodes.yaml ai.yaml terminals.yaml capabilities.yaml; do
   grep -qF "## \`~/.axis/$f\`" "$cfg_page" || fail "Configuration-Reference.md missing the $f section"
 done
-# The unknown-keys note follows the loader: KnownFields(true) means rejected.
-for pair in nodes.yaml:internal/config ai.yaml:internal/config terminals.yaml:internal/terminals capabilities.yaml:internal/capability; do
-  f="${pair%%:*}" dir="${pair#*:}"
+# The unknown-keys note follows each file's own loader function: rejected
+# when that function's body calls KnownFields(true).
+for entry in nodes.yaml:internal/config:decodeStrict ai.yaml:internal/config:decodeStrictAI \
+    terminals.yaml:internal/terminals:ParseHostPolicy capabilities.yaml:internal/capability:LoadPolicies; do
+  IFS=: read -r f dir fn <<<"$entry"
+  body="$(for g in "$dir"/*.go; do [[ "$g" == *_test.go ]] || sed -n "/^func $fn(/,/^}/p" "$g"; done)"
+  [[ -n "$body" ]] || fail "loader $fn for $f not found in $dir"
   want=ignored
-  if grep -l 'KnownFields(true)' "$dir"/*.go 2>/dev/null | grep -qv _test; then want=rejected; fi
+  if grep -qF 'KnownFields(true)' <<<"$body"; then want=rejected; fi
   note="$(sed -n "/^## \`~\/.axis\/$f\`/,/^## /p" "$cfg_page" | grep -oE 'Unknown keys are [a-z]+' | head -1)"
-  [[ "$note" == "Unknown keys are $want" ]] || fail "$f note says '$note'; its loader means $want"
+  [[ "$note" == "Unknown keys are $want" ]] || fail "$f note says '$note'; its loader $fn means $want"
 done
 
 # CLI: removed commands appear only after the hidden heading.
@@ -122,6 +126,25 @@ cp -R "$out/wiki" "$out/bad3"
 printf '\n[empty]()\n' >>"$out/bad3/Home.md"
 if go run hack/gen-wiki.go -validate "$out/bad3" >/dev/null 2>&1; then
   fail "-validate accepted an empty link"
+fi
+
+cp -R "$out/wiki" "$out/bad4"
+printf '\nSee [gone][g].\n\n[g]: No-Such-Page\n' >>"$out/bad4/Home.md"
+if go run hack/gen-wiki.go -validate "$out/bad4" >/dev/null 2>&1; then
+  fail "-validate accepted a reference-style link to a missing page"
+fi
+cp -R "$out/wiki" "$out/bad5"
+cp "$out/bad5/Doctrine.md" "$out/bad5/doctrine.md"
+if go run hack/gen-wiki.go -validate "$out/bad5" >/dev/null 2>&1; then
+  fail "-validate accepted two pages that differ only in case"
+fi
+cp -R "$out/wiki" "$out/ok2"
+printf '\n## Closed heading ##\n\n[back](#closed-heading)\n' >>"$out/ok2/Exit-Codes.md"
+go run hack/gen-wiki.go -validate "$out/ok2" >/dev/null 2>&1 || fail "-validate rejected a link to a closed ATX heading"
+
+# Generating into a directory that already holds pages is refused.
+if go run hack/gen-wiki.go -out "$out/wiki" -ref test-ref >/dev/null 2>&1; then
+  fail "gen-wiki wrote into a directory that already held pages"
 fi
 
 echo "gen-wiki-tests: ok"

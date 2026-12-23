@@ -38,7 +38,8 @@ Two pieces, both run from the module root.
 
 1. `cmd/axis/wiki_cli_test.go`, `TestWikiCLIReference`. It walks `newRootCmd()` and renders one
    Markdown page: every visible command path in cobra's order with its `Short`, `Use` line,
-   aliases, `Long`, examples and local flags; global flags once; then a "Hidden and removed
+   aliases, `Long`, examples and its own flags (local and persistent ones it defines, such as
+   `axis mesh --format`); root's global flags once; then a "Hidden and removed
    commands" section that renders in full every hidden or deprecated command whose ancestors are
    visible, with all its descendants (`axis mcp serve` is live under the hidden `axis mcp`;
    `axis model managed-serve` is hidden under a visible parent).
@@ -54,20 +55,25 @@ Two pieces, both run from the module root.
 
 2. `hack/gen-wiki.go` (`//go:build ignore`, run with `go run hack/gen-wiki.go -out DIR`). It:
    - runs the test above as `go test ./cmd/axis -run '^TestWikiCLIReference$' -count=1` with
-     `HOME` and `AXIS_HOME` pointed at a fresh temp directory, like `hack/hermetic-go-test.sh`;
+     `HOME` pointed at a fresh temp directory and `AXIS_HOME` empty, keeping `GOCACHE`,
+     `GOMODCACHE` and `GOPATH` from `go env`, like `hack/hermetic-go-test.sh`;
    - parses source with `go/parser` (no reflection) to write:
      - `Exit-Codes.md`: constants and line comments in `cmd/axis/exit.go`;
      - `Configuration-Reference.md`: yaml-tagged fields, nested types expanded, `yaml:"-"`
        skipped, with doc or line comments, for `~/.axis/nodes.yaml` (`config.Config`), `ai.yaml`
        (`config.AIConfig`), `terminals.yaml` (`terminals.HostPolicy`) and `capabilities.yaml`
-       (the `capability` policy file), each noting whether unknown keys are rejected;
+       (the `capability` policy file), each noting whether unknown keys are rejected, decided by
+       whether that file's own loader function (`decodeStrict`, `decodeStrictAI`,
+       `ParseHostPolicy`, `LoadPolicies`) calls `KnownFields(true)`;
      - `HTTP-API.md`: literal `HandleFunc` patterns in `internal/api` plus those in the
        `internal/a2a` functions that `internal/api` calls (`ServeTasks`, `ServeCard`). Auth is
        one of: none; bearer token (`withAuthSource`, open only on a Unix socket with no token
        configured); bearer token always (`withRequiredAuthSource`). For a2a routes the class
        comes from the wrapper `internal/api` passes in. Routes registered by
        `registerPprofRoutesSource` are marked "only with `axis serve --pprof`"; the generator
-       fails if that function disappears;
+       fails if that function disappears. Only `/health`, `/healthz` and the agent card may come
+       out unwrapped; any other unwrapped route, or a wrapper the parser cannot see, fails
+       generation rather than being published as open;
      - `MCP-Tools.md`: `NewTool` names and descriptions in `internal/mcp`, marking read-only
        tools by `WithReadOnlyHintAnnotation(true)`;
    - mirrors a fixed, reviewed list of repo docs, each to a named wiki page, with a banner naming
@@ -79,11 +85,13 @@ Two pieces, both run from the module root.
      exist, or one that leaves the repo, fails generation. Fenced code is not rewritten;
    - writes `Home.md`, `_Sidebar.md` and `_Footer.md`, grouping pages by Diátaxis type: Getting
      started, How-to guides, Reference, Explanation;
-   - validates the output: every wiki-page link resolves to a generated page, every `#anchor`
-     (in-page or cross-page) matches a heading under GitHub's slug rules, no link target is empty,
+   - validates the output: every wiki-page link, inline or reference-style, resolves to a
+     generated page, every `#anchor` (in-page or cross-page) matches a heading under GitHub's slug
+     rules exactly (closing `#`s dropped, no case folding), no link target is empty,
      and no two pages share a name, compared without case. `-validate DIR` runs only this check on an existing directory.
 
-   `-ref` sets the ref used in links and banners; the default is the exact tag at HEAD, else the
+   `-out` must not already hold `.md` files, so stale pages cannot be validated or published
+   as current. `-ref` sets the ref used in links and banners; the default is the exact tag at HEAD, else the
    short commit. Generated pages say they are generated and that wiki edits are overwritten.
 
 The mirror list holds only docs that describe shipped behavior and changed since October 2026:
@@ -140,8 +148,9 @@ parser, so a parser bug cannot agree with itself.
   - a non-hidden local flag is missing under its command's heading;
   - a global flag is missing from the global section or listed more than once;
   - on Linux, the platform note does not name `cmd/axis/model_apply_linux.go`.
-- `TestWikiCLIReferenceDeterministic` renders under two different `AXIS_HOME` values and fails
-  unless the pages are identical and contain neither directory.
+- `TestWikiCLIReferenceDeterministic` renders under two different `AXIS_HOME` values and once
+  with `AXIS_HOME` empty and a different `HOME`, and fails unless the pages are identical and
+  contain none of those directories.
 - `hack/gen-wiki-tests.sh` generates into a temp directory and fails unless:
   - every exit-code constant in `exit.go` has a row;
   - the MCP page lists as many tools, and as many read-only tools, as `internal/mcp` registers;
@@ -149,14 +158,16 @@ parser, so a parser bug cannot agree with itself.
     pprof routes as always requiring a token and `--pprof` only, marks the agent card and health
     routes as open, and the a2a send route as bearer;
   - every yaml key in `internal/config` (except `-`) appears on the config page, all four file
-    sections exist, and each file's unknown-keys note matches whether its loader calls
-    `KnownFields(true)`;
+    sections exist, and each file's unknown-keys note matches whether its loader function's body
+    (read with `sed`, not the parser) calls `KnownFields(true)`;
   - the visible part of the CLI page has no `axis chat` or `axis llm` heading and has `axis agent`;
   - every rewritten `blob`/`tree`/`raw` path exists in the repo, no relative `.md` link remains,
     and the mirrored `docs/current-state.md` links to other mirrored docs as `Page#fragment`;
   - held docs produce no page, and every page except Home, sidebar and footer carries a banner.
-  It then requires `-validate` to pass on the untouched output and to fail on a link to a missing
-  page, a link to a missing anchor and an empty link.
+  It then requires `-validate` to pass on the untouched output and on a link to a closed ATX
+  heading, and to fail on a link to a missing page, a link to a missing anchor, an empty link, a
+  reference-style link to a missing page and two pages differing only in case; and generation
+  into a directory that already holds pages to be refused.
 
 ## Review
 

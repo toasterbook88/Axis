@@ -14,7 +14,6 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -121,6 +120,11 @@ func main() {
 	if *ref == "" {
 		*ref = defaultRef()
 	}
+	// Refuse a directory that already holds pages: stale pages, such as one
+	// for a doc that is now held, would be validated and published as current.
+	if old, _ := filepath.Glob(filepath.Join(*out, "*.md")); len(old) > 0 {
+		fail([]string{fmt.Sprintf("-out %s already holds %d .md files; write into an empty directory", *out, len(old))})
+	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fail([]string{err.Error()})
 	}
@@ -183,7 +187,17 @@ func generate(out, ref string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	cmd.Env = append(os.Environ(), "AXIS_WIKI_CLI_OUT="+abs, "HOME="+home, "AXIS_HOME=")
+	// Keep the Go caches, as hack/hermetic-go-test.sh does, so the run works
+	// offline and does not rebuild cold under the throwaway HOME.
+	env := append(os.Environ(), "AXIS_WIKI_CLI_OUT="+abs, "AXIS_HOME=")
+	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH"} {
+		v, err := exec.Command("go", "env", k).Output()
+		if err != nil {
+			return fmt.Errorf("go env %s: %w", k, err)
+		}
+		env = append(env, k+"="+strings.TrimSpace(string(v)))
+	}
+	cmd.Env = append(env, "HOME="+home)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("TestWikiCLIReference: %v\n%s", err, b)
 	}
@@ -402,16 +416,21 @@ func validateDir(dir string) []string {
 	}
 	pages := map[string]bool{}
 	anchors := map[string]map[string]bool{}
+	var problems []string
+	lower := map[string]string{}
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".md") {
 			n := strings.TrimSuffix(e.Name(), ".md")
+			if prev, ok := lower[strings.ToLower(n)]; ok {
+				problems = append(problems, fmt.Sprintf("pages %s and %s differ only in case", prev, n))
+			}
+			lower[strings.ToLower(n)] = n
 			pages[n] = true
 			if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
 				anchors[n] = headingAnchors(string(b))
 			}
 		}
 	}
-	var problems []string
 	for _, need := range []string{"Home", "_Sidebar", "_Footer"} {
 		if !pages[need] {
 			problems = append(problems, "missing "+need+".md")
@@ -437,14 +456,18 @@ func validateDir(dir string) []string {
 			if inFence {
 				continue
 			}
-			for _, m := range anyLink.FindAllStringSubmatch(l, -1) {
+			targets := anyLink.FindAllStringSubmatch(l, -1)
+			if m := refLink.FindStringSubmatch(l); m != nil {
+				targets = append(targets, []string{m[0], m[2]})
+			}
+			for _, m := range targets {
 				t := m[1]
 				where := fmt.Sprintf("%s.md:%d", n, i+1)
 				switch {
 				case t == "":
 					problems = append(problems, where+": empty link target")
 				case strings.HasPrefix(t, "#"):
-					if !anchors[n][strings.ToLower(t[1:])] {
+					if !anchors[n][t[1:]] {
 						problems = append(problems, fmt.Sprintf("%s: in-page link %q has no matching heading", where, t))
 					}
 				case strings.Contains(t, "://"), strings.HasPrefix(t, "mailto:"):
@@ -452,7 +475,7 @@ func validateDir(dir string) []string {
 					target, anchor, hasAnchor := strings.Cut(t, "#")
 					if !pages[target] {
 						problems = append(problems, fmt.Sprintf("%s: link to %q, which is not a wiki page", where, t))
-					} else if hasAnchor && !anchors[target][strings.ToLower(anchor)] {
+					} else if hasAnchor && !anchors[target][anchor] {
 						problems = append(problems, fmt.Sprintf("%s: link to %q, which has no heading #%s", where, t, anchor))
 					}
 				}
@@ -461,6 +484,8 @@ func validateDir(dir string) []string {
 	}
 	return problems
 }
+
+var closingHashes = regexp.MustCompile(`\s+#+\s*$`)
 
 var nonSlug = regexp.MustCompile(`[^\p{L}\p{N}_\- ]`)
 
@@ -479,6 +504,7 @@ func headingAnchors(body string) map[string]bool {
 			continue
 		}
 		h := strings.TrimSpace(strings.TrimLeft(l, "#"))
+		h = strings.TrimSpace(closingHashes.ReplaceAllString(h, ""))
 		slug := strings.ReplaceAll(nonSlug.ReplaceAllString(strings.ToLower(h), ""), " ", "-")
 		if n := seen[slug]; n > 0 {
 			out[fmt.Sprintf("%s-%d", slug, n)] = true
@@ -573,11 +599,13 @@ type structIndex map[string]*ast.StructType
 
 // configFiles are the operator YAML files under the AXIS home, each with the
 // package and root type that decode it.
-var configFiles = []struct{ file, dir, root, example string }{
-	{"nodes.yaml", "internal/config", "Config", "nodes.example.yaml"},
-	{"ai.yaml", "internal/config", "AIConfig", "ai.example.yaml"},
-	{"terminals.yaml", "internal/terminals", "HostPolicy", ""},
-	{"capabilities.yaml", "internal/capability", "policyFile", ""},
+// loader is the function that decodes the file; the unknown-keys note
+// follows whether its own body calls KnownFields(true).
+var configFiles = []struct{ file, dir, root, loader, example string }{
+	{"nodes.yaml", "internal/config", "Config", "decodeStrict", "nodes.example.yaml"},
+	{"ai.yaml", "internal/config", "AIConfig", "decodeStrictAI", "ai.example.yaml"},
+	{"terminals.yaml", "internal/terminals", "HostPolicy", "ParseHostPolicy", ""},
+	{"capabilities.yaml", "internal/capability", "policyFile", "LoadPolicies", ""},
 }
 
 func configPage(ref string) (string, error) {
@@ -585,7 +613,7 @@ func configPage(ref string) (string, error) {
 	b.WriteString("# Configuration reference\n\n")
 	b.WriteString("Keys come from the `yaml` tags of the types that decode each file under the AXIS home (`~/.axis`, or `$AXIS_HOME`).\n\n")
 	for _, cf := range configFiles {
-		files, _, names, err := parseDir(cf.dir)
+		files, _, _, err := parseDir(cf.dir)
 		if err != nil {
 			return "", err
 		}
@@ -603,11 +631,30 @@ func configPage(ref string) (string, error) {
 		if structs[cf.root] == nil {
 			return "", fmt.Errorf("%s: type %s not found", cf.dir, cf.root)
 		}
-		strict := false
-		for _, n := range names {
-			if src, err := os.ReadFile(n); err == nil && bytes.Contains(src, []byte("KnownFields(true)")) {
-				strict = true
+		strict, found := false, false
+		for _, f := range files {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Recv != nil || fd.Name.Name != cf.loader || fd.Body == nil {
+					continue
+				}
+				found = true
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || len(call.Args) != 1 {
+						return true
+					}
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "KnownFields" {
+						if id, ok := call.Args[0].(*ast.Ident); ok && id.Name == "true" {
+							strict = true
+						}
+					}
+					return true
+				})
 			}
+		}
+		if !found {
+			return "", fmt.Errorf("%s: loader %s for %s not found; update configFiles", cf.dir, cf.loader, cf.file)
 		}
 		fmt.Fprintf(&b, "## `~/.axis/%s`\n\n", cf.file)
 		if strict {
@@ -767,6 +814,16 @@ const (
 
 // conditionalRegistrars name functions in internal/api whose routes exist only
 // under a flag. The generator fails if one disappears, so the note cannot go stale.
+// openRoutes are the only routes allowed to carry no auth wrapper. Any other
+// route that comes out unwrapped fails generation, so a refactor that hides
+// the wrapper (a variable, a helper) cannot publish an authenticated route as
+// open.
+var openRoutes = map[string]bool{
+	"/health":                      true,
+	"/healthz":                     true,
+	"/.well-known/agent-card.json": true,
+}
+
 var conditionalRegistrars = map[string]string{
 	"registerPprofRoutesSource": "only with `axis serve --pprof`",
 }
@@ -890,6 +947,14 @@ func routesPage(ref string) (string, error) {
 	}
 	if len(routes) == 0 {
 		return "", fmt.Errorf("internal/api: no HandleFunc routes found")
+	}
+	for _, r := range routes {
+		if r.auth == authNone && !openRoutes[r.pattern] {
+			return "", fmt.Errorf("route %s: cannot classify its auth (no withAuthSource or withRequiredAuthSource in the call); wrap it inline or add it to openRoutes", r.pattern)
+		}
+		if r.auth != authNone && openRoutes[r.pattern] {
+			return "", fmt.Errorf("route %s is listed in openRoutes but is wrapped; remove it from openRoutes", r.pattern)
+		}
 	}
 	sort.SliceStable(routes, func(i, j int) bool { return routes[i].pattern < routes[j].pattern })
 	var b strings.Builder

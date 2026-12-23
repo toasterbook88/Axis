@@ -50,7 +50,7 @@ func TestWikiCLIReference(t *testing.T) {
 			}
 			// Every non-hidden local flag is listed under the command's own heading.
 			body := sections[s.CommandPath()]
-			s.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+			s.LocalFlags().VisitAll(func(f *pflag.Flag) {
 				if !f.Hidden && !strings.Contains(body, "`--"+f.Name+"`") && !strings.Contains(body, ", --"+f.Name+"`") {
 					t.Errorf("%s: flag --%s missing under its heading", s.CommandPath(), f.Name)
 				}
@@ -115,7 +115,14 @@ func TestWikiCLIReferenceDeterministic(t *testing.T) {
 	if a != b {
 		t.Fatal("CLI page differs between two AXIS_HOME values")
 	}
-	for _, d := range []string{dirA, dirB, filepath.Dir(dirA)} {
+	// With AXIS_HOME unset the AXIS home follows HOME; the page must not change.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(persist.AxisHomeEnv, "")
+	if c := renderWikiCLI(newRootCmd()); c != a {
+		t.Fatal("CLI page differs when the AXIS home comes from HOME")
+	}
+	for _, d := range []string{dirA, dirB, filepath.Dir(dirA), home} {
 		if strings.Contains(a, d) {
 			t.Fatalf("CLI page contains the temp path %q", d)
 		}
@@ -220,7 +227,7 @@ func writeWikiCommand(b *strings.Builder, c *cobra.Command, includeHidden bool) 
 	if ex := strings.TrimRight(c.Example, " \n"); ex != "" {
 		b.WriteString("Examples:\n\n```text\n" + ex + "\n```\n\n")
 	}
-	writeWikiFlags(b, c.LocalNonPersistentFlags())
+	writeWikiFlags(b, c.LocalFlags())
 
 	var subs []string
 	for _, s := range c.Commands() {
