@@ -129,6 +129,9 @@ jobs:
       - name: Doc facts guardrails
         run: ./hack/verify-doc-facts.sh
 
+      - name: Wiki generator regression tests
+        run: ./hack/gen-wiki-tests.sh
+
       - name: Claude workflow security guardrails
         run: python3 hack/claude-workflow-tests.py
 

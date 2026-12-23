@@ -7,13 +7,13 @@ import (
 
 // Exit codes for the AXIS CLI
 const (
-	ExitOK                  = 0
-	ExitErrGeneric          = 1
-	ExitErrConfigLoad       = 2
-	ExitErrNoNodesFit       = 3
-	ExitErrCommandFail      = 4
-	ExitErrContextWrite     = 5
-	ExitErrIO               = 6
+	ExitOK                  = 0 // success
+	ExitErrGeneric          = 1 // an error with no more specific code
+	ExitErrConfigLoad       = 2 // configuration could not be loaded or is invalid
+	ExitErrNoNodesFit       = 3 // no node fits the request (placement, task, model)
+	ExitErrCommandFail      = 4 // a command, agent run or check failed
+	ExitErrContextWrite     = 5 // reserved for context-write failures; no command returns it today
+	ExitErrIO               = 6 // reading input or writing output failed
 	ExitErrModelUnlisted    = 7 // axis ai route: model not listed on healthy backends
 	ExitErrAgentTurnCeiling = 8 // axis agent one-shot (-p or positional): stopped at --max-turns without a final answer
 	ExitErrAgentNeedsInput  = 9 // axis agent -p: a step needed an approval a piped run cannot give
