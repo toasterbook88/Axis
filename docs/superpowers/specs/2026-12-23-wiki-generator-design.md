@@ -170,7 +170,7 @@ Verdict: revise
 
 1. [major] CLI flag defaults carry the runner's HOME, so output is not deterministic and can leak a path. Fixed in ef3183a.
 2. [major] HTTP extraction misses the a2a routes and misstates auth. Fixed in ef3183a.
-3. [major] Tests do not fail when the config page, CLI flags or link rewriting break. Fixed in ef3183a.
+3. [major] Tests do not fail when the config page, CLI flags or link rewriting break. Fixed in ef3183a and 790800b.
 4. [minor] CLI page depends on GOOS and does not say so. Fixed in ef3183a.
 5. [minor] New gate missing from hack/ci-preflight.sh. Fixed in ef3183a.
 6. [minor] Escaping of Markdown-hostile command text unspecified. Fixed in ef3183a.
@@ -183,3 +183,22 @@ Questions:
 - How does gen-wiki.go run the test? verified: the design now fixes the invocation with a temp HOME and AXIS_HOME and -count=1 (ef3183a).
 - Are page-name collisions rejected? verified: validation now fails on duplicate page names (ef3183a).
 - Does a tag checkout fetch tags so -ref pins to the tag? open: belongs to the later publish PR, recorded under Non-goals.
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: Anthropic Claude
+Base: 31236366a3e459584f64822a146e7e2d567f7504
+Head: 7d8031a9275253a4ce0db6124b1c2a8d0f073459
+Date: 2026-12-23
+Verdict: approve-with-changes
+
+1. [major] Tests do not fail when flags, nested hidden commands, the platform note or the unknown-keys note break. Fixed in 5fea687 and 790800b.
+2. [minor] -validate has only negative tests. Fixed in 5fea687 and 790800b.
+3. [minor] Comment-sourced pages are mostly blank and cannot state required keys. Fixed in 790800b for exit codes; declined for field comments and required keys: backfilling 58 field comments is a separate docs change, recorded under Non-goals in 5fea687, and each config section links its commented example file, as gen-wiki-tests.sh run at 790800b shows.
+4. [minor] Research and non-goal text claim coverage the design does not provide. Fixed in 5fea687.
+
+Questions:
+- Is the visible-section check a heading check? verified: TestWikiCLIReference and gen-wiki-tests.sh match "### `axis chat`" headings, stated in 5fea687.
+- Does the edit link target main? verified: the banner links edit/main, stated in 5fea687.
+- Are case-only page-name collisions rejected? verified: generation compares names without case (790800b).
+- Are expected counts computed independently of the parser? verified: gen-wiki-tests.sh greps the source, stated in 5fea687.
