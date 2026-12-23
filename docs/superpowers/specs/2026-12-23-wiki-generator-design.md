@@ -137,3 +137,27 @@ CI and local: `hack/gen-wiki-tests.sh` runs as a step in `ci.yml` and in `hack/c
   requires `-validate` to fail on each.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: Anthropic Claude
+Base: 31236366a3e459584f64822a146e7e2d567f7504
+Head: 2f22164ff0e2edb6285d91200dcc6dc2e0d324df
+Date: 2026-12-23
+Verdict: revise
+
+1. [major] CLI flag defaults carry the runner's HOME, so output is not deterministic and can leak a path. Fixed in ef3183a.
+2. [major] HTTP extraction misses the a2a routes and misstates auth. Fixed in ef3183a.
+3. [major] Tests do not fail when the config page, CLI flags or link rewriting break. Fixed in ef3183a.
+4. [minor] CLI page depends on GOOS and does not say so. Fixed in ef3183a.
+5. [minor] New gate missing from hack/ci-preflight.sh. Fixed in ef3183a.
+6. [minor] Escaping of Markdown-hostile command text unspecified. Fixed in ef3183a.
+7. [minor] Hidden axis mcp reduced to a one-liner. Fixed in ef3183a.
+8. [minor] Config page covers 2 of 4 operator YAML files. Fixed in ef3183a.
+9. [minor] cobra/doc alternative misstated. Fixed in ef3183a.
+
+Questions:
+- Should the HTTP page cover the /mcp endpoint of axis mcp serve? verified: it is a separate server; listed as a non-goal in ef3183a and covered on the MCP and CLI pages.
+- How does gen-wiki.go run the test? verified: the design now fixes the invocation with a temp HOME and AXIS_HOME and -count=1 (ef3183a).
+- Are page-name collisions rejected? verified: validation now fails on duplicate page names (ef3183a).
+- Does a tag checkout fetch tags so -ref pins to the tag? open: belongs to the later publish PR, recorded under Non-goals.
