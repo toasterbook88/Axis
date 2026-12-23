@@ -8,7 +8,7 @@ The GitHub wiki (`toasterbook88/axis.wiki`, master `c40a57b`, last edited 2026-0
 one-time DeepWiki export that nobody keeps in sync. It is 521 commits behind main. It documents
 `axis chat` and `axis llm` as live commands, though `cmd/axis/chat.go` and `cmd/axis/llm.go` say
 they were removed in v0.15. It lists 5 MCP tools where `internal/mcp` registers 27, and exit codes
-0 to 6 where `cmd/axis/exit.go` defines 0 to 9. 1,070 of its citations have an empty href and 556
+0 to 6 where `cmd/axis/exit.go` defines 0 to 9. 1,070 of its citations have an empty href and over 550
 repo-relative links point at pages that do not exist. A hand fix would drift again, because nothing
 checks the wiki against code.
 
@@ -18,11 +18,14 @@ The repo already treats code as the source of truth for docs (`docs/README.md`, 
 ## Non-goals
 
 - No push to the wiki in this change. Publishing (a release job, or a manual run) is a later PR
-  and needs the maintainer's approval for each push.
+  and needs the maintainer's approval for each push. That PR also decides how a tag checkout gets
+  its tags so `-ref` resolves to the tag.
 - No new `axis` command, flag, config key, route, MCP tool or output schema. The CLI page is
   rendered from the existing cobra tree inside a test, so the binary does not change.
 - No rewrite of repo docs. Pages that are mirrored are copied as they stand.
 - No GitHub Pages site. The same output could feed one later.
+- The HTTP page covers `axis serve` only. The `/mcp` endpoint of `axis mcp serve --transport http`
+  is a separate server and is described on the MCP and CLI pages.
 - The old DeepWiki pages are not handled here; the publish step decides whether they are archived.
 
 ## Design
@@ -30,51 +33,67 @@ The repo already treats code as the source of truth for docs (`docs/README.md`, 
 Two pieces, both run from the module root.
 
 1. `cmd/axis/wiki_cli_test.go`, `TestWikiCLIReference`. It walks `newRootCmd()` and renders one
-   Markdown page: every visible command path in order with its `Use`, `Short`, `Long`, aliases,
-   local flags and examples; global flags once; and a section listing hidden and deprecated
-   commands with their one-line descriptions. Output is deterministic (cobra's order, no time
-   stamps). When `AXIS_WIKI_CLI_OUT` is set the test writes the page there; otherwise it only
-   renders it and checks the page is non-empty and names every visible top-level command. So it
-   runs as an ordinary test in CI.
+   Markdown page: every visible command path in cobra's order with its `Short`, `Use` line,
+   aliases, `Long`, examples and local flags; global flags once; then a "Hidden and removed
+   commands" section that renders hidden commands in full (`axis mcp serve` is hidden but live).
+   - Escaping: `Use` lines, `Long` and examples go in fenced blocks; text outside code has `<`
+     escaped and table cells escape `|`, so placeholders such as `<file>` survive.
+   - Determinism: a flag default under the AXIS home (`persist.AxisDir()`) is shown as
+     `~/.axis/...`, so the page carries neither the runner's home nor a temp path.
+   - Platform: the page states the GOOS/GOARCH it was rendered on and lists the `cmd/axis` files
+     that register commands only on some platforms (file suffix or `//go:build` line), so a
+     Linux-only command such as `axis model apply` is marked.
+   When `AXIS_WIKI_CLI_OUT` is set the test writes the page there; otherwise it only renders and
+   checks it, so it runs as an ordinary test in CI.
 
 2. `hack/gen-wiki.go` (`//go:build ignore`, run with `go run hack/gen-wiki.go -out DIR`). It:
-   - runs the test above to write `CLI-Reference.md`;
-   - parses source with `go/parser` (no reflection, no build of the daemon) to write
-     `Exit-Codes.md` (constants and line comments in `cmd/axis/exit.go`),
-     `Configuration-Reference.md` (yaml-tagged fields of `config.Config` and `config.AIConfig`,
-     expanding nested struct types, with the field's doc or line comment),
-     `HTTP-API.md` (literal patterns passed to `mux.HandleFunc` in `internal/api`, marking routes
-     wrapped in `withRequiredAuthSource`) and `MCP-Tools.md` (`mcpproto.NewTool` names and
-     descriptions in `internal/mcp`, marking read-only tools by `WithReadOnlyHintAnnotation(true)`);
+   - runs the test above as `go test ./cmd/axis -run '^TestWikiCLIReference$' -count=1` with
+     `HOME` and `AXIS_HOME` pointed at a fresh temp directory, like `hack/hermetic-go-test.sh`;
+   - parses source with `go/parser` (no reflection) to write:
+     - `Exit-Codes.md`: constants and line comments in `cmd/axis/exit.go`;
+     - `Configuration-Reference.md`: yaml-tagged fields, nested types expanded, `yaml:"-"`
+       skipped, with doc or line comments, for `~/.axis/nodes.yaml` (`config.Config`), `ai.yaml`
+       (`config.AIConfig`), `terminals.yaml` (`terminals.HostPolicy`) and `capabilities.yaml`
+       (the `capability` policy file), each noting whether unknown keys are rejected;
+     - `HTTP-API.md`: literal `HandleFunc` patterns in `internal/api` plus those in the
+       `internal/a2a` functions that `internal/api` calls (`ServeTasks`, `ServeCard`). Auth is
+       one of: none; bearer token (`withAuthSource`, open only on a Unix socket with no token
+       configured); bearer token always (`withRequiredAuthSource`). For a2a routes the class
+       comes from the wrapper `internal/api` passes in. Routes registered by
+       `registerPprofRoutesSource` are marked "only with `axis serve --pprof`"; the generator
+       fails if that function disappears;
+     - `MCP-Tools.md`: `NewTool` names and descriptions in `internal/mcp`, marking read-only
+       tools by `WithReadOnlyHintAnnotation(true)`;
    - mirrors a fixed, reviewed list of repo docs, each to a named wiki page, with a banner naming
      the source path and the ref, and an "edit in the repo" link. Relative links to another
-     mirrored doc become wiki page links; other relative links become
+     mirrored doc become wiki page links (fragment kept); other relative links become
      `https://github.com/toasterbook88/axis/blob/<ref>/<path>` (`tree` for directories, `raw` for
-     images); absolute URLs and in-page anchors are kept;
+     images); absolute URLs and in-page anchors are kept. A relative link to a path that does not
+     exist, or one that leaves the repo, fails generation. Fenced code is not rewritten;
    - writes `Home.md`, `_Sidebar.md` and `_Footer.md`, grouping pages by Diátaxis type: Getting
      started, How-to guides, Reference, Explanation;
-   - validates the output: every wiki-page link resolves to a generated page, no link has an empty
-     target, every mirrored source exists. `-validate DIR` runs only this check on an existing
-     directory.
+   - validates the output: every wiki-page link resolves to a generated page, every `#anchor`
+     (in-page or cross-page) matches a heading under GitHub's slug rules, no link target is empty,
+     and no two pages share a name. `-validate DIR` runs only this check on an existing directory.
 
    `-ref` sets the ref used in links and banners; the default is the exact tag at HEAD, else the
    short commit. Generated pages say they are generated and that wiki edits are overwritten.
 
 The mirror list holds only docs that describe shipped behavior and changed since October 2026:
 the operator quickstart, troubleshooting, machine output, daemon service, reservations,
-architecture, lifecycle, doctrine, current state, and the runbooks. Plans, research, the white
-paper, audits and the worklog stay in the repo.
+architecture, lifecycle, doctrine, current state, and the 14 runbooks. Plans, research, the
+white paper, audits and the worklog stay in the repo.
 
-CI: one step in `ci.yml` runs `hack/gen-wiki-tests.sh`, which generates into a temporary directory
-and checks the result against code, then shows that `-validate` fails on a broken link.
+CI and local: `hack/gen-wiki-tests.sh` runs as a step in `ci.yml` and in `hack/ci-preflight.sh`.
 
 ## Alternatives
 
 - Hand-fix the 43 pages: repeats July's state within weeks and copies repo docs by hand.
 - Retire the wiki to one Home page that links `docs/`: cheapest and fully single-source, but loses
   a browsable CLI and config reference. It stays the fallback.
-- `spf13/cobra/doc`: renders one file per command and pulls `go-md2man` into `go.sum` for the man
-  page half. One page with anchors suits a wiki sidebar better and adds no dependency.
+- `spf13/cobra/doc`: `GenMarkdown` can write one stream, but the package adds go-md2man and
+  blackfriday module hashes to `go.sum`, and its output (SEE ALSO blocks, an auto-generated
+  footer) needs post-processing anyway. It would also print the runner's home directory in flag defaults.
 - A hidden `axis docs` command: would change the binary and is a feature under §8 for no user
   gain.
 - Walk `axis <cmd> --help` output: depends on the help template, which is customised.
@@ -98,12 +117,23 @@ and checks the result against code, then shows that `-validate` fails on a broke
 
 ## Tests
 
-- `TestWikiCLIReference` fails if a visible top-level command is missing from the page or a
-  hidden command appears in the visible section.
-- `hack/gen-wiki-tests.sh` generates into a temp directory and fails unless: every exit-code
-  constant in `exit.go` appears in `Exit-Codes.md`; the MCP page lists as many tools as there are
-  `s.AddTool(` calls; the HTTP page lists every `mux.HandleFunc` pattern; `axis chat` does not
-  appear as a visible command; validation passes. It then appends a link to a missing page and
-  requires `-validate` to fail.
+- `TestWikiCLIReference` fails if a visible top-level command is missing from the visible
+  section, or a hidden one appears there or is missing from the hidden section.
+- `TestWikiCLIReferenceDeterministic` renders under two different `AXIS_HOME` values and fails
+  unless the pages are identical and contain neither directory.
+- `hack/gen-wiki-tests.sh` generates into a temp directory and fails unless:
+  - every exit-code constant in `exit.go` has a row;
+  - the MCP page lists as many tools, and as many read-only tools, as `internal/mcp` registers;
+  - the HTTP page lists every `HandleFunc` pattern in `internal/api` and `internal/a2a`, marks the
+    pprof routes as always requiring a token and `--pprof` only, and marks the agent card as open;
+  - every yaml key in `internal/config` (except `-`) appears on the config page, and the
+    terminals and capabilities sections exist;
+  - the visible part of the CLI page (before the hidden heading) has no `axis chat` or `axis llm`
+    section and has `axis agent`;
+  - every rewritten `blob`/`tree`/`raw` path exists in the repo, and the mirrored
+    `docs/current-state.md` links to other mirrored docs as `Page#fragment`;
+  - every page except Home, sidebar and footer carries a source banner.
+  It then appends a link to a missing page, a link to a missing anchor and an empty link, and
+  requires `-validate` to fail on each.
 
 ## Review
