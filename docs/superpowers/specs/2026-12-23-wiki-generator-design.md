@@ -213,3 +213,38 @@ Questions:
 - Does the edit link target main? verified: the banner links edit/main, stated in 5fea687.
 - Are case-only page-name collisions rejected? verified: generation compares names without case (790800b).
 - Are expected counts computed independently of the parser? verified: gen-wiki-tests.sh greps the source, stated in 5fea687.
+
+Kind: diff
+Reviewer: fresh-context subagent A
+Model: Anthropic Claude
+Base: 31236366a3e459584f64822a146e7e2d567f7504
+Head: 0970d2dfcb14ad1504705c3b0a52e7f7308619b9
+Date: 2026-12-23
+Verdict: approve-with-changes
+
+1. [major] CLI page drops persistent flags defined on subcommands, and the test cannot see it. Fixed in d8063ee.
+2. [minor] Unknown-keys note is per package, not per loader, and the gate shares the heuristic. Fixed in d8063ee.
+3. [minor] Route auth defaults to none when the handler is not an inline wrapper call. Fixed in d8063ee.
+4. [minor] -validate misses reference-style links and mis-slugs closed ATX headings. Fixed in d8063ee.
+
+Questions:
+- Does the GitHub wiki slug anchors like github.com Markdown, and does it fold case? open: needs a push to a wiki, which waits for the maintainer; the validator now matches exactly, the stricter choice (d8063ee).
+- Does generating into a non-empty -out leave stale pages? verified: generation now refuses a directory that already holds .md files (d8063ee).
+- Is a second diff review planned? verified: diff review B is recorded below.
+
+Kind: diff
+Reviewer: fresh-context subagent B
+Model: Anthropic Claude
+Base: 31236366a3e459584f64822a146e7e2d567f7504
+Head: 0970d2dfcb14ad1504705c3b0a52e7f7308619b9
+Date: 2026-12-23
+Verdict: approve-with-changes
+
+1. [major] Inner go test runs under a throwaway HOME and loses the Go module and build caches. Fixed in d8063ee.
+2. [minor] Unknown-keys note is decided per package, so the test cannot fail for nodes.yaml or ai.yaml. Fixed in d8063ee.
+3. [minor] -validate skips case-only collisions and reference-style links. Fixed in d8063ee.
+
+Questions:
+- Could a flag default built from os.UserHomeDir outside the AXIS home leak HOME? verified: TestWikiCLIReferenceDeterministic now renders with a different HOME too (d8063ee).
+- Does -out into a non-empty directory keep stale pages? verified: generation refuses it (d8063ee).
+- Do GitHub wiki anchors match without regard to case? open: needs a push to a wiki; the validator now matches exactly (d8063ee).
