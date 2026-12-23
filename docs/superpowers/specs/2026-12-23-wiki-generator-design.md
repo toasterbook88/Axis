@@ -25,7 +25,11 @@ The repo already treats code as the source of truth for docs (`docs/README.md`, 
 - No rewrite of repo docs. Pages that are mirrored are copied as they stand.
 - No GitHub Pages site. The same output could feed one later.
 - The HTTP page covers `axis serve` only. The `/mcp` endpoint of `axis mcp serve --transport http`
-  is a separate server and is described on the MCP and CLI pages.
+  is a separate server; it is covered by the `axis mcp serve` flags on the CLI page.
+- Reference pages show only what code states. Config keys without a doc comment get an empty
+  description, and required keys (checked by `Validate`, not tags) are not marked; each section
+  links the repo's commented example file instead. Backfilling field comments is a later docs PR.
+  The exit constants get line comments in this PR, because seven of ten had none.
 - The old DeepWiki pages are not handled here; the publish step decides whether they are archived.
 
 ## Design
@@ -35,7 +39,9 @@ Two pieces, both run from the module root.
 1. `cmd/axis/wiki_cli_test.go`, `TestWikiCLIReference`. It walks `newRootCmd()` and renders one
    Markdown page: every visible command path in cobra's order with its `Short`, `Use` line,
    aliases, `Long`, examples and local flags; global flags once; then a "Hidden and removed
-   commands" section that renders hidden commands in full (`axis mcp serve` is hidden but live).
+   commands" section that renders in full every hidden or deprecated command whose ancestors are
+   visible, with all its descendants (`axis mcp serve` is live under the hidden `axis mcp`;
+   `axis model managed-serve` is hidden under a visible parent).
    - Escaping: `Use` lines, `Long` and examples go in fenced blocks; text outside code has `<`
      escaped and table cells escape `|`, so placeholders such as `<file>` survive.
    - Determinism: a flag default under the AXIS home (`persist.AxisDir()`) is shown as
@@ -65,7 +71,8 @@ Two pieces, both run from the module root.
      - `MCP-Tools.md`: `NewTool` names and descriptions in `internal/mcp`, marking read-only
        tools by `WithReadOnlyHintAnnotation(true)`;
    - mirrors a fixed, reviewed list of repo docs, each to a named wiki page, with a banner naming
-     the source path and the ref, and an "edit in the repo" link. Relative links to another
+     the source path and the ref, and an "edit in the repo" link to the file on `main` (GitHub
+     cannot edit at a tag). Relative links to another
      mirrored doc become wiki page links (fragment kept); other relative links become
      `https://github.com/toasterbook88/axis/blob/<ref>/<path>` (`tree` for directories, `raw` for
      images); absolute URLs and in-page anchors are kept. A relative link to a path that does not
@@ -74,7 +81,7 @@ Two pieces, both run from the module root.
      started, How-to guides, Reference, Explanation;
    - validates the output: every wiki-page link resolves to a generated page, every `#anchor`
      (in-page or cross-page) matches a heading under GitHub's slug rules, no link target is empty,
-     and no two pages share a name. `-validate DIR` runs only this check on an existing directory.
+     and no two pages share a name, compared without case. `-validate DIR` runs only this check on an existing directory.
 
    `-ref` sets the ref used in links and banners; the default is the exact tag at HEAD, else the
    short commit. Generated pages say they are generated and that wiki edits are overwritten.
@@ -82,7 +89,10 @@ Two pieces, both run from the module root.
 The mirror list holds only docs that describe shipped behavior and changed since October 2026:
 the operator quickstart, troubleshooting, machine output, daemon service, reservations,
 architecture, lifecycle, doctrine, current state, and the 14 runbooks. Plans, research, the
-white paper, audits and the worklog stay in the repo.
+white paper, audits and the worklog stay in the repo. An entry can carry a `hold` reason, which
+leaves it out entirely (no page, no link). The quickstart and troubleshooting pages are held:
+a review on 2026-12-23 found steps in both that fail on v0.36.0, and their fixes are a separate
+docs change. Deleting the `hold` field publishes the page.
 
 CI and local: `hack/gen-wiki-tests.sh` runs as a step in `ci.yml` and in `hack/ci-preflight.sh`.
 
@@ -110,31 +120,43 @@ CI and local: `hack/gen-wiki-tests.sh` runs as a step in `ci.yml` and in `hack/c
   the code, go through review and CI, and are published by automation.
 - Prior art, the Go team's vscode-go: [`.github/workflows/wiki.yml`](https://go.googlesource.com/vscode-go/+/refs/heads/master/.github/workflows/wiki.yml)
   regenerates `docs/` and copies it over the wiki on push, one way, with the default token and
-  `contents: write`. Its `docs/info.txt` calls `docs/` "the source of the ... wiki". This design
+  `contents: write`. At commit 866878e its
+  [`docs/info.txt`](https://go.googlesource.com/vscode-go/+/866878e3ea9ad05e567edb6ee639adb8859d5465/docs/info.txt)
+  read "This directory contains the source of the github.com/golang/vscode-go/wiki." This design
   follows the same direction and leaves the push to a later PR.
 - Optimization: none applies. Generation is a few hundred milliseconds of parsing plus one
   `go test` run; it runs in CI only.
 
 ## Tests
 
-- `TestWikiCLIReference` fails if a visible top-level command is missing from the visible
-  section, or a hidden one appears there or is missing from the hidden section.
+Expected values in the shell checks come from `grep` over the source, not from the generator's
+parser, so a parser bug cannot agree with itself.
+
+- `TestWikiCLIReference` walks the whole tree and fails if:
+  - a visible command at any depth lacks a heading in the visible section;
+  - a hidden or deprecated command, or any descendant of one, has a heading in the visible
+    section or lacks one in the hidden section (headings, not substrings: the root `Long` mentions
+    `axis chat`);
+  - a non-hidden local flag is missing under its command's heading;
+  - a global flag is missing from the global section or listed more than once;
+  - on Linux, the platform note does not name `cmd/axis/model_apply_linux.go`.
 - `TestWikiCLIReferenceDeterministic` renders under two different `AXIS_HOME` values and fails
   unless the pages are identical and contain neither directory.
 - `hack/gen-wiki-tests.sh` generates into a temp directory and fails unless:
   - every exit-code constant in `exit.go` has a row;
   - the MCP page lists as many tools, and as many read-only tools, as `internal/mcp` registers;
   - the HTTP page lists every `HandleFunc` pattern in `internal/api` and `internal/a2a`, marks the
-    pprof routes as always requiring a token and `--pprof` only, and marks the agent card as open;
-  - every yaml key in `internal/config` (except `-`) appears on the config page, and the
-    terminals and capabilities sections exist;
-  - the visible part of the CLI page (before the hidden heading) has no `axis chat` or `axis llm`
-    section and has `axis agent`;
-  - every rewritten `blob`/`tree`/`raw` path exists in the repo, and the mirrored
-    `docs/current-state.md` links to other mirrored docs as `Page#fragment`;
-  - every page except Home, sidebar and footer carries a source banner.
-  It then appends a link to a missing page, a link to a missing anchor and an empty link, and
-  requires `-validate` to fail on each.
+    pprof routes as always requiring a token and `--pprof` only, marks the agent card and health
+    routes as open, and the a2a send route as bearer;
+  - every yaml key in `internal/config` (except `-`) appears on the config page, all four file
+    sections exist, and each file's unknown-keys note matches whether its loader calls
+    `KnownFields(true)`;
+  - the visible part of the CLI page has no `axis chat` or `axis llm` heading and has `axis agent`;
+  - every rewritten `blob`/`tree`/`raw` path exists in the repo, no relative `.md` link remains,
+    and the mirrored `docs/current-state.md` links to other mirrored docs as `Page#fragment`;
+  - held docs produce no page, and every page except Home, sidebar and footer carries a banner.
+  It then requires `-validate` to pass on the untouched output and to fail on a link to a missing
+  page, a link to a missing anchor and an empty link.
 
 ## Review
 
