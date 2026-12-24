@@ -539,6 +539,11 @@ type TaskRequirements struct {
 	OS   string `json:"os,omitempty" yaml:"os,omitempty"`
 	Arch string `json:"arch,omitempty" yaml:"arch,omitempty"`
 
+	// RequireGPU excludes nodes without an observed cuda, metal or rocm GPU.
+	// Only the agent's axis_place tool sets it, in process; it is not part of
+	// any output or request schema.
+	RequireGPU bool `json:"-" yaml:"-"`
+
 	// Objective is the operator-selected ranking policy for feasible nodes.
 	// Empty means the default capacity objective (placement-selection-contract).
 	// This is a placement-request preference carried with requirements through
