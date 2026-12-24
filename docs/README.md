@@ -32,8 +32,8 @@ When docs disagree:
 
 1. Live code
 2. `docs/current-state.md`
-3. `docs/agent-worklog.md`
-4. Older design docs and white paper
+3. Runbooks and `docs/decisions/`
+4. Older design docs, `docs/agent-worklog.md` and the white paper
 
 ## Phase Tracking
 

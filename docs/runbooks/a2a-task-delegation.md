@@ -50,7 +50,7 @@ open, create, or modify `~/.axis/token`.
 
 ### What counts as "local"
 
-`addrKeepsClusterBearer` (`cmd/axis/task_delegate.go`) treats an address as local if
+`auth.AddrKeepsClusterBearer` (`internal/auth/offbox.go`) treats an address as local if
 it is a unix socket path (`/`, `./`, `../`, `unix://` prefixed) or the host is
 literally `localhost` or a loopback IP. Note the following are **not** local:
 

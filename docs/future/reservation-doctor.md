@@ -1,5 +1,7 @@
 # Future: `axis reservation doctor`
 
+> **Shipped** as `axis reservations doctor`. The command name below is the original sketch.
+
 Status: **Design sketch** — not scheduled for implementation.
 
 ---

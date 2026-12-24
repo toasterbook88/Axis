@@ -1,7 +1,7 @@
 # AXIS Operator Quickstart
 
-**Last updated:** 2026-08-24  
-**Applicable version:** v0.14.14+
+**Last updated:** 2026-12-24  
+**Applicable version:** v0.36.0
 
 This guide gets you from zero to a working AXIS cluster in under 15 minutes.
 
@@ -18,7 +18,7 @@ This guide gets you from zero to a working AXIS cluster in under 15 minutes.
 
 ### Software
 - **SSH access** to all nodes (key-based auth recommended)
-- **Linux, macOS, or BSD** on each node
+- **Linux or macOS** on each node (amd64 or arm64)
 - **Optional but recommended:**
   - Tailscale for secure mesh networking
   - NVIDIA GPU drivers (for ML workloads)
@@ -39,12 +39,14 @@ curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh 
 axis version
 ```
 
-Expected output:
+Expected output, below the banner:
 ```
-AXIS v0.14.14
-commit: <sha>
-go: go1.26.x
-platform: linux/amd64 (or darwin/arm64, etc.)
+axis 0.36.0
+  commit:   <sha>
+  built:    <time>
+  go:       go1.26.x
+  platform: linux/amd64 (or darwin/arm64, etc.)
+  daemon:   not responding on ~/.axis/axis.sock (until step 6)
 ```
 
 ### Option B: Build from Source
@@ -199,11 +201,14 @@ varies by platform and device; a missing reading never means zero load.
 ### View Full Cluster
 
 ```bash
-# Live snapshot (fresh SSH collect)
+# Daemon snapshot when it is under 5 minutes old, otherwise a live sweep
 axis cluster status
 
-# Cached snapshot (instant, from daemon)
-axis cluster status --cached
+# Force a fresh SSH collect
+axis cluster status --live
+
+# Fail instead of sweeping when no fresh daemon snapshot exists
+axis cluster status --cached-only
 
 # Summary view
 axis cluster summary
@@ -240,9 +245,14 @@ Shows per-node scoring breakdown:
 ### Execute the Task
 
 ```bash
-# Guarded execution with safety checks
+# See which built-in script matches the description (nothing runs)
 axis task run "run ollama inference on a 7b model"
+
+# Run a command you wrote, on the node placement picks
+axis task run --exec 'ls /tmp | wc -l'
 ```
+
+A description alone never executes. Add `--script` to accept the suggested script, or use `--exec` to run the argument as a raw command.
 
 Safety gates check:
 - No thermal throttling
@@ -252,7 +262,9 @@ Safety gates check:
 
 ---
 
-## Step 6: Set Up the Daemon (Optional but Recommended)
+## Step 6: Set Up the Daemon
+
+`axis agent` takes its cluster facts from the daemon's snapshot. Without a running daemon it has no current ones unless you pass `--live`.
 
 The daemon provides:
 - Background snapshot refresh
@@ -276,7 +288,7 @@ axis daemon status
 ### Manual Start (Development)
 
 ```bash
-# Start daemon in background
+# Run the daemon in the foreground (use a second terminal for the rest)
 axis daemon start
 
 # Trigger refresh
@@ -295,17 +307,23 @@ Edit `~/.axis/ai.yaml`:
 ```yaml
 backends:
   - name: local-ollama
+    kind: ollama
     base_url: http://127.0.0.1:11434
     node: primary-node  # Optional: ties backend to a cluster node
 
   - name: peer-llama
+    kind: openai-compatible
     base_url: http://worker1.example.internal:8080
     node: worker-1
     advertise_url: https://llama.example.internal  # For reverse-proxied access
 
 roles:
-  default: local-ollama
-  chat: peer-llama
+  default:
+    model: coder:latest
+    prefer: [local-ollama]
+  fast:
+    model: fast-chat
+    prefer: [peer-llama]
 ```
 
 ### Verify Backends
@@ -328,7 +346,7 @@ axis ai backends
 
 ```bash
 # Start HTTP API with mesh enabled
-axis serve --addr :8082 --refresh 30s
+axis serve --refresh 30s
 
 # Check mesh peers
 axis mesh status
@@ -360,7 +378,7 @@ axis agent
 # In-session commands:
 # /facts     - View local hardware
 # /cluster   - View cluster snapshot
-# /exec      - Run guarded commands
+# /help      - List every command
 # /exit      - End session
 ```
 
@@ -371,9 +389,9 @@ axis agent
 | Problem | Command | Solution |
 |---------|---------|----------|
 | SSH connection refused | `axis doctor` | Check SSH keys, firewall, hostname |
-| Node shows as unreachable | `axis cluster status --cached=false` | Force live collect |
+| Node shows as unreachable | `axis cluster status --live` | Force live collect |
 | Placement returns no nodes | `axis placement explain "<prompt>"` | Check filter criteria |
-| Daemon won't start | `axis daemon service status` | Check logs in `~/.local/share/axis/` |
+| Daemon won't start | `axis daemon service status` | `journalctl --user -u axis` (Linux) or `~/Library/Logs/Axis/` (macOS) |
 | Duplicate binary warning | `axis doctor` | Remove shadow installs manually |
 | Backend shows as down | `axis ai backends` | Verify `base_url` is reachable |
 

@@ -1,5 +1,7 @@
 # AXIS Hybrid AI Router Implementation Plan
 
+> **Historical.** `axis llm` shipped in v0.10 and was removed in v0.15. Use `axis ai route` and see `docs/runbooks/ai-config.md`.
+
 **Document Version**: 1.0  
 **Last Updated**: 2026-04-08  
 **Status**: Draft - Awaiting Approval  

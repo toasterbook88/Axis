@@ -1,5 +1,7 @@
 # Triangle: Native Multi-Agent Orchestration for the Sovereign Grid
 
+> **Not built.** `internal/triangle` and `axis triangle` do not exist. Only the three `triangle_*_lease` MCP tools shipped.
+
 **Status**: Proposal (Draft, post double-check verification)  
 **Author**: Grok (incorporating feedback from Gemini CLI, cluster agents, and exhaustive local+remote Axis codebase analysis)  
 **Date**: 2026-05-28 (verified against live binary v0.10.7, source, docs, GitHub remote)  

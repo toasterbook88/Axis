@@ -1,7 +1,7 @@
 # AXIS Troubleshooting Guide
 
-**Last updated:** 2026-08-24  
-**Applicable version:** v0.14.14+
+**Last updated:** 2026-12-24  
+**Applicable version:** v0.36.0
 
 This guide provides systematic diagnosis and recovery procedures for common AXIS operational issues.
 
@@ -23,9 +23,8 @@ This runs a comprehensive health check:
 - Mesh peer status
 
 **Exit codes:**
-- `0` — All checks passed
-- `1` — One or more warnings (cluster still functional)
-- `2+` — Critical failures (cluster impaired)
+- `0` — No check failed. Advisory warnings alone still exit 0
+- `4` — At least one check failed
 
 ---
 
@@ -120,7 +119,7 @@ axis placement explain "heavy workload"
 **Problem:** Workload requests GPU, but no node has sufficient free VRAM.
 
 **Solution:**
-- Check GPU status: `axis cluster status --cached=false`
+- Check GPU status: `axis cluster status --live`
 - Stop unused inference servers: `axis model stop --node <name> --port <port>`
 
 #### C: Thermal Throttling / Battery Gate
@@ -145,32 +144,34 @@ axis placement explain "heavy workload"
 
 ```bash
 axis daemon start
-# Error: bind: address already in use OR permission denied
+# error: another axis daemon already owns this address: ~/.axis/axis.sock
 ```
 
 ### Diagnosis
 
 ```bash
-# Check if daemon is already running
+# Check if a daemon already answers, then the installed service
+axis daemon status
 axis daemon service status
 
-# Check port conflict (default: 8082)
-lsof -i :8082
+# Check who holds the default socket
+lsof ~/.axis/axis.sock
 
-# Check log file
-tail -50 ~/.local/share/axis/daemon.log
+# Check the log
+journalctl --user -u axis -n 50        # Linux
+tail -50 ~/Library/Logs/Axis/*         # macOS
 ```
 
 ### Solutions
 
-#### A: Port Conflict
+#### A: Address Already in Use
 
 ```bash
-# Start daemon on alternate port
-axis daemon start --addr :8083
+# Replace the listener on the same address with the current binary
+axis daemon restart
 
-# Or kill existing process
-fuser -k 8082/tcp
+# Or run a second daemon on its own loopback port
+axis daemon start --addr 127.0.0.1:42425
 ```
 
 #### B: Corrupted Cache File
@@ -183,7 +184,7 @@ fuser -k 8082/tcp
 axis daemon invalidate
 
 # Or remove cache file manually
-rm ~/.local/share/axis/snapshot.json
+rm ~/.axis/snapshot.json
 ```
 
 #### C: Service Manager Issues
@@ -191,12 +192,12 @@ rm ~/.local/share/axis/snapshot.json
 ```bash
 # macOS (launchd)
 launchctl list | grep axis
-launchctl unload ~/Library/LaunchAgents/org.axismcp.daemon.plist
+axis daemon service uninstall
 axis daemon service install
 
 # Linux (systemd)
-systemctl --user status axis-daemon
-systemctl --user restart axis-daemon
+systemctl --user status axis
+systemctl --user restart axis
 ```
 
 ---
@@ -216,8 +217,9 @@ axis ai backends
 # 1. Test backend directly
 curl -v http://<backend-host>:<port>/v1/models
 
-# 2. Check locality
-axis ai backends --format json | jq '.[] | {name, locality, url}'
+# 2. Check locality (second column: here, peer or cloud) and the probed URL
+axis ai backends
+axis ai backends --format json | jq '.[] | {backend, node, probed_url, message}'
 
 # 3. Verify node binding
 cat ~/.axis/ai.yaml
@@ -232,7 +234,7 @@ cat ~/.axis/ai.yaml
 ollama serve
 
 # Or llama-server
-llama-server --models /path/to/models --port 8080
+llama-server -m /path/to/model.gguf --port 8080
 ```
 
 #### B: Wrong Node Binding
@@ -244,6 +246,7 @@ llama-server --models /path/to/models --port 8080
 # ~/.axis/ai.yaml
 backends:
   - name: peer-llama
+    kind: openai-compatible
     base_url: http://worker1.example.internal:8080
     node: worker-1  # Must match nodes.yaml name
 ```
@@ -256,20 +259,17 @@ backends:
 ```yaml
 backends:
   - name: peer-llama
+    kind: openai-compatible
     base_url: http://192.0.2.10:8080  # Direct IP for local network
     advertise_url: https://llama.example.internal  # URL for external/peer access
     node: worker-1
 ```
 
-#### D: Timeout Too Short
+#### D: Backend Answers Too Slowly
 
-**Problem:** Backend probe times out
+**Problem:** The probe times out
 
-**Solution:**
-```yaml
-# ~/.axis/ai.yaml
-backend_probe_timeout_sec: 30  # Default is 5s
-```
+**Solution:** Probe time limits are fixed, and `ai.yaml` rejects unknown keys. Check the backend directly with `curl` (step 1 of the diagnosis) and fix what makes it slow, usually a model still loading.
 
 ---
 
@@ -278,8 +278,9 @@ backend_probe_timeout_sec: 30  # Default is 5s
 ### Symptom: Stale Reservation Blocking Execution
 
 ```bash
-axis task run "workload"
-# Error: No available capacity (all nodes reserved)
+axis task run --exec 'make build'
+#   worker-1: reservation cap exceeded: need 1024MB, have 14900MB reserved of 15063MB reservable
+# error: no suitable node found
 ```
 
 ### Diagnosis
@@ -344,8 +345,8 @@ rm ~/.axis/ledger.json
 ### Symptom: No Mesh Peers Discovered
 
 ```bash
-axis mesh status
-# Output: peers: 0
+axis mesh peers
+# Output: running, 0 peers
 ```
 
 ### Diagnosis
@@ -357,8 +358,8 @@ axis daemon status
 # Verify mesh is enabled
 cat ~/.axis/nodes.yaml | grep -A5 discovery
 
-# Check UDP port
-ss -ulnp | grep 42424
+# Check UDP ports (42424 beacons, 42426 gossip)
+ss -ulnp | grep -E '42424|42426'
 ```
 
 ### Solutions
@@ -377,11 +378,12 @@ discovery:
 #### B: Firewall Blocking UDP
 
 ```bash
-# Allow UDP beacons
+# Allow UDP beacons and mesh gossip
 sudo ufw allow 42424/udp
+sudo ufw allow 42426/udp
 
 # Or iptables
-sudo iptables -A INPUT -p udp --dport 42424 -j ACCEPT
+sudo iptables -A INPUT -p udp -m multiport --dports 42424,42426 -j ACCEPT
 ```
 
 #### C: Secret Mismatch
@@ -441,15 +443,15 @@ axis model start --node primary-node --weights /Volumes/Models/model.gguf --port
 brew install llama.cpp
 
 # Or build from source
-git clone https://github.com/ggerganov/llama.cpp
-cd llama.cpp && make
+git clone https://github.com/ggml-org/llama.cpp
+cd llama.cpp && cmake -B build && cmake --build build --config Release
 ```
 
 ### Symptom: `axis model stop` Fails
 
 ```bash
 axis model stop --node primary-node --port 8080
-# Error: process not found OR permission denied
+# not_running primary-node:8080 (exit 4) OR permission denied
 ```
 
 ### Solutions
@@ -457,8 +459,8 @@ axis model stop --node primary-node --port 8080
 #### A: Process Already Stopped
 
 ```bash
-# Idempotent - safe to run again
-axis model stop --node primary-node --port 8080
+# not_running means nothing listens on the port. Nothing is left to stop.
+axis model list --live
 ```
 
 #### B: Wrong Process Ownership
@@ -505,8 +507,9 @@ axis update
 # Install requires sudo for /usr/local/bin
 sudo axis update
 
-# Or use user-local install
-AXIS_INSTALL_DIR=$HOME/.local/bin axis update
+# Or move to a user-local install
+curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
+  | AXIS_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
 #### B: Binary Managed by Package Manager
@@ -516,7 +519,7 @@ AXIS_INSTALL_DIR=$HOME/.local/bin axis update
 axis version
 
 # If managed by nix/homebrew, use that instead
-nix upgrade
+nix profile upgrade axis
 # or
 brew upgrade axis
 ```
@@ -547,7 +550,7 @@ time axis task place "large workload"
 ```bash
 # Check if using cached snapshot
 time axis cluster status --cached
-time axis cluster status --cached=false
+time axis cluster status --live
 ```
 
 ### Solutions
@@ -564,16 +567,17 @@ axis task place --cached "workload"
 
 #### B: Too Many Nodes
 
-**Problem:** SSH fan-out to many nodes is slow
+**Problem:** A live sweep probes 10 nodes at a time, and an unreachable node uses its whole time budget
 
 **Solution:**
-- Increase timeout in `nodes.yaml`:
+- Use the daemon, which sweeps in the background
+- Set the budget of a slow or often absent node in `nodes.yaml`. `timeout_sec` alone cannot raise it above 5s to connect and 12s to collect:
   ```yaml
   nodes:
     - name: node1
-      timeout_sec: 30  # Default is 10s
+      dial_timeout_sec: 2
+      collect_timeout_sec: 20
   ```
-- Use daemon with background refresh
 
 #### C: Network Latency
 
@@ -620,7 +624,7 @@ axis cluster status --format json > cluster-state.json
 axis node facts --format json > local-facts.json
 
 # Daemon logs
-journalctl --user -u axis-daemon > daemon.log  # Linux
+journalctl --user -u axis > daemon.log  # Linux
 log show --predicate 'process == "axis"' > daemon.log  # macOS
 
 # Create issue on GitHub

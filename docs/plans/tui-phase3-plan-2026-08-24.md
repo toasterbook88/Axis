@@ -1,5 +1,7 @@
 # AXIS TUI Phase 3: Interactive Commands Implementation Plan
 
+> **Historical.** The TUI shipped differently from this plan. See `docs/runbooks/tui.md`.
+
 **Date:** 2026-08-24  
 **Branch:** `feat/tui-interactive-commands`  
 **Status:** Planning Complete - Ready for Implementation  

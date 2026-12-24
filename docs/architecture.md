@@ -182,6 +182,7 @@ provide automatic recovery from corrupt files.
 
 | Port | Protocol | Purpose |
 |------|----------|---------|
-| 42425 | TCP | Daemon HTTP API (localhost only) |
-| 42426 | UDP | Mesh gossip + beacon discovery |
+| 42424 | UDP | Discovery beacons (`discovery.udp_port`) |
+| 42425 | TCP | Address the CLI dials for a named A2A peer. The daemon listens on the Unix socket unless `--addr` is set |
+| 42426 | UDP | Mesh gossip (`discovery.gossip_port`) |
 | `~/.axis/axis.sock` | Unix | Primary API socket |

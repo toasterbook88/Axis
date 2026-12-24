@@ -1,5 +1,7 @@
 # AXIS Hybrid Multi-Agent Orchestration & Inference Specification — Annotated & Compared
 
+> **Not built.** `internal/triangle` and `axis triangle` do not exist. Only the three `triangle_*_lease` MCP tools shipped.
+
 **Status**: Annotated evaluation version (2026-05-28)  
 **Base Document**: `docs/future/hybrid-orchestration-spec.md` (original proposal)  
 **Annotation Methodology**: Rigorous double-check against live codebase (v0.10.7), source files, `git` history, GitHub PRs, and canonical docs (doctrine.md, AGENTS.md, future-roadmap.md, sovereign-grid-architecture.md, lifecycle.md, current-state.md, docs-evaluation.md, triangle-orchestration.md).  
