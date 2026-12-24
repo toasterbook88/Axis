@@ -29,6 +29,7 @@ import (
 )
 
 var loadAgentShellRuntime = runtimectx.LoadCached
+var loadAgentLiveRuntime = runtimectx.LoadLive
 var runGuardedAgentShell = execution.RunGuarded
 var runDaemonGuardedAgentShell = daemon.RunGuardedStream
 var fetchAgentDaemonMeta = daemon.FetchMeta
@@ -648,9 +649,32 @@ func guardedAgentCommandRunner(model, requestedNode string, optionalLoader ...fu
 			return marshalGuardedExecutionPayload(resp, nil)
 		}
 
+		// The daemon's /run and axis task run observe live before each command.
+		// Without a daemon the cached snapshot expires after CoreMaxAge, and
+		// admission would then refuse every command, on this machine too.
+		if !hasCurrentNode(rt, nodeName) {
+			if live, liveErr := loadAgentLiveRuntime(ctx); liveErr == nil && live != nil {
+				rt = live
+			}
+		}
+
 		resp, runErr := runGuardedAgentShell(ctx, rt, req)
 		return marshalGuardedExecutionPayload(resp, runErr)
 	}
+}
+
+// hasCurrentNode reports whether the snapshot holds a capacity observation of
+// name that guarded execution can still use.
+func hasCurrentNode(rt *runtimectx.Context, name string) bool {
+	if rt.Snapshot == nil {
+		return false
+	}
+	for _, n := range rt.Snapshot.Nodes {
+		if strings.EqualFold(n.Name, name) {
+			return n.Status == models.StatusComplete && n.CoreIssue(time.Now()) == ""
+		}
+	}
+	return false
 }
 
 func tryGuardedAgentShellViaDaemon(ctx context.Context, rt *runtimectx.Context, req execution.GuardedExecutionRequest) (execution.GuardedExecutionResult, bool, error) {
