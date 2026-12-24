@@ -50,6 +50,7 @@ run ./hack/release-dry-run-reuse-tests.sh
 run go run hack/verify-release-gating.go
 run ./hack/verify-repo-truth.sh
 run ./hack/verify-doc-facts.sh
+run ./hack/gen-wiki-tests.sh
 run python3 hack/claude-workflow-tests.py
 run env PYTHONDONTWRITEBYTECODE=1 python3 hack/claude-pretool-secret-scan_test.py
 run python3 hack/workflow-action-pins.py
