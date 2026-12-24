@@ -2,14 +2,27 @@ package placement
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/toasterbook88/axis/internal/models"
 )
 
 func appendPlatformConstraints(reasons []string, reqs models.TaskRequirements, n models.NodeFacts) []string {
+	if reqs.RequireGPU && !hasComputeGPU(n) {
+		reasons = append(reasons, "no cuda, metal or rocm GPU observed")
+	}
 	reasons = appendPlatformConstraint(reasons, "os", reqs.OS, n.OS, false)
 	return appendPlatformConstraint(reasons, "arch", reqs.Arch, n.Arch, true)
+}
+
+// hasComputeGPU reports whether n has a GPU with a compute backend. Display
+// adapters without one, such as integrated Intel graphics or a server's
+// management VGA chip, do not count.
+func hasComputeGPU(n models.NodeFacts) bool {
+	return n.Resources != nil && slices.ContainsFunc(n.Resources.GPUs, func(g models.GPUInfo) bool {
+		return g.HasCapability("cuda") || g.HasCapability("metal") || g.HasCapability("rocm")
+	})
 }
 
 func appendPlatformConstraint(reasons []string, kind, need, have string, aliasArch bool) []string {

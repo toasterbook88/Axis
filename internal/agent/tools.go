@@ -6,11 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/toasterbook88/axis/internal/chat"
@@ -19,6 +22,7 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 	"github.com/toasterbook88/axis/internal/placement"
 	"github.com/toasterbook88/axis/internal/procutil"
+	"github.com/toasterbook88/axis/internal/reservation"
 	"github.com/toasterbook88/axis/internal/safety"
 )
 
@@ -380,8 +384,18 @@ func (r *ToolRegistry) Execute(ctx context.Context, name string, args json.RawMe
 	if !ok {
 		return "", fmt.Errorf("unknown tool %q — available tools: %s", name, r.visibleNames())
 	}
+	switch name {
+	case "write_file", "edit_file", "multi_edit", "undo_last":
+		fileEditMu.Lock()
+		defer fileEditMu.Unlock()
+	}
 	return exec(ctx, args)
 }
+
+// fileEditMu serializes the tools that read a local file and write it back.
+// Calls in one model reply run in parallel, so two edits to one file would
+// otherwise overwrite each other. Sub-agents share it.
+var fileEditMu sync.Mutex
 
 // HasTool returns true if the named tool is registered.
 func (r *ToolRegistry) HasTool(name string) bool {
@@ -534,6 +548,7 @@ func (r *ToolRegistry) registerPlace(tc *ToolContext) {
 				reqs.RequiredTools = append(reqs.RequiredTools, a.RequiredTools...)
 			}
 			if a.RequireGPU {
+				reqs.RequireGPU = true
 				reqs.PreferredBackends = append(reqs.PreferredBackends, "cuda", "metal", "rocm")
 			}
 			if a.PreferLocal {
@@ -579,6 +594,9 @@ func (r *ToolRegistry) registerReservations(tc *ToolContext) {
 		json.RawMessage(`{"type":"object","properties":{}}`),
 		func(ctx context.Context, args json.RawMessage) (string, error) {
 			view := tc.GetView()
+			if view != nil && view.Ledger != nil {
+				return formatLedgerReservations(view.Ledger.Entries(), time.Now()), nil
+			}
 			if view == nil || view.State == nil || len(view.State.Nodes) == 0 {
 				return "No reservation state available.", nil
 			}
@@ -599,6 +617,40 @@ func (r *ToolRegistry) registerReservations(tc *ToolContext) {
 			return b.String(), nil
 		},
 	)
+}
+
+// formatLedgerReservations renders the reservation ledger, the authority that
+// axis reservations list and placement overlays read.
+func formatLedgerReservations(entries []reservation.Entry, now time.Time) string {
+	if len(entries) == 0 {
+		return "No active reservations."
+	}
+	byNode := map[string][]reservation.Entry{}
+	for _, e := range entries {
+		byNode[e.Node] = append(byNode[e.Node], e)
+	}
+	limits := reservation.DefaultLimits()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Active reservations for %d nodes:\n", len(byNode))
+	for _, node := range slices.Sorted(maps.Keys(byNode)) {
+		var total int64
+		for _, e := range byNode[node] {
+			total += e.RAMMB
+		}
+		fmt.Fprintf(&b, "- %s: %d reservations, %d MB reserved\n", node, len(byNode[node]), total)
+		slices.SortFunc(byNode[node], func(x, y reservation.Entry) int { return strings.Compare(x.ID, y.ID) })
+		for _, e := range byNode[node] {
+			fmt.Fprintf(&b, "  %s: %d MB, %s", e.ID, e.RAMMB, e.ClassifyLiveness(now, limits))
+			if e.OwnerSurface != "" {
+				fmt.Fprintf(&b, ", owner %s", e.OwnerSurface)
+			}
+			if e.Description != "" {
+				fmt.Fprintf(&b, ", %s", truncateRunes(e.Description, 60))
+			}
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
 // --- Tool: read_file ---

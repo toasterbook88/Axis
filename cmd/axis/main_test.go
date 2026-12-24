@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/git"
 	"github.com/toasterbook88/axis/internal/llmrouter"
+	"github.com/toasterbook88/axis/internal/runtimectx"
 )
 
 func TestMain(m *testing.M) {
@@ -43,6 +45,12 @@ func TestMain(m *testing.M) {
 	doctorProbeAIBackends = func(context.Context, *config.Config) ([]llmrouter.BackendProbe, error) {
 		return nil, nil
 	}
+	// The agent's shell runner observes live when its cached node is not
+	// current. That is a real discovery sweep; stub globally for unit tests.
+	prevAgentLive := loadAgentLiveRuntime
+	loadAgentLiveRuntime = func(context.Context) (*runtimectx.Context, error) {
+		return nil, errors.New("live discovery is stubbed in unit tests")
+	}
 	// A2A task delegate loads or generates tokens; stub globally so unit tests
 	// do not mutate ~/.axis or fail in hermetic/read-only test environments.
 	prevToken := loadAPIToken
@@ -71,6 +79,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	loadAgentLiveRuntime = prevAgentLive
 	doctorProbeRestartLoops = prevLoops
 	doctorProbeAIBackends = prevAI
 	restartServiceDeps = prevServiceDeps

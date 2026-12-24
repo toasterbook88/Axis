@@ -171,6 +171,7 @@ func (a *Agent) dispatchToolCall(ctx context.Context, tc chat.ToolCall) (string,
 	clusterTools := map[string]bool{
 		"axis_status":       true,
 		"axis_facts":        true,
+		"axis_models":       true,
 		"axis_place":        true,
 		"axis_summary":      true,
 		"axis_reservations": true,
