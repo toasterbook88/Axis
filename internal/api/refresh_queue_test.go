@@ -88,3 +88,26 @@ func TestQueuedRefreshSurvivesHandlerCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestAsyncRefreshBudget(t *testing.T) {
+	isolateLedgerHome(t)
+	budget := make(chan time.Duration, 1)
+	d := daemon.New(time.Hour, func(ctx context.Context) (*models.ClusterSnapshot, error) {
+		deadline, _ := ctx.Deadline()
+		budget <- time.Until(deadline)
+		return nil, context.Canceled
+	})
+	d.SetSnapshotPath("")
+	scheduleCacheRefresh(d, daemon.RefreshTriggerStateChange)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	select {
+	case got := <-budget:
+		if got < 57*time.Second || got > time.Minute {
+			t.Errorf("async refresh budget = %s, want one minute", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("collector did not start")
+	}
+	d.WaitStopped(ctx)
+}

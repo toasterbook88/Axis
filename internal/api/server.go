@@ -101,7 +101,6 @@ type triggerableSnapshotCache interface {
 }
 
 const (
-	runtimeRefreshTimeout   = 30 * time.Second
 	serverReadHeaderTimeout = 5 * time.Second
 	serverReadTimeout       = 15 * time.Second
 	serverIdleTimeout       = 60 * time.Second
@@ -584,7 +583,7 @@ func scheduleCacheRefresh(cache snapshotCache, trigger string) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeRefreshTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.RefreshTimeout)
 		defer cancel()
 		if err := refreshCache(cache, daemon.WithDaemonQueue(ctx), trigger); err != nil {
 			slog.Error("api: async refresh failed", "trigger", trigger, "error", err)

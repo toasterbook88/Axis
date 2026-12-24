@@ -185,7 +185,8 @@ func daemonStartCmd() *cobra.Command {
 	return cmd
 }
 
-const daemonRefreshTimeout = 65 * time.Second
+// Allow the daemon a full sweep plus time to return its response.
+const daemonRefreshTimeout = daemon.RefreshTimeout + 5*time.Second
 
 func newDaemonRequest(ctx context.Context, addr, method, path string, query url.Values) (*http.Request, *http.Client, error) {
 	// newDaemonRequest attaches the cluster bearer to the target; refuse

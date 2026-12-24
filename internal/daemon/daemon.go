@@ -41,7 +41,9 @@ const ShutdownDrainTimeout = 10 * time.Second
 
 const (
 	defaultRefreshInterval = time.Minute
-	defaultRefreshTimeout  = 60 * time.Second
+	// RefreshTimeout bounds a complete collection, including daemon-owned
+	// refreshes that run immediately or after coalescing in the queue.
+	RefreshTimeout = time.Minute
 	// DefaultStaleThreshold is how old a daemon publication may be before
 	// readers must not treat it as fresh. Daemon.Meta uses the same duration
 	// unless an operator overrides it with SetStaleThreshold.
@@ -754,7 +756,7 @@ type daemonQueuedRefreshKey struct{}
 
 // WithDaemonQueue transfers ownership only when a refresh is accepted into
 // the daemon queue. An immediate attempt still belongs to its caller. A
-// queued attempt runs under the daemon lifetime and runtimeRefreshTimeout.
+// queued attempt runs under the daemon lifetime and RefreshTimeout.
 func WithDaemonQueue(ctx context.Context) context.Context {
 	return context.WithValue(ctx, daemonQueuedRefreshKey{}, true)
 }
@@ -886,7 +888,7 @@ func (d *Daemon) takePending(requested time.Time) (string, time.Time, context.Co
 
 func (d *Daemon) drainRefreshes(parent context.Context, trigger string, requested time.Time) {
 	for trigger != "" {
-		ctx, cancel := context.WithTimeout(parent, runtimeRefreshTimeout)
+		ctx, cancel := context.WithTimeout(parent, RefreshTimeout)
 		if ctx.Err() == nil {
 			_ = d.doRefresh(ctx, trigger)
 		}
@@ -1455,7 +1457,7 @@ func (d *Daemon) defaultCollector(registry *discovery.BeaconRegistry) Collector 
 			return nil, err
 		}
 
-		runCtx, cancel := context.WithTimeout(ctx, defaultRefreshTimeout)
+		runCtx, cancel := context.WithTimeout(ctx, RefreshTimeout)
 		defer cancel()
 
 		var result discovery.Result

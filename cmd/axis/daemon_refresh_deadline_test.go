@@ -34,3 +34,20 @@ func TestRefreshRespectsShorterCallerDeadline(t *testing.T) {
 		t.Fatalf("expected caller deadline, got %v", err)
 	}
 }
+
+func TestBackgroundRefreshRequestBudget(t *testing.T) {
+	budget := make(chan time.Duration, 1)
+	scheduleBestEffortDaemonRefresh("test", "state-change", func(ctx context.Context, _ string) error {
+		deadline, _ := ctx.Deadline()
+		budget <- time.Until(deadline)
+		return nil
+	})
+	select {
+	case got := <-budget:
+		if got < 62*time.Second || got > 65*time.Second {
+			t.Errorf("background refresh request budget = %s, want 65s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh signal did not start")
+	}
+}
