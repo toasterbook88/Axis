@@ -1,5 +1,7 @@
 # AXIS RAM Balancing: Implementation Plan
 
+> **Historical.** Targeted v0.11.0. Live behavior is in `docs/reservations.md` and `docs/decisions/placement-selection-contract.md`.
+
 **Reference Document:** [ram-balancing-research.md](ram-balancing-research.md)  
 **Target Version:** v0.11.0 (Phase A Core Integration)  
 **Status:** Design Proposal / Ready for Implementation  

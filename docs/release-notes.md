@@ -8,9 +8,10 @@ This document provides user-friendly summaries of recent AXIS releases, highligh
 
 ---
 
-## Unreleased
+## v0.28.0 and later
 
-These changes are on `main` but not yet in a tagged release.
+Per-release notes for v0.28.0 to v0.36.0 are in [`CHANGELOG.md`](../CHANGELOG.md).
+The highlights below shipped after v0.27.0.
 
 ### Agent budgets follow the selected model window
 

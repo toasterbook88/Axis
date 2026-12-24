@@ -98,9 +98,9 @@ The mirror list holds only docs that describe shipped behavior and changed since
 the operator quickstart, troubleshooting, machine output, daemon service, reservations,
 architecture, lifecycle, doctrine, current state, and the 14 runbooks. Plans, research, the
 white paper, audits and the worklog stay in the repo. An entry can carry a `hold` reason, which
-leaves it out entirely (no page, no link). The quickstart and troubleshooting pages are held:
-a review on 2026-12-23 found steps in both that fail on v0.36.0, and their fixes are a separate
-docs change. Deleting the `hold` field publishes the page.
+leaves it out entirely (no page, no link). The quickstart and troubleshooting pages were held
+at first: a review on 2026-12-23 found steps in both that fail on v0.36.0. The docs change that
+fixed the steps deleted both `hold` fields. Deleting the field publishes the page.
 
 CI and local: `hack/gen-wiki-tests.sh` runs as a step in `ci.yml` and in `hack/ci-preflight.sh`.
 

@@ -1,5 +1,7 @@
 # AXIS TUI Phase 1 & 2 Implementation Summary
 
+> **Historical.** The TUI shipped differently from this plan. See `docs/runbooks/tui.md`.
+
 **Date:** 2026-08-24  
 **Branch:** `feat/tui-foundation`  
 **Status:** Phase 1 & 2 Complete - Ready for Testing  

@@ -53,7 +53,7 @@ type page struct {
 // behavior and changed after October 2026; plans, research, audits and the
 // worklog stay in the repo. Add a doc here only after checking it against code.
 var mirrored = []page{
-	{name: "Getting-Started", group: tutorial, src: "docs/operator-quickstart.md", hold: "steps fail on v0.36.0; docs fix pending"},
+	{name: "Getting-Started", group: tutorial, src: "docs/operator-quickstart.md"},
 
 	{name: "AI-Backends-and-Roles", group: howTo, src: "docs/runbooks/ai-config.md"},
 	{name: "Compare-Models", group: howTo, src: "docs/runbooks/model-comparison.md"},
@@ -69,7 +69,7 @@ var mirrored = []page{
 	{name: "A2A-Task-Delegation", group: howTo, src: "docs/runbooks/a2a-task-delegation.md"},
 	{name: "External-Agent-Substrate", group: howTo, src: "docs/runbooks/external-agent-substrate.md"},
 	{name: "MCP-Network-Tools", group: howTo, src: "docs/runbooks/mcp-network-tools.md"},
-	{name: "Troubleshooting", group: howTo, src: "docs/troubleshooting.md", hold: "steps fail on v0.36.0; docs fix pending"},
+	{name: "Troubleshooting", group: howTo, src: "docs/troubleshooting.md"},
 	{name: "GitHub-Workflows", group: howTo, src: "docs/runbooks/workflows-and-grok-gate.md"},
 
 	{name: "Machine-Output", group: reference, src: "docs/machine-output.md"},

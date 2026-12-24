@@ -1,5 +1,7 @@
 # AXIS Session Handoff
 
+> **Historical.** The sessions and file ownership below date from June 2026 and are no longer active.
+
 This file is the lightweight coordination surface for concurrent AXIS work
 across multiple machines and editor sessions.
 

@@ -1,5 +1,7 @@
 # AXIS — Line-Anchored Execution Plan (backend fix → TUI UX)
 
+> **Historical.** All five items shipped (see the Progress Tracker at the end). The line citations refer to `81dbad1`, and `axis chat` and `internal/chat/ollama.go` have since been removed. Trust live code and `docs/current-state.md`.
+
 Target: `toasterbook88/Axis` @ `main` HEAD `81dbad1`. All citations live-verified against source at this HEAD (docs untrusted). Surgical, zero speculative refactoring.
 
 TUI render path (shared context for UX claims):

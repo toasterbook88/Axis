@@ -48,11 +48,20 @@ axis cluster status
 axis task place "run ollama inference on a 7b model"
 ```
 
+Start the daemon before you open the agent. `axis agent` takes its cluster facts from the daemon's snapshot and has no current ones without it. For a session without a daemon, use `axis agent --live`.
+
+```bash
+axis daemon service install
+axis agent
+```
+
 <details>
 <summary>Example output (one-node cluster)</summary>
 
 ```text
 CLUSTER STATUS (1 nodes, 1 healthy)
+
+Collection observer: "local" (unreachable here does not establish fleet-wide downtime)
 
       NAME                 STATUS     ARCH      RAM TOTAL   RAM FREE PRESSURE  GPUS
   ─────────────────────────────────────────────────────────────────────────────────────
@@ -64,6 +73,7 @@ Snapshot: live sweep | age 0s
 When no node qualifies, `axis task place` says why and exits with code 3:
 
 ```text
+Source: live sweep | age 0s
 ✗ No suitable node found.
   - 0 of 1 nodes qualify
   - workload class: local-llm-inference
@@ -109,9 +119,12 @@ Each layer is subordinate to the one below it. Advisory surfaces never override 
 ## Install
 
 > [!IMPORTANT]
+> Use v0.19.6 or later. Git history was rewritten on 2026-10-12, and v0.9.0 through v0.19.5 are retracted in `go.mod`.
+
 For v0.27.0's backend-only `axis agent --model` and the upstream model check
 in `axis ai route`, see the
 [v0.27.0 upgrade guide](docs/release-notes.md#v0270-upgrade-guide).
+For v0.28.0 and later, read the [`CHANGELOG.md`](CHANGELOG.md).
 Upgrading from an older release? See the
 [v0.26.0](docs/release-notes.md#v0260-upgrade-guide),
 [v0.25.0](docs/release-notes.md#v0250-upgrade-guide),
@@ -121,8 +134,6 @@ Upgrading from an older release? See the
 [v0.21.0](docs/release-notes.md#v0210-upgrade-guide) and
 [v0.20.0](docs/release-notes.md#v0200-upgrade-guide) upgrade guides in
 [`docs/release-notes.md`](docs/release-notes.md).
-
-> Use v0.19.6 or later. Git history was rewritten on 2026-10-12, and v0.9.0 through v0.19.5 are retracted in `go.mod`.
 
 The [Quick start](#quick-start) command is the recommended workstation install. For multi-node SSH clusters, prefer the system-wide `/usr/local/bin` install below so every node resolves the same `PATH` across user accounts:
 
@@ -190,7 +201,7 @@ curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh 
 The installer already checks `checksums.txt`. Release archives also carry GitHub build-provenance attestations. With GitHub CLI 2.49 or newer:
 
 ```bash
-gh attestation verify axis_0.24.0_linux_amd64.tar.gz --repo toasterbook88/Axis
+gh attestation verify axis_0.36.0_linux_amd64.tar.gz --repo toasterbook88/Axis
 ```
 
 </details>
@@ -250,11 +261,12 @@ axis daemon status
 | `axis task place` | Advisory placement (`--format text\|json`) |
 | `axis placement explain` | Per-node ranking explanation |
 | `axis task run` | Guarded execution with safety gates |
+| `axis task context\|history\|logs` | Placement-aware context for another agent, past runs, and a run's combined output |
 | `axis task delegate\|status\|approve\|reject` | A2A task lifecycle |
-| `axis model` | `plan`, `start`, `await`, `query`, `stop`, `list`, `inspect`, `catalog`, `evict`, `resume` |
+| `axis model` | `plan`, `start`, `await`, `query`, `stop`, `list`, `inspect`, `catalog`, `compare`, `evict`, `resume`, `launch-manifest`; `apply` (needs a provisioned controller) |
 | `axis reservations` | `list`, `inspect`, `release`, `doctor` |
 | `axis doctor` | Config, SSH, daemon ownership, local AI backends (`--strict`) |
-| `axis daemon` | `status`, `refresh`, `invalidate`, `restart`, `service install\|status\|uninstall` |
+| `axis daemon` | `start`, `status`, `mesh`, `refresh`, `invalidate`, `restart`, `service install\|status\|uninstall` |
 | `axis serve` | Local HTTP API (foreground; Unix socket by default) |
 | `axis mesh` | Gossip mesh diagnostics: `status`, `peers` |
 | `axis tui` | Full-screen workspace: agent conversation, live cluster sidebar, dashboard on F2 (`--dashboard` opens the dashboard alone; `ctrl+o` command palette) |
@@ -271,6 +283,9 @@ On an interactive terminal, bare `axis` opens `axis agent`; piped or scripted, i
 | --- | --- |
 | `axis mcp serve` | MCP server over stdio (default) or Streamable HTTP (`--transport http`, requires `--token-env`); 24 read-only diagnostics + 3 advisory lease primitives. External-agent recipe: `docs/runbooks/external-agent-substrate.md` |
 | `axis mcp client` | MCP client (`list`, `tools`, `call`, …) |
+| `axis terminal` | Herdr terminals across machines: `list`, `status`, `read` |
+| `axis network` | Linux runtime network guard: `audit`, `plan`, `apply`, `verify`, `rollback` ([runbook](docs/runbooks/network-guard.md)) |
+| `axis capability` | Evidence-backed capability record: `check`, `list`, `show`, `record`, `resolve`, `ceiling`, `verify`, `export` |
 | `axis ai` / `axis cortex` | Inference routing and vector-memory helpers |
 
 `axis chat` and `axis llm` were removed. Use `axis agent` and `axis ai route`.
@@ -312,7 +327,7 @@ To roll back to a previous release, re-run the installer with the tag you want. 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/toasterbook88/axis/main/install.sh \
-  | AXIS_VERSION=v0.23.0 AXIS_REQUIRE_PINNED=1 \
+  | AXIS_VERSION=v0.35.0 AXIS_REQUIRE_PINNED=1 \
     AXIS_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 

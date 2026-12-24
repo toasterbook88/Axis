@@ -1,4 +1,7 @@
 # AXIS Hybrid Multi-Agent Orchestration & Inference Specification
+
+> **Not built.** `internal/triangle` and `axis triangle` do not exist. Only the three `triangle_*_lease` MCP tools shipped.
+
 **Status:** Proposal / Specification (Proposed for implementation)  
 **Target Version:** v0.11.x+  
 **Authors:** AI Pair Programming Session (Antigravity + operator)  

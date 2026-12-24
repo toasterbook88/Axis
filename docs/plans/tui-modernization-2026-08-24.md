@@ -4,6 +4,8 @@ description: Research and planning for modernizing AXIS CLI with a TUI surface.
 
 # AXIS TUI Modernization Plan
 
+> **Historical.** The TUI shipped differently from this plan. See `docs/runbooks/tui.md`.
+
 **Status:** Research & Planning  
 **Created:** 2026-08-24  
 **Author:** AXIS Agent  
