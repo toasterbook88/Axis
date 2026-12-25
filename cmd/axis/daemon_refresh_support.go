@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"time"
 )
 
 var reportBackgroundRefreshError = func(surface, trigger string, err error) {
@@ -17,7 +16,7 @@ var reportBackgroundRefreshError = func(surface, trigger string, err error) {
 
 func scheduleBestEffortDaemonRefresh(surface, trigger string, signal func(context.Context, string) error) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRefreshTimeout)
 		defer cancel()
 		if err := signal(ctx, trigger); err != nil {
 			if suppressBackgroundRefreshError(err) {

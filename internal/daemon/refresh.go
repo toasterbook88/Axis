@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/toasterbook88/axis/internal/execution"
 )
@@ -18,7 +17,6 @@ const (
 	RefreshTriggerSkillsChange = "skills-change"
 	RefreshTriggerBeaconChange = "beacon-change"
 	RefreshTriggerDiscovery    = "discovery"
-	runtimeRefreshTimeout      = 30 * time.Second
 )
 
 // NormalizeRefreshTrigger validates and canonicalizes daemon refresh trigger

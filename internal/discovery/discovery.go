@@ -22,8 +22,8 @@ const (
 	minBeaconWait         = 1 * time.Second
 	maxBeaconWait         = 8 * time.Second
 
-	// DefaultDiscoveryCollectTimeout caps per-node collection so multiple waves
-	// of maxParallel concurrent probes complete inside runtimeRefreshTimeout (30s).
+	// DefaultDiscoveryCollectTimeout leaves room for multiple waves of
+	// maxParallel probes within the overall discovery deadline.
 	DefaultDiscoveryCollectTimeout = 12 * time.Second
 
 	// DefaultDiscoveryDialTimeoutSec caps the SSH handshake budget per dial attempt during discovery.
