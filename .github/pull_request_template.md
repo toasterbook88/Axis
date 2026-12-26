@@ -1,5 +1,9 @@
 ## Summary
 
+<!-- What failed or required manual intervention? What changes for the user?
+State the invariant preserved, any dependencies on other PRs and the difference
+between this branch and the published release. Keep operational data private. -->
+
 ## Spec
 
 <!-- New feature (AGENTS.md §8): link docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md; its
@@ -19,4 +23,6 @@ which exits 3 while one is. -->
 
 ## Testing
 
-<!-- Commands run and their results, for example make ci-preflight. -->
+<!-- Identify the tested commit, the reproduction or baseline, the commands
+and their results (including make ci-preflight), and what remains unverified.
+Update this evidence after pushing a fix. -->

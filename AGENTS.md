@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**The guiding principle going forward is that every recurring manual intervention should become an AXIS capability.**
+
 Canonical instructions for AI agents **contributing to this repository** (Codex,
 Copilot, OpenCode, Antigravity, Hermes, OMP, grok CLI, Gemini and Claude Code via
 their `GEMINI.md` / `CLAUDE.md` pointers).

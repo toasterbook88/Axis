@@ -21,10 +21,11 @@ this doc and branch protection ever disagree.
 
 ## Executive take
 
-Axis PR quality is enforced mainly by **GitHub Actions CI** (`Test & Build`,
-`Independent gates`, `govulncheck`) plus **branch rules** that require
-`Test & Build` and `govulncheck`, squash merges, and resolved conversations
-(per `docs/current-state.md`). The phrase **“AXIS Grok gate”** is **not** a
+[Current state](../current-state.md) records the protected branch requirements.
+Check the live rules again before merging. Both jobs in the CI workflow and
+the vulnerability check are required as of 2026-12-26.
+
+The phrase **“AXIS Grok gate”** is **not** a
 workflow under `.github/workflows/`. It is an advisory PR review, usually posted
 as `toasterbook88`, that checks doctrine/invariants and returns a verdict
 (`PASS` / `PASS-WITH-RISK`). Cursor Cloud Agents (`cursor[bot]`) and
@@ -43,8 +44,8 @@ workflows that show up in the Actions UI but are not repo files).
 
 | Workflow file | Name | Triggers | What it does | Required vs optional |
 | --- | --- | --- | --- | --- |
-| `ci.yml` | **CI** | `pull_request`; `push` to `main` only; `merge_group` | Two jobs: **Test & Build** (`make lint/test/test-race/test-install`, build, coverage) and **Independent gates** (public boundary, deadcode, import tiers, specs, repo-truth, doc-facts, Claude workflow tests, action pins, actionlint, lifecycle, real `ssh -G` sandbox) | **Required for merge (branch protection):** `Test & Build` (per `docs/current-state.md`). **Independent gates** runs on every PR in this workflow but is **not** listed among required status checks in that doc — treat it as strongly expected CI, not as the documented merge gate name. |
-| `govulncheck.yml` | **govulncheck** | `pull_request`; `push` to `main`; `merge_group`; weekly cron; `workflow_dispatch` | Installs pinned `govulncheck` and runs `hack/govulncheck_gate.py` (+ gate tests) | **Required for merge** (same doc). |
+| `ci.yml` | **CI** | `pull_request`; `push` to `main` only; `merge_group` | Two jobs: **Test & Build** (`make lint/test/test-race/test-install`, build, coverage) and **Independent gates** (public boundary, deadcode, import tiers, specs, repo-truth, doc-facts, Claude workflow tests, action pins, actionlint, lifecycle, real `ssh -G` sandbox) | Both jobs are required on `main`. |
+| `govulncheck.yml` | **govulncheck** | `pull_request`; `push` to `main`; `merge_group`; weekly cron; `workflow_dispatch` | Installs pinned `govulncheck` and runs `hack/govulncheck_gate.py` (+ gate tests) | Required on `main`. |
 | `dependabot-auto-merge.yml` | **Dependabot Auto-Merge** | `pull_request` | If actor is Dependabot and update is not semver-major, enables squash auto-merge | Optional automation for Dependabot only; not a human-PR gate. |
 
 ### Active, not PR gates (repo YAML)
@@ -161,12 +162,17 @@ Observed on recent PRs, independent of Axis CI YAML:
 ### Operator helper (local, not a check)
 
 ```bash
-./hack/pr-review-cycle.sh <PR>   # wait for required checks + requested reviews; print threads
+# From the repository, inspect the live protected branch and review a PR.
+gh api 'repos/{owner}/{repo}/branches/main/protection/required_status_checks' --jq '{strict, contexts}'
+read -r -p "PR number? " pr
+./hack/pr-review-cycle.sh "$pr"
 ```
 
 Exit **0** = required checks green, no pending requested review, no unresolved
-threads, merge state `CLEAN`. Bot comments remain advisory; the script never
-merges.
+threads, merge state `CLEAN`. The helper reads the target branch's required
+checks. If your account lacks permission to inspect protection, ask a maintainer
+to verify it. An API failure leaves the result unknown. A draft can have green
+checks while the merge gate remains closed. The script never merges.
 
 ---
 
@@ -175,12 +181,9 @@ merges.
 Think in three layers:
 
 1. **Must be green to merge (GitHub branch rules)**  
-   Documented required status checks: **`Test & Build`** and **`govulncheck`**.
-   Also: squash-only merges, conversation resolution required, **approving reviews
-   not required** (`docs/current-state.md`).  
-   Practically, PR runs also show **Independent gates**, **CodeQL** / **Analyze**,
-   and Dependabot auto-merge (often skipped). Those are useful signals; only the
-   documented required names are the hard merge gate.
+   See [current state](../current-state.md) and verify the target branch as
+   described above. GitHub also enforces conversation resolution and requires
+   the branch to be current. This repository allows only squash merges.
 
 2. **Should be read before merge (humans / agents)**  
    - Copilot (and any other **requested**) review threads — `pr-review-cycle`
@@ -211,10 +214,9 @@ separate self-hosted hardware job off the PR path).
 
 1. **“Grok gate” sounds like CI** — It is a review comment/verdict, not a check
    run. Green CI ≠ Grok PASS, and Grok PASS ≠ merge approval.
-2. **Required vs “ran on the PR”** — Independent gates, CodeQL, and Analyze appear
-   next to Test & Build; only Test & Build + govulncheck are documented as
-   **required**. Confirm live rules in GitHub Settings / rulesets if in doubt
-   (API may need admin).
+2. **Required vs “ran on the PR”** — Compare the live protection contexts
+   with checks on the current head. A successful advisory check cannot
+   substitute for a missing required result.
 3. **Disabled workflows still litter the UI** — Claude Code, PR Truth Audit,
    TestDriver Tests, old debug workflows: disabled but listed. Presence ≠
    enforcement.
