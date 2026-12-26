@@ -83,20 +83,47 @@ case "$1 $2" in
       *) exit 50 ;;
     esac ;;
   "pr view")
-    case "$*" in
-      *"baseRefName"*) echo main ;;
-      *"--json headRefOid,mergeStateStatus"*)
-        case "$GH_MOCK_CASE" in
-          clean) echo '{"headRefOid":"abcdef1234567890","mergeStateStatus":"CLEAN"}' ;;
-          dirty) echo '{"headRefOid":"abcdef1234567890","mergeStateStatus":"DIRTY"}' ;;
-          moved) echo '{"headRefOid":"ffffef1234567890","mergeStateStatus":"CLEAN"}' ;;
-          failed_final) exit 52 ;;
-          *) exit 53 ;;
-        esac ;;
-      *) echo '{"url":"https://example.invalid/pr","title":"fixture","state":"OPEN","headRefOid":"abcdef1234567890","mergeStateStatus":"CLEAN","statusCheckRollup":[]}' ;;
-    esac ;;
+    # Count reads per case. A required check adds a read after the watch.
+    echo view >>"$GH_MOCK_PENDING_DIR/views"
+    n=$(wc -l <"$GH_MOCK_PENDING_DIR/views")
+    filter='.'
+    case "$GH_MOCK_CASE:$n" in
+      watch_failed:3) filter='.statusCheckRollup[0].conclusion = "FAILURE"' ;;
+      watch_mixed:3) filter='.statusCheckRollup += [{"name":"check","conclusion":"FAILURE"}]' ;;
+      watch_pending:3) filter='.statusCheckRollup += [{"name":"check","conclusion":null}]' ;;
+      watch_blank:3) filter='.statusCheckRollup[0].conclusion = ""' ;;
+      watch_missing:3) filter='.statusCheckRollup = []' ;;
+      dirty:2) filter='.mergeStateStatus = "DIRTY"' ;;
+      moved:2|watch_moved:2) filter='.headRefOid = "ffffef1234567890"' ;;
+      base_moved:2|watch_base:2) filter='.baseRefOid = "cc1234567890"' ;;
+      retargeted:2) filter='.baseRefName = "other"' ;;
+      draft:2) filter='.isDraft = true' ;;
+      closed:2) filter='.state = "CLOSED"' ;;
+      missing_base:1) filter='del(.baseRefOid)' ;;
+      missing_head:2) filter='.headRefOid = null' ;;
+      failed_final:2) exit 52 ;;
+    esac
+    jq "$filter" <<'PR'
+{"url":"https://example.invalid/pr","title":"fixture","state":"OPEN","isDraft":false,
+ "baseRefName":"main","baseRefOid":"aa1234567890","headRefOid":"abcdef1234567890",
+ "mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"check","conclusion":"SUCCESS"}]}
+PR
+    ;;
+  "pr checks") echo watch >>"$GH_MOCK_PENDING_DIR/checks" ;;
+  "api repos/toasterbook88/Axis/branches/main")
+    # The recorded baseRefOid can stay constant while the branch advances.
+    n=$(wc -l <"$GH_MOCK_PENDING_DIR/views")
+    tip=1111111111111111111111111111111111111111
+    case "$GH_MOCK_CASE:$n" in
+      live_moved:2|watch_live:2|watch_final:3) tip=2222222222222222222222222222222222222222 ;;
+      live_failed:1|watch_failed_tip:3) exit 54 ;;
+      live_malformed:1|live_missing:2) echo '{"name":"main","commit":{}}'; exit 0 ;;
+      live_renamed:2) echo '{"name":"other","commit":{"sha":"1111111111111111111111111111111111111111"}}'; exit 0 ;;
+    esac
+    printf '{"name":"main","commit":{"sha":"%s"}}\n' "$tip" ;;
   "api repos/"*)
     case "$GH_MOCK_CASE" in
+      watch_*) echo '{"contexts":["check"]}' ;;
       discovery_error) exit 54 ;;
       discovery_malformed) echo '{"contexts":"not-an-array"}' ;;
       *) echo '{"contexts":[]}' ;;
@@ -187,6 +214,21 @@ run_case() {
   mv "$tmpdir/pending" "$tmpdir/last"
   cp "$tmpdir/$scenario.out" "$tmpdir/last/out"
 }
+# A CLEAN result must describe the same revision seen before discovery.
+for scenario in watch_mixed watch_pending watch_failed watch_missing base_moved retargeted \
+    watch_moved watch_base draft closed missing_base missing_head live_moved watch_live \
+    watch_final live_failed live_malformed live_missing live_renamed watch_failed_tip; do
+  run_case "$scenario" 1
+  if grep -q 'gh pr merge' "$tmpdir/last/out"; then
+    echo "unexpected merge suggestion for $scenario" >&2
+    exit 1
+  fi
+done
+run_case watch_blank 1
+grep -qF 'required check not SUCCESS: check=PENDING' "$tmpdir/last/out"
+run_case watch_clean 0
+[[ -s "$tmpdir/last/checks" ]]
+[[ "$(wc -l <"$tmpdir/last/views")" == 3 ]]
 run_case clean 0
 run_case dirty 1
 run_case moved 1
