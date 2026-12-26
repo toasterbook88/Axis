@@ -15,11 +15,17 @@ change to single-node file planning and the llama-server start path.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
    paths in the canonical `.ollama/models/manifests` directory. An unrelated
    directory named `manifests` alone is insufficient evidence.
-2. Exclude these inputs before ranking, regardless of listener state. Do not
+2. Recognize a canonical manifest path before opening a file or doing an
+   inventory lookup. For a path request, compare cleaned paths before names
+   and never replace an explicit path with a different file of the same name.
+   For equally matching inventory entries on different targets, use the
+   native file's metadata over an Ollama row regardless of snapshot order.
+   Retain model name and basename lookup for bare names.
+3. Exclude these inputs before ranking, regardless of listener state. Do not
    award locality for a matching Ollama entry. Reject a native profile on a
    target whose inventory identifies the same cleaned path as Ollama. Other
    eligible targets remain selectable. A refusal cannot yield launch arguments.
-3. Before native dispatch on the target, check for a regular file and the four
+4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
    arbitrary alias or a symlink. Fail before spawning the server, skip readiness
    probing and report a failed start separately from a post-launch probe failure.
@@ -45,7 +51,10 @@ renamed JSON. Contacting a runtime cannot make a manifest into a weights file.
 
 ## Tests
 
-Use synthetic inventory, listening and absent runtimes, locality collisions,
+Reverse synthetic inventory order for conflicting paths and duplicate
+basenames. Check the selected path, target and size. A canonical manifest
+must never produce a launch profile. Cover listening and absent runtimes,
+locality collisions,
 refused profiles, target conflicts, generic directories, aliased JSON, valid
 GGUF magic and stubbed launch and probe outcomes. Exercise explicit engines
 and the existing review and CI gates. Do not run inference.
