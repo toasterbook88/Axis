@@ -164,15 +164,17 @@ Observed on recent PRs, independent of Axis CI YAML:
 ```bash
 # From the repository, inspect the live protected branch and review a PR.
 gh api 'repos/{owner}/{repo}/branches/main/protection/required_status_checks' --jq '{strict, contexts}'
-read -r -p "PR number? " pr
-./hack/pr-review-cycle.sh "$pr"
+./hack/pr-review-cycle.sh 123  # Replace 123 with the pull request number.
 ```
 
-Exit **0** = required checks green, no pending requested review, no unresolved
-threads, merge state `CLEAN`. The helper reads the target branch's required
-checks. If your account lacks permission to inspect protection, ask a maintainer
-to verify it. An API failure leaves the result unknown. A draft can have green
-checks while the merge gate remains closed. The script never merges.
+Exit **0** means the PR is open and out of draft, required checks are green,
+no requested reviews are pending, all threads are resolved and the merge
+state is `CLEAN`. The helper also checks that the head, target branch,
+recorded base commit and live base tip stayed the same between reads.
+
+If you cannot read branch protection, ask a maintainer to check it.
+An API failure leaves the result unknown. A draft can have green checks
+while the merge gate remains closed. The script never merges.
 
 ---
 
