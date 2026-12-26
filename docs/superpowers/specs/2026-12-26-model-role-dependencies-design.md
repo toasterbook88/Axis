@@ -56,3 +56,17 @@ Check binary keys and values, both null forms, malformed and partial inputs, the
 unrelated node config FIFO under a deadline, including invalid arguments.
 
 ## Review
+
+Kind: spec
+Reviewer: rolespec
+Model: OpenAI
+Base: 83667c634
+Head: a65c2c9a8
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Minor. Raw YAML nodes can misidentify binary or null values. Fixed in 2328dd0d6.
+2. Minor. Name the inspected selectors in both formats. Fixed in 2328dd0d6.
+
+No open questions. The reviewer compared the routing and normalization code
+with an isolated probe of encoded configuration and agent defaults.
