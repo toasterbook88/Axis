@@ -15,7 +15,8 @@ Report each `roles.*.model`, `bindings[].wire_model` and `bindings[].runtime_mod
 match in file order by fixed field label and one-based YAML line. Ignore role
 names, backend labels, comments and unrelated values. Include disabled routes.
 
-Report a local static scope, one source named `axis`, its state (`inspected` or
+Label the scope `local_ai_roles_and_bindings` in JSON and name these fields in
+text, including for zero matches. Report one source named `axis` (`inspected` or
 `unobserved`) and a matches array. Always report `retirement_authorized: false`
 in JSON and warn about the same limit in text. A report, including an incomplete
 one, succeeds. Never print the ID, paths, names, raw configuration or parser
@@ -23,14 +24,16 @@ errors. Redact flag errors for this command. No network, subprocesses or writes.
 
 Use the existing YAML node parser. Require one mapping document, reject aliases,
 merge keys, duplicate keys, complex keys, nesting over 64 and malformed selector
-containers. This is a structural reference scan, not full route validation.
+containers. Decode scalar keys and selectors as YAML strings before comparison
+and duplicate detection, including binary tags. Plain null selects nothing.
+Quoted 'null' is a literal ID. Scan structure without full route validation.
 On unsupported input discard partial matches and report unobserved. Bound reads
 to 4 MiB and reject missing, unreadable, nonregular and final symlink inputs.
 A FIFO must never block startup or inspection.
 
 ## Non-goals
 
-No external application discovery in this change. No evidence of active use,
+Exclude agent defaults and external applications. No evidence of active use,
 model availability, remote consumers, permission to stop or safe retirement.
 
 ## Alternatives
@@ -49,7 +52,7 @@ file reads. No performance optimization is proposed for one bounded input.
 
 Use isolated homes, exercise the real command tree, both formats, sorted source
 positions, collisions, binding-only matches, whitespace, redaction and no hits.
-Check malformed and partial inputs, the size limit, symlinks, FIFOs and an
+Check binary keys and values, both null forms, malformed and partial inputs, the size limit, symlinks, FIFOs and an
 unrelated node config FIFO under a deadline, including invalid arguments.
 
 ## Review
