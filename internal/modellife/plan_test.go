@@ -88,3 +88,34 @@ func TestPlanStartRequiresLlamaServerTool(t *testing.T) {
 		t.Fatalf("expected missing tool error, got %v", err)
 	}
 }
+
+func TestNativeRejectsManifest(t *testing.T) {
+	n := storageNode()
+	n.DiskWeights = []models.DiskWeight{{Path: "/mnt/models/archive.gguf", Format: "ollama"}}
+	for _, p := range []string{"/mnt/models/.ollama/models/manifests/registry.example/library/x/latest", "/mnt/models/archive.gguf"} {
+		if plan, err := planStartDefault(n, p, 12345); err == nil || len(plan.Argv) > 0 {
+			t.Errorf("accepted manifest %s", p)
+		}
+	}
+}
+
+func TestNativeArgvRefusesInvalidProfiles(t *testing.T) {
+	n := storageNode()
+	good, err := planStartDefault(n, "/mnt/models/manifests/a/b/c/fixture", 12345)
+	if err != nil || len(good.Argv) == 0 {
+		t.Fatalf("native file refused: %v", err)
+	}
+	for _, edit := range []func(*models.ModelRunProfile){
+		func(p *models.ModelRunProfile) { p.Refusals = []string{"blocked"} },
+		func(p *models.ModelRunProfile) { p.SpecSource = "ollama-manifest" },
+		func(p *models.ModelRunProfile) { p.ArtifactKind = models.ArtifactOllamaModelName },
+		func(p *models.ModelRunProfile) { p.WeightsPath += " " },
+		func(p *models.ModelRunProfile) { p.WeightsPath += "/../other" },
+	} {
+		p := good.Profile
+		edit(&p)
+		if argv, err := ArgvFromProfile(p); err == nil || len(argv) > 0 {
+			t.Errorf("projected refused profile: %+v", p)
+		}
+	}
+}

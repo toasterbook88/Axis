@@ -606,14 +606,52 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 	return nil
 }
 
+// An explicit path cannot be satisfied by a different file of the same name.
+// Within each match class, prefer native metadata over an archived manifest.
+func lookupModelWeight(input string, nodes []models.NodeFacts, allowName bool) *models.DiskWeight {
+	clean := path.Clean(input)
+	var best *models.DiskWeight
+	bestRank := 0
+	bestNative := false
+	for _, n := range nodes {
+		for i := range n.DiskWeights {
+			w := &n.DiskWeights[i]
+			if !w.Runnable() {
+				continue
+			}
+			var rank int
+			switch {
+			case path.Clean(w.Path) == clean:
+				rank = 3
+			case allowName && strings.EqualFold(w.Name, input):
+				rank = 2
+			case allowName && strings.EqualFold(path.Base(w.Path), input):
+				rank = 1
+			default:
+				continue
+			}
+			native := models.CheckNativeWeights(models.ModelFormat(w.Format), w.Source, w.Path) == nil
+			if rank > bestRank || (rank == bestRank && native && !bestNative) {
+				best, bestRank, bestNative = w, rank, native
+			}
+		}
+	}
+	return best
+}
+
 func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
-	input = strings.TrimSpace(input)
 	if input == "" {
 		return models.ModelSpec{}, fmt.Errorf("model spec or weights path is required")
 	}
+	if err := models.CheckNativeWeights("", "", input); err != nil {
+		return models.ModelSpec{}, err
+	}
 
-	// 1. Check if input is a local file
-	if fi, err := os.Stat(input); err == nil && !fi.IsDir() {
+	// A parsed spec is authoritative. A local file alone may be an archive
+	// unrelated to the weights observed at the same path on the target.
+	fi, err := os.Stat(input)
+	local := err == nil && fi.Mode().IsRegular()
+	if local {
 		content, readErr := os.ReadFile(input)
 		if readErr == nil {
 			var spec models.ModelSpec
@@ -629,20 +667,17 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 				}
 			}
 		}
-		spec := models.ModelSpecFromPath(input, fi.Size())
-		return spec, nil
 	}
-
-	// 2. Check cluster snapshot DiskWeights
+	bare := !strings.Contains(input, "/")
 	if snap != nil {
-		for _, n := range snap.Nodes {
-			for _, dw := range n.DiskWeights {
-				if dw.Runnable() && (strings.EqualFold(dw.Name, input) || strings.EqualFold(dw.Path, input) || strings.EqualFold(filepath.Base(dw.Path), filepath.Base(input))) {
-					spec := models.ModelSpecFromDiskWeight(dw)
-					return spec, nil
-				}
-			}
+		if w := lookupModelWeight(input, snap.Nodes, bare && !local); w != nil {
+			return models.ModelSpecFromDiskWeight(*w), nil
 		}
+	}
+	if local {
+		return models.ModelSpecFromPath(input, fi.Size()), nil
+	}
+	if snap != nil && bare {
 		// Check resident models
 		for _, n := range snap.Nodes {
 			for _, res := range n.ResidentModels {
@@ -651,15 +686,21 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 					if weightMB <= 0 {
 						weightMB = 2048
 					}
+					format := models.ModelFormatGGUF
+					engine := models.EngineLlamaCpp
+					if strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama) {
+						format = models.ModelFormatOllama
+						engine = models.EngineOllama
+					}
 					spec := models.ModelSpec{
 						Schema:           "axis.model-spec/v1",
-						ID:               models.ModelSpecID(res.Name, models.ModelFormatGGUF, weightMB),
+						ID:               models.ModelSpecID(res.Name, format, weightMB),
 						Name:             res.Name,
-						Format:           models.ModelFormatGGUF,
+						Format:           format,
 						Source:           "resident-model",
 						ObservedAt:       time.Now().UTC(),
 						Accelerators:     []models.AcceleratorType{models.AcceleratorCUDA, models.AcceleratorMetal, models.AcceleratorROCm, models.AcceleratorCPU},
-						SupportedEngines: []string{"llama.cpp"},
+						SupportedEngines: []string{engine},
 						ParallelismModes: []string{"single-node"},
 						Memory: models.ModelMemoryRequirements{
 							WeightSizeMB:      weightMB,
@@ -675,7 +716,7 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 		}
 	}
 
-	// 3. If input ends with .gguf or has path separators, construct an unobserved spec with default estimate
+	// Preserve the estimate for an unobserved file.
 	base := filepath.Base(input)
 	ext := strings.ToLower(filepath.Ext(base))
 	if ext == ".gguf" || ext == ".safetensors" || strings.Contains(input, "/") {
@@ -769,7 +810,8 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return err
 	}
 	startErr := runner.Start(ctx, nf, cfgNode, plan)
-	if startErr == nil {
+	launched := startErr == nil
+	if launched {
 		startErr = runner.Probe(ctx, nf, cfgNode, plan.Port)
 	}
 
@@ -817,6 +859,9 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return writeErr
 	}
 	if startErr != nil {
+		if !launched {
+			return fmt.Errorf("model start failed: %w", startErr)
+		}
 		return fmt.Errorf("started but probe failed: %w", startErr)
 	}
 	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
@@ -1694,7 +1739,16 @@ func shellQuery(port int, req modellife.QueryRequest) (string, error) {
 }
 
 func shellStart(argv []string, port int) string {
-	return shellStartLabeled("llama-server", argv, port)
+	// ArgvFromProfile emits a fixed "-m path" prefix. Inspect that exact
+	// argument on the target, including renamed JSON and symlink aliases.
+	if len(argv) < 3 || argv[1] != "-m" {
+		return "echo 'missing llama-server weights argument' >&2; exit 1"
+	}
+	check := "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
+    echo 'refusing llama-server input: expected a readable regular file with GGUF magic' >&2
+    exit 1
+fi; `
+	return check + shellStartLabeled("llama-server", argv, port)
 }
 
 func shellStartLabeled(label string, argv []string, port int) string {

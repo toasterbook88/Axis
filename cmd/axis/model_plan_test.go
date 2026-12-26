@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/toasterbook88/axis/internal/modellife"
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
 )
@@ -129,8 +131,9 @@ func TestRunModelPlanFromSpecFile(t *testing.T) {
 		Timestamp: time.Now().UTC(),
 		Nodes: []models.NodeFacts{
 			{
-				Name:   "box1",
-				Status: models.StatusComplete,
+				Name:        "box1",
+				Status:      models.StatusComplete,
+				DiskWeights: []models.DiskWeight{{Name: "archive", Path: specFile, Format: "ollama", Bytes: 19}},
 				Resources: &models.Resources{
 					RAMFreeMB:  8000,
 					RAMTotalMB: 16000,
@@ -262,5 +265,173 @@ func TestRunModelPlanTextOutput(t *testing.T) {
 	}
 	if !strings.Contains(out, "Recommended Placement: worker1") {
 		t.Errorf("output missing recommendation: %s", out)
+	}
+}
+
+func nativeTestNode(name, mount string, rows ...models.DiskWeight) models.NodeFacts {
+	return models.NodeFacts{
+		Name: name, Status: models.StatusComplete,
+		Resources: &models.Resources{
+			RAMFreeMB: 8192, RAMTotalMB: 8192,
+			Volumes: []models.Volume{{Mount: mount, Kind: "local"}},
+		},
+		Tools:       []models.ToolInfo{{Name: models.ToolLlamaServer}},
+		DiskWeights: rows,
+	}
+}
+
+func TestNativeResidentEligibility(t *testing.T) {
+	n := nativeTestNode("worker", "/weights")
+	n.ResidentModels = []models.ResidentModel{{Name: "fixture", Runtime: "ollama", WeightSizeMB: 1024}}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}
+	observeModelNodes(snap)
+	spec, err := resolveModelSpec("fixture", snap)
+	wantID := models.ModelSpecID("fixture", models.ModelFormatOllama, 1024)
+	if err != nil || spec.Format != models.ModelFormatOllama || spec.ID != wantID ||
+		strings.Join(spec.SupportedEngines, ",") != "ollama" {
+		t.Errorf("lost runtime: %+v %v", spec, err)
+	}
+	for _, listening := range []bool{false, true} {
+		snap.Nodes[0].Ollama = &models.OllamaInfo{Listening: listening}
+		plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
+		if err != nil || len(plan.Candidates) != 0 || plan.Selected != nil || len(plan.Excluded) != 1 {
+			t.Errorf("accepted resident: %+v %v", plan, err)
+		}
+	}
+}
+
+func TestNativeLookupPreservesInput(t *testing.T) {
+	dir := t.TempDir()
+	weights := filepath.Join(dir, "item.gguf")
+	canonical := filepath.Join(dir, ".ollama/models/manifests/registry.example/library/item/latest")
+	if err := os.WriteFile(weights, []byte(`{"schemaVersion":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	native := models.DiskWeight{Path: weights, Name: "item", Format: "gguf", Bytes: 4096 << 20}
+	other := native
+	other.Path = filepath.Join(dir, "other/item.gguf")
+	other.Bytes = 1 << 20
+	shadow := other
+	shadow.Path = filepath.Join(dir, "other/latest")
+	archive := models.DiskWeight{Path: dir + "/./item.gguf", Name: "item", Source: "ollama-manifest", Bytes: 19}
+	archived := nativeTestNode("archive", dir, archive)
+	unrelated := nativeTestNode("other", dir, other, shadow)
+	target := nativeTestNode("target", dir, native)
+	for _, rows := range [][]models.NodeFacts{{archived, unrelated, target}, {target, unrelated, archived}} {
+		snap := &models.ClusterSnapshot{Nodes: rows}
+		observeModelNodes(snap)
+		if s, err := resolveModelSpec(canonical, snap); err == nil {
+			t.Errorf("manifest resolved as %q", s.WeightsPath)
+		}
+		for _, input := range []string{weights, dir + "/./item.gguf"} {
+			spec, err := resolveModelSpec(input, snap)
+			if err != nil || spec.WeightsPath != weights || spec.Memory.WeightSizeMB != 4096 {
+				t.Errorf("wrong weights for %q: %+v %v", input, spec, err)
+			}
+			plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
+			if err != nil || plan.Selected == nil || plan.Selected.Node != "target" || plan.Selected.WeightsPath != weights {
+				t.Errorf("selection for %q: %+v %v", input, plan.Selected, err)
+			}
+			if len(plan.Candidates) != 2 || !plan.Candidates[0].HasLocalWeights || plan.Candidates[1].HasLocalWeights {
+				t.Errorf("locality for %q: %+v", input, plan.Candidates)
+			}
+		}
+	}
+	target.Resources.RAMFreeMB = 3000
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{archived, target}}
+	observeModelNodes(snap)
+	spec, err := resolveModelSpec(weights, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := modelplan.PlanSingleNode(snap, spec, 12345); err != nil || plan.Selected != nil {
+		t.Errorf("undersized target selected: %+v %v", plan.Selected, err)
+	}
+}
+
+func TestNativeParentAfterSymlink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/archive/sub", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"/archive/sub", dir+"/alias"); err != nil {
+		t.Fatal(err)
+	}
+	raw := dir + "/alias/../item.gguf"
+	if err := os.WriteFile(raw, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clean := filepath.Clean(raw)
+	if err := os.WriteFile(clean, []byte("GGUF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n := nativeTestNode("target", dir)
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}
+	observeModelNodes(snap)
+	if _, err := resolveModelSpec(raw, snap); err == nil {
+		t.Error("parent component accepted during lookup")
+	}
+	s := models.ModelSpecFromPath(raw, 1<<20)
+	if plan, err := modelplan.PlanSingleNode(snap, s, 12345); err == nil && (plan.Selected != nil || len(plan.Candidates) != 0) {
+		t.Error("parent component accepted during planning")
+	}
+	p := models.NewPlanProfile(n, models.ModelSpecFromPath(clean, 1<<20), 12345, "")
+	p.PortSource = models.PortSourceExplicit
+	c := modelStartCmd()
+	if err := c.Flags().Set("from-plan", writeProfile(t, p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Flags().Set("weights", raw); err != nil {
+		t.Fatal(err)
+	}
+	override, err := profileForModelStart(c, "", raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := modellife.PlanStartProfile(n, override); err == nil || len(plan.Argv) > 0 {
+		t.Errorf("parent component in override yielded %v", plan.Argv)
+	}
+}
+
+func TestNativeBoundaryWhitespace(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "item.gguf")
+	if err := os.WriteFile(p, []byte("GGUF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p+" ", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := resolveModelSpec(p+" ", nil); err == nil {
+		t.Errorf("changed path to %q", s.WeightsPath)
+	}
+	n := nativeTestNode("target", filepath.Dir(p))
+	profile := models.ModelRunProfile{WeightsPath: p + " ", Port: 12345, PortSource: models.PortSourceExplicit}
+	if plan, err := modellife.PlanStartProfile(n, profile); err == nil || len(plan.Argv) > 0 {
+		t.Errorf("changed path to %v", plan.Argv)
+	}
+}
+
+func TestNativeLookupSkipsPipe(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "item.gguf")
+	if err := exec.Command("mkfifo", p).Run(); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	row := models.DiskWeight{Path: p, Name: "item", Format: "gguf", Bytes: 1 << 30}
+	results := make(chan models.ModelSpec, 1)
+	go func() {
+		spec, _ := resolveModelSpec(p, &models.ClusterSnapshot{Nodes: []models.NodeFacts{{DiskWeights: []models.DiskWeight{row}}}})
+		results <- spec
+	}()
+	select {
+	case spec := <-results:
+		if spec.Memory.WeightSizeMB != 1024 {
+			t.Errorf("expected inventory size, got %+v", spec)
+		}
+	case <-time.After(2 * time.Second):
+		// Unblock an accidental read on the regression path.
+		if f, err := os.OpenFile(p, os.O_RDWR, 0); err == nil {
+			_ = f.Close()
+		}
+		t.Fatal("blocked on local pipe")
 	}
 }

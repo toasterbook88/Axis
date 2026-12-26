@@ -309,10 +309,50 @@ func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
 	return profile, nil
 }
 
+// CheckNativeWeights checks the original spelling before a planner can
+// normalize a path. A parent after a symlink may select another file.
+func CheckNativeWeights(format ModelFormat, source, weights string) error {
+	if strings.TrimSpace(weights) != weights || strings.Contains("/"+weights+"/", "/../") {
+		return fmt.Errorf("weights path must not contain parent components or boundary whitespace")
+	}
+	if isOllamaArtifact(format, source, weights) {
+		return fmt.Errorf("archived Ollama manifests cannot be used by llama-server")
+	}
+	return nil
+}
+
+func isOllamaArtifact(format ModelFormat, source, weights string) bool {
+	return strings.EqualFold(strings.TrimSpace(string(format)), EngineOllama) ||
+		strings.EqualFold(strings.TrimSpace(source), "ollama-manifest") ||
+		strings.Contains("/"+path.Clean(weights), "/.ollama/models/manifests/")
+}
+
+// HasOllamaWeight checks the requested path on this target only.
+func (node NodeFacts) HasOllamaWeight(weights string) bool {
+	clean := path.Clean(weights)
+	if clean == "." {
+		return false
+	}
+	for _, w := range node.DiskWeights {
+		if path.Clean(w.Path) == clean && isOllamaArtifact(ModelFormat(w.Format), w.Source, w.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckNativeWeights also rejects a named model disguised as a file profile.
+func (p ModelRunProfile) CheckNativeWeights() error {
+	if p.ArtifactKind == ArtifactOllamaModelName {
+		return fmt.Errorf("an Ollama model name is not a llama-server weights file")
+	}
+	return CheckNativeWeights(p.Format, p.SpecSource, p.WeightsPath)
+}
+
 // NewPlanProfile builds the advisory profile for one node. Refusals are
 // recorded on the profile. The caller does not exec it.
 func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID string) ModelRunProfile {
-	weights := path.Clean(strings.TrimSpace(spec.WeightsPath))
+	weights := spec.WeightsPath
 	profile := ModelRunProfile{
 		Schema:                ModelRunSchema,
 		Node:                  node.Name,
@@ -328,6 +368,15 @@ func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID stri
 		Port:                  port,
 		PortSource:            PortSourcePlanDefault,
 		SnapshotPublicationID: publicationID,
+	}
+	if err := profile.CheckNativeWeights(); err != nil {
+		profile.Refusals = append(profile.Refusals, err.Error())
+	} else {
+		weights = path.Clean(weights)
+		profile.WeightsPath = weights
+		if node.HasOllamaWeight(weights) {
+			profile.Refusals = append(profile.Refusals, "target reports Ollama inventory at the requested weights path")
+		}
 	}
 	if tool, ok := toolByName(node, ToolLlamaServer); ok {
 		profile.EngineBinary = tool.Path
@@ -384,8 +433,10 @@ func (p ModelRunProfile) Validate() error {
 	if p.Port < 1 || p.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535")
 	}
-	weights := path.Clean(strings.TrimSpace(p.WeightsPath))
-	if weights == "" || weights == "." {
+	if err := p.CheckNativeWeights(); err != nil {
+		return err
+	}
+	if path.Clean(p.WeightsPath) == "." {
 		return fmt.Errorf("weights path is required")
 	}
 	if err := p.validateDevicePin(); err != nil {

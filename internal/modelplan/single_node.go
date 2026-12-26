@@ -2,6 +2,7 @@ package modelplan
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -87,6 +88,7 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 	}
 
 	reqMemory := spec.Memory.TotalMemoryMB()
+	inputErr := models.CheckNativeWeights(spec.Format, spec.Source, spec.WeightsPath)
 
 	// Only raw advisory comparisons may omit observation times. A snapshot's
 	// own timestamp or publication cannot establish freshness for its rows.
@@ -112,6 +114,11 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 			exclusions = append(exclusions, fmt.Sprintf("node status %s is not complete", node.Status))
 		}
 
+		if inputErr != nil {
+			exclusions = append(exclusions, inputErr.Error())
+		} else if node.HasOllamaWeight(spec.WeightsPath) {
+			exclusions = append(exclusions, "target reports Ollama inventory at the requested weights path")
+		}
 		// 2. Port availability check
 		portOccupied := false
 		var occupiedBy string
@@ -316,10 +323,16 @@ func matchesAccelerator(acc string, requested []models.AcceleratorType) bool {
 func hasLocalWeights(node models.NodeFacts, spec models.ModelSpec) bool {
 	specName := strings.ToLower(strings.TrimSpace(spec.Name))
 	for _, dw := range node.DiskWeights {
-		if !dw.Runnable() {
+		if !dw.Runnable() || models.CheckNativeWeights(models.ModelFormat(dw.Format), dw.Source, dw.Path) != nil {
 			continue
 		}
-		if strings.EqualFold(dw.Name, spec.Name) || strings.EqualFold(dw.Path, spec.WeightsPath) {
+		if spec.WeightsPath != "" {
+			if path.Clean(dw.Path) == path.Clean(spec.WeightsPath) {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(dw.Name, spec.Name) {
 			return true
 		}
 		if specName != "" && strings.Contains(strings.ToLower(dw.Path), specName) {

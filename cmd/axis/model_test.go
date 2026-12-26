@@ -453,7 +453,7 @@ func TestShellStartRefusesOccupiedPort(t *testing.T) {
 printf '%s\n' 4242
 `)
 
-	cmd := exec.Command("/bin/sh", "-c", shellStart([]string{"/bin/true"}, 8081))
+	cmd := exec.Command("/bin/sh", "-c", shellStartLabeled("llama-server", []string{"/bin/true"}, 8081))
 	cmd.Env = []string{"PATH=" + dir}
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
@@ -471,7 +471,7 @@ func TestShellStartAllowsFreePort(t *testing.T) {
 exit 1
 `)
 
-	cmd := exec.Command("/bin/sh", "-c", shellStart([]string{"/bin/true"}, 8082))
+	cmd := exec.Command("/bin/sh", "-c", shellStartLabeled("llama-server", []string{"/bin/true"}, 8082))
 	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("shellStart: %v: %s", err, out)
@@ -480,7 +480,7 @@ exit 1
 
 func TestShellStartFailsWithoutPortInspectionTool(t *testing.T) {
 	dir := t.TempDir()
-	cmd := exec.Command("/bin/sh", "-c", shellStart([]string{"/bin/true"}, 8083))
+	cmd := exec.Command("/bin/sh", "-c", shellStartLabeled("llama-server", []string{"/bin/true"}, 8083))
 	cmd.Env = []string{"PATH=" + dir}
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
@@ -769,5 +769,87 @@ func TestModelRefreshHonorsOperationBudget(t *testing.T) {
 		if err != nil || !called {
 			t.Fatalf("refresh called=%t err=%v", called, err)
 		}
+	}
+}
+
+type rejectedNativeRunner struct{ fakeModelRunner }
+
+func (r *rejectedNativeRunner) Start(context.Context, models.NodeFacts, *config.NodeConfig, modellife.StartPlan) error {
+	return errors.New("invalid GGUF")
+}
+
+func TestNativeStartFailureSkipsProbe(t *testing.T) {
+	stubModelSnapshot(t, testSnap())
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	r := &rejectedNativeRunner{}
+	c := modelStartCmd()
+	var buf bytes.Buffer
+	c.SetOut(&buf)
+	if err := c.Flags().Set("format", "json"); err != nil {
+		t.Fatal(err)
+	}
+	err := runModelStart(t.Context(), c, "storage", "/mnt/models/archive.gguf", 12345, r)
+	var receipt models.ModelOperationReceipt
+	if err == nil || !strings.Contains(err.Error(), "model start failed: invalid GGUF") || len(r.probed) > 0 {
+		t.Fatalf("unexpected launch result: %v, probes %v", err, r.probed)
+	}
+	if json.Unmarshal(buf.Bytes(), &receipt) != nil || receipt.Status != models.ModelOperationFailed || receipt.Disposition != "failed" {
+		t.Errorf("wrong rejection: %v %s", err, buf.String())
+	}
+}
+
+func TestNativeTargetInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		launch        bool
+	}{
+		{"json", `{"schemaVersion":2}`, false},
+		{"symlink", "{}", false},
+		{"short", "GGU", false},
+		{"directory", "", false},
+		{"missing", "", false},
+		{"read error", "GGUF", false},
+		{"valid prefix", "GGUF\x03\x00\x00\x00", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			w := filepath.Join(dir, "manifests/a/b/c/quoted ' entry")
+			if err := os.MkdirAll(filepath.Dir(w), 0700); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "missing":
+			case "directory":
+				w = filepath.Dir(w)
+			case "symlink":
+				if err := os.WriteFile(w+".json", []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(w+".json", w); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(w, []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "read error" {
+				writeModelTestExecutable(t, filepath.Join(dir, "head"), "#!/bin/sh\nprintf GGUF\nexit 1\n")
+			}
+			writeModelTestExecutable(t, filepath.Join(dir, "fuser"), "#!/bin/sh\nexit 1\n")
+			writeModelTestExecutable(t, filepath.Join(dir, "nohup"), "#!/bin/sh\nprintf '%s' \"$3\" > \"$MARKER\"\n")
+			marker := filepath.Join(dir, "launched")
+			cmd := exec.Command("/bin/sh", "-c", shellStart([]string{"/bin/true", "-m", w}, 12345)+"\nwait")
+			cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "MARKER=" + marker}
+			out, err := cmd.CombinedOutput()
+			got, readErr := os.ReadFile(marker)
+			if tc.launch {
+				if err != nil || readErr != nil || string(got) != w {
+					t.Fatalf("expected %q, got %q (%v, %v) %s", w, got, err, readErr, out)
+				}
+			} else if err == nil || !strings.Contains(string(out), "GGUF") || !os.IsNotExist(readErr) {
+				t.Fatalf("expected rejection before launch: %s %v marker=%q (%v)", out, err, got, readErr)
+			}
+		})
 	}
 }

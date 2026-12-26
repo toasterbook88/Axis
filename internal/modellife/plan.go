@@ -29,6 +29,10 @@ func PlanStartProfile(node models.NodeFacts, profile models.ModelRunProfile) (St
 	if err := profile.Validate(); err != nil {
 		return StartPlan{}, err
 	}
+	profile.WeightsPath = path.Clean(profile.WeightsPath)
+	if node.HasOllamaWeight(profile.WeightsPath) {
+		return StartPlan{}, fmt.Errorf("target Ollama inventory cannot be used as llama-server weights")
+	}
 	refusals := append([]string{}, profile.Refusals...)
 	if profile.PortSource != models.PortSourceExplicit {
 		refusals = append(refusals, fmt.Sprintf("port source %s requires an explicit port", profile.PortSource))
@@ -63,7 +67,7 @@ func PlanStartProfile(node models.NodeFacts, profile models.ModelRunProfile) (St
 	return StartPlan{
 		Node:    profile.Node,
 		Port:    profile.Port,
-		Weights: path.Clean(strings.TrimSpace(profile.WeightsPath)),
+		Weights: profile.WeightsPath,
 		Volume:  profile.Volume,
 		Argv:    argv,
 		Profile: profile,
@@ -89,7 +93,6 @@ func normalizeStartProfile(node models.NodeFacts, profile models.ModelRunProfile
 	if profile.BindHost == "" {
 		profile.BindHost = "127.0.0.1"
 	}
-	profile.WeightsPath = path.Clean(strings.TrimSpace(profile.WeightsPath))
 	if hasTool(node, models.ToolLlamaServer) {
 		if bin := toolPath(node, models.ToolLlamaServer); bin != "" {
 			profile.EngineBinary = bin
@@ -123,6 +126,12 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 	if profile.Engine != models.EngineLlamaCpp {
 		return nil, fmt.Errorf("engine %q is not supported", profile.Engine)
 	}
+	if len(profile.Refusals) > 0 {
+		return nil, fmt.Errorf("refused profile: %s", strings.Join(profile.Refusals, "; "))
+	}
+	if err := profile.CheckNativeWeights(); err != nil {
+		return nil, err
+	}
 	if profile.BindHost != "127.0.0.1" {
 		return nil, fmt.Errorf("bind host must be 127.0.0.1")
 	}
@@ -136,7 +145,7 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 	if bin == "" {
 		bin = models.ToolLlamaServer
 	}
-	weights := path.Clean(strings.TrimSpace(profile.WeightsPath))
+	weights := path.Clean(profile.WeightsPath)
 	argv := []string{bin, "-m", weights, "--port", strconv.Itoa(profile.Port), "--host", "127.0.0.1"}
 	if profile.ContextTokens != nil {
 		argv = append(argv, "-c", strconv.Itoa(*profile.ContextTokens))
