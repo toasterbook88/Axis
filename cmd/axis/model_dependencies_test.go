@@ -63,8 +63,14 @@ bindings:
 			t.Fatal(out)
 		}
 	}
-	if got := dependencyRun(t, "absent"); !strings.Contains(got, "0 matches") || !strings.Contains(got, "roles and bindings") {
-		t.Fatal(got)
+	if one := dependencyRun(t, "other"); !strings.Contains(one, "1 match\n") {
+		t.Fatal(one)
+	}
+	empty := dependencyRun(t, "absent")
+	for _, want := range []string{"0 matches", "roles.*.model", "bindings[].wire_model", "bindings[].runtime_model"} {
+		if !strings.Contains(empty, want) {
+			t.Fatalf("missing %q in %q", want, empty)
+		}
 	}
 }
 

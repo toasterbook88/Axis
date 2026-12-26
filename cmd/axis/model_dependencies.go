@@ -44,10 +44,15 @@ configuration is unobserved. This command never authorizes retirement.`,
 			}
 			var out strings.Builder
 			out.WriteString("Local AI roles and bindings only, including disabled routes. Retirement is not authorized.\n")
+			out.WriteString("Scope includes roles.*.model, bindings[].wire_model and bindings[].runtime_model.\n")
 			for _, s := range report.Sources {
 				fmt.Fprintf(&out, "%s  %s", s.Source, s.State)
 				if s.State == "inspected" {
-					fmt.Fprintf(&out, "  %d matches", len(s.Matches))
+					if len(s.Matches) == 1 {
+						out.WriteString("  1 match")
+					} else {
+						fmt.Fprintf(&out, "  %d matches", len(s.Matches))
+					}
 				}
 				out.WriteByte('\n')
 				for _, m := range s.Matches {
