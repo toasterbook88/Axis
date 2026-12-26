@@ -15,8 +15,8 @@
 #   --allow-pending LOGIN  do not wait for this reviewer (it will not answer); printed as a waiver
 #
 # Exit codes:
-#   0  required checks green; no pending requested review; no unresolved threads
-#   1  tool failure, timeout, or required checks not green
+#   0  unchanged open, non-draft PR is CLEAN with green checks and no pending reviews or threads
+#   1  tool failure, timeout, changed revision, or merge requirements not met
 #   2  checks green but unresolved review threads remain (judgment needed)
 #   3  a requested review is still pending (the list is printed); do not merge
 #
@@ -60,6 +60,48 @@ require_clean_merge_state() {
     echo "error: merge state is not CLEAN: $merge_state" >&2
     return 1
   fi
+}
+
+# Bind protection discovery, check results and the final decision to one PR
+# revision. A retarget can change the required checks even at the same base OID.
+read_pr() {
+  gh pr view "$PR" --json url,title,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeStateStatus,statusCheckRollup
+}
+
+pr_revision() {
+  jq -ce '[.baseRefName, .baseRefOid, .headRefOid]
+    | select(all(.[]; type == "string" and length > 0))'
+}
+
+require_same_revision() {
+  local current
+  if ! current="$(pr_revision <<<"$1")" || [[ "$current" != "$2" ]]; then
+    echo "error: PR base or head changed or unavailable during review, re-run" >&2
+    return 1
+  fi
+}
+
+# Checks can be rerun or disappear while the review is waiting.
+require_green_rollup() {
+  local name conclusion
+  for name in "${REQUIRED_CHECKS[@]}"; do
+    conclusion="$(jq -r --arg n "$name" '
+      [
+        .statusCheckRollup[]?
+        | select((.name // "") == $n or (.context // "") == $n)
+        | (.conclusion // .state // "PENDING") | ascii_upcase
+      ] | unique | join(",")
+    ' <<<"$1")"
+    if [[ -z "$conclusion" ]]; then
+      echo "error: required check context missing from rollup: $name" >&2
+      return 1
+    fi
+    # One successful run cannot hide a pending or failed run of the same name.
+    if [[ "$conclusion" != "SUCCESS" ]]; then
+      echo "error: required check not SUCCESS: $name=$conclusion" >&2
+      return 1
+    fi
+  done
 }
 
 now_epoch() { date +%s; }
@@ -277,7 +319,6 @@ while (($# > 0)); do
       ;;
     --merge)
       echo "error: --merge removed; this script is fail-closed and will not merge" >&2
-      echo "merge manually after evaluating comments: gh pr merge $PR --squash" >&2
       exit 1
       ;;
     *)
@@ -310,7 +351,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 # Dynamically fetch required checks and repo info.
-base_branch="$(gh pr view "$PR" --json baseRefName --jq .baseRefName)"
+pr_json="$(read_pr)"
+revision="$(pr_revision <<<"$pr_json")" || { echo "error: missing PR base or head" >&2; exit 1; }
+base_branch="$(jq -r .baseRefName <<<"$pr_json")"
+head_oid="$(jq -r .headRefOid <<<"$pr_json")"
 repo_owner="$(gh repo view --json owner --jq .owner.login)"
 repo_name="$(gh repo view --json name --jq .name)"
 
@@ -330,8 +374,7 @@ if [[ ${#REQUIRED_CHECKS[@]} -eq 0 ]]; then
 fi
 
 echo "== PR #${PR} =="
-pr_json="$(gh pr view "$PR" --json url,title,state,headRefOid,mergeStateStatus,statusCheckRollup)"
-echo "$pr_json" | jq '{url,title,state,mergeStateStatus,head: .headRefOid[0:7]}'
+jq '{url,title,state,isDraft,mergeStateStatus,baseRefName,baseRefOid,headRefOid}' <<<"$pr_json"
 
 if [[ ${#REQUIRED_CHECKS[@]} -gt 0 ]]; then
   echo "== Required checks (fail-closed) =="
@@ -343,26 +386,9 @@ if [[ ${#REQUIRED_CHECKS[@]} -gt 0 ]]; then
   fi
 
   # Re-fetch rollup after watch.
-  pr_json="$(gh pr view "$PR" --json url,title,state,headRefOid,mergeStateStatus,statusCheckRollup)"
-  for name in "${REQUIRED_CHECKS[@]}"; do
-    conclusion="$(echo "$pr_json" | jq -r --arg n "$name" '
-      [
-        .statusCheckRollup[]?
-        | select((.name // "") == $n or (.context // "") == $n)
-        | (.conclusion // .state // "")
-      ] | map(select(. != "")) | first // empty
-    ')"
-    if [[ -z "$conclusion" ]]; then
-      echo "error: required check context missing from rollup: $name" >&2
-      exit 1
-    fi
-    # Normalize: SUCCESS (CheckRun) or success (StatusContext)
-    conclusion_up="$(printf '%s' "$conclusion" | tr '[:lower:]' '[:upper:]')"
-    if [[ "$conclusion_up" != "SUCCESS" ]]; then
-      echo "error: required check not SUCCESS: $name=$conclusion" >&2
-      exit 1
-    fi
-  done
+  pr_json="$(read_pr)"
+  require_same_revision "$pr_json" "$revision"
+  require_green_rollup "$pr_json"
   echo "required checks: green"
 fi
 
@@ -384,7 +410,6 @@ else
   echo "requested reviews: none pending"
 fi
 
-head_oid="$(echo "$pr_json" | jq -r .headRefOid)"
 echo "== Review state (head ${head_oid:0:7}) =="
 
 # Review thread state via GraphQL with pagination support (up to 100 items/page).
@@ -421,7 +446,6 @@ echo "OPERATOR NEXT STEPS"
 echo "  1. Evaluate each unresolved/current-head comment for credibility."
 echo "  2. If credible and cheap: patch, push, re-run this script."
 echo "  3. Reply on threads; resolve only after handling."
-echo "  4. Merge manually when green: gh pr merge ${PR} --squash"
 echo "  This script will not merge."
 
 if [[ -n "$pending" ]]; then
@@ -447,12 +471,15 @@ if [[ -n "$pending" ]]; then
   echo "error: requested review still pending at the final re-read; do not merge" >&2
   exit 3
 fi
-final_json="$(gh pr view "$PR" --json headRefOid,mergeStateStatus)"
-if [[ "$(echo "$final_json" | jq -r .headRefOid)" != "$head_oid" ]]; then
-  echo "error: head moved during review (was ${head_oid:0:7}); re-run" >&2
+final_json="$(read_pr)"
+require_same_revision "$final_json" "$revision"
+if ! jq -e '.state == "OPEN" and .isDraft == false' <<<"$final_json" >/dev/null; then
+  echo "error: the pull request must be open and out of draft" >&2
   exit 1
 fi
-require_clean_merge_state "$(echo "$final_json" | jq -r .mergeStateStatus)"
+require_green_rollup "$final_json"
+require_clean_merge_state "$(jq -r .mergeStateStatus <<<"$final_json")"
+echo "Review checks passed for PR #$PR at $head_oid. A maintainer must authorize any merge."
 exit 0
 }
 
