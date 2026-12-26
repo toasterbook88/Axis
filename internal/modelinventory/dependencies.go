@@ -94,6 +94,12 @@ func selectorShape(path []string) (yaml.Kind, string) {
 // Reject ambiguity anywhere in the document without expanding aliases.
 func scanSelectors(n *yaml.Node, path []string, id string, matches *[]Reference) bool {
 	kind, field := selectorShape(path)
+	// The loader treats a null roles or bindings container as empty. Keep
+	// checking the other container, but reject malformed entries as before.
+	if len(path) == 1 && kind != 0 && n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" {
+		var value any
+		return n.Decode(&value) == nil && value == nil
+	}
 	if len(path) > 64 || (kind != 0 && kind != n.Kind) {
 		return false
 	}

@@ -14,6 +14,10 @@ func TestDependencySelectors(t *testing.T) {
 		want     []Reference
 	}{
 		{"bindings: [{runtime_model: demo}]", "demo", []Reference{{"runtime_model", 1}}},
+		{"roles:\nbindings: [{runtime_model: demo}]", "demo", []Reference{{"runtime_model", 2}}},
+		{"roles: {r: {model: demo}}\nbindings:", "demo", []Reference{{"role.model", 1}}},
+		{"bindings: null\nroles: {r: {model: demo}}", "demo", []Reference{{"role.model", 2}}},
+		{"roles: ~\nbindings: [{wire_model: demo}]", "demo", []Reference{{"wire_model", 2}}},
 		{"roles: {r: {model: null}, s: {model: 'null'}}", "null", []Reference{{"role.model", 1}}},
 		{"!!binary cm9sZXM=: {r: {!!binary bW9kZWw=: !!binary ZGVtbw==}}", "demo", []Reference{{"role.model", 1}}},
 		{"roles: {r: {model: !!binary ZGVtbw==}}", "ZGVtbw==", nil},
@@ -47,6 +51,7 @@ func TestDependencyUnobserved(t *testing.T) {
 	}
 	for _, extra := range []string{
 		"roles: {}", "!!binary cm9sZXM=: {}", "bindings: {}", "bindings: [demo]",
+		"bindings: 'null'", "bindings: ''", "bindings: !!null demo", "bindings: [null]", "bindings: null\nbindings: []",
 		"bindings: [{wire_model: [demo]}]", "bindings: [{runtime_model: !!binary '???'}]",
 		"---\n{}", "invalid: [", "ref: *x", "<<: {a: b}", "? [complex]\n: value",
 		"x: " + strings.Repeat("[", 65) + strings.Repeat("]", 65),
