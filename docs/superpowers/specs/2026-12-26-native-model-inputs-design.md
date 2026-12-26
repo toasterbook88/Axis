@@ -20,12 +20,14 @@ change to single-node file planning and the llama-server start path.
    and never replace an explicit path with a different file of the same name.
    For equally matching inventory entries on different targets, use the
    native file's metadata over an Ollama row regardless of snapshot order.
-   A valid local model spec still wins. Otherwise exact inventory precedes
-   local file size, which can describe an unrelated archive. Retain model
-   name and basename lookup for bare names.
-   Reject parent components (`..`) in native input paths before cleaning
-   them, including saved profiles and overrides. A symlink followed by a
-   parent component can otherwise point at a different file after cleaning.
+   Only regular files can supply local specs or sizes. A valid local model
+   spec still wins. Otherwise exact inventory precedes local file size,
+   which can describe an unrelated archive. Retain model name and basename
+   lookup for bare names.
+   Reject boundary whitespace and parent components (`..`) in native paths
+   before normalization, including saved profiles and overrides. Trimming
+   a filename or cleaning a symlink followed by a parent component can
+   point at a different file.
 3. Exclude Ollama inputs before ranking, regardless of listener state. Do not
    award locality for a matching Ollama entry. Once a file path is resolved,
    only a native row with that exact cleaned path counts as local. Reject a
@@ -60,8 +62,9 @@ renamed JSON. Contacting a runtime cannot make a manifest into a weights file.
 Reverse synthetic inventory order for conflicting paths and duplicate
 basenames. Check the selected path, target, size, fit and locality with
 a local JSON alias and with another native file of the same name. Check
-valid local spec precedence and symlink-parent paths in both planning
-and start, including a profile override. A canonical manifest
+valid local spec precedence, an unopened local pipe, distinct filenames
+with trailing whitespace and symlink-parent paths in both planning and
+start, including a profile override. A canonical manifest
 must never produce a launch profile. Cover listening and absent runtimes,
 locality collisions, refused profiles, target conflicts, generic directories,
 aliased JSON, valid GGUF magic and stubbed launch and probe outcomes.
@@ -83,3 +86,20 @@ Verdict: approve-with-changes
    testing both inventory orders.
 
 Note: The reviewer reproduced both lookup errors on synthetic snapshots.
+
+Kind: spec
+Reviewer: nativespec2
+Model: OpenAI
+Base: 83667c634
+Head: e32c3bd56
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. Cleaning a symlink followed by a parent component can redirect
+   a launch. Fixed in da1bbf72c with rejection before path normalization.
+2. Major. A different file of the same name can win locality. Fixed in
+   da1bbf72c with exact path scoring.
+3. Major. A local JSON alias can supply an incorrect size. Fixed in
+   da1bbf72c with explicit precedence for parsed specs and exact inventory.
+
+Note: The reviewer reproduced each case with isolated files and synthetic nodes.
