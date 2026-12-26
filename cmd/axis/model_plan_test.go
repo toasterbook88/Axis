@@ -281,22 +281,39 @@ func nativeTestNode(name, mount string, rows ...models.DiskWeight) models.NodeFa
 }
 
 func TestNativeResidentEligibility(t *testing.T) {
-	n := nativeTestNode("worker", "/weights")
-	n.ResidentModels = []models.ResidentModel{{Name: "fixture", Runtime: "ollama", WeightSizeMB: 1024}}
+	for _, name := range []string{"fixture", "team/fixture:latest"} {
+		n := nativeTestNode("worker", "/weights")
+		n.ResidentModels = []models.ResidentModel{{Name: name, Runtime: "ollama", WeightSizeMB: 1024}}
+		snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}
+		observeModelNodes(snap)
+		spec, err := resolveModelSpec(name, snap)
+		wantID := models.ModelSpecID(name, models.ModelFormatOllama, 1024)
+		if err != nil || spec.Format != models.ModelFormatOllama || spec.ID != wantID ||
+			strings.Join(spec.SupportedEngines, ",") != "ollama" {
+			t.Errorf("lost runtime for %q: %+v %v", name, spec, err)
+		}
+		for _, listening := range []bool{false, true} {
+			snap.Nodes[0].Ollama = &models.OllamaInfo{Listening: listening}
+			plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
+			if err != nil || len(plan.Candidates) != 0 || plan.Selected != nil || len(plan.Excluded) != 1 {
+				t.Errorf("accepted resident: %+v %v", plan, err)
+			}
+		}
+	}
+}
+
+func TestNativeQualifiedArchiveName(t *testing.T) {
+	row := models.DiskWeight{Name: "team/fixture:latest", Path: "/weights/archive", Source: "ollama-manifest", Bytes: 128}
+	n := nativeTestNode("worker", "/weights", row)
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}
 	observeModelNodes(snap)
-	spec, err := resolveModelSpec("fixture", snap)
-	wantID := models.ModelSpecID("fixture", models.ModelFormatOllama, 1024)
-	if err != nil || spec.Format != models.ModelFormatOllama || spec.ID != wantID ||
-		strings.Join(spec.SupportedEngines, ",") != "ollama" {
-		t.Errorf("lost runtime: %+v %v", spec, err)
+	spec, err := resolveModelSpec(row.Name, snap)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, listening := range []bool{false, true} {
-		snap.Nodes[0].Ollama = &models.OllamaInfo{Listening: listening}
-		plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
-		if err != nil || len(plan.Candidates) != 0 || plan.Selected != nil || len(plan.Excluded) != 1 {
-			t.Errorf("accepted resident: %+v %v", plan, err)
-		}
+	plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
+	if err != nil || plan.Selected != nil || len(plan.Candidates) > 0 {
+		t.Errorf("archive interpreted as a file: %+v %v", plan.Selected, err)
 	}
 }
 
@@ -433,5 +450,51 @@ func TestNativeLookupSkipsPipe(t *testing.T) {
 			_ = f.Close()
 		}
 		t.Fatal("blocked on local pipe")
+	}
+}
+
+func TestNativeConflictingSizes(t *testing.T) {
+	row := models.DiskWeight{Path: "/weights/item.gguf", Name: "item", Format: "gguf", Bytes: 1 << 30}
+	small := nativeTestNode("small", "/weights", row)
+	small.ResidentModels = []models.ResidentModel{{Port: 12345}}
+	row.Bytes = 12 << 30
+	large := nativeTestNode("large", "/weights", row)
+	for _, order := range [][]models.NodeFacts{{small, large}, {large, small}} {
+		snap := &models.ClusterSnapshot{Nodes: order}
+		observeModelNodes(snap)
+		for _, q := range []string{row.Path, row.Name, "item.gguf"} {
+			if s, err := resolveModelSpec(q, snap); err == nil || !strings.Contains(err.Error(), "conflicting native") {
+				t.Errorf("expected conflict for %q, got %+v %v", q, s, err)
+			}
+		}
+	}
+}
+
+func TestNativeExactPathBeforeResidentName(t *testing.T) {
+	const key = "team/fixture:latest"
+	row := models.DiskWeight{Path: key, Name: "fixture", Format: "gguf", Bytes: 1 << 30}
+	n := nativeTestNode("native", "/weights", row)
+	n.ResidentModels = []models.ResidentModel{{Name: key, Runtime: "ollama", WeightSizeMB: 4096}}
+	s, err := resolveModelSpec(key, &models.ClusterSnapshot{Nodes: []models.NodeFacts{n}})
+	if err != nil || s.WeightsPath != key || s.Format != models.ModelFormatGGUF || s.Memory.WeightSizeMB != 1024 {
+		t.Fatalf("exact inventory lost: %+v %v", s, err)
+	}
+}
+
+func TestNativeFormatConflictUsesSpecDefaults(t *testing.T) {
+	row := models.DiskWeight{Path: "/weights/item.gguf", Name: "item", Bytes: 1 << 30}
+	original := nativeTestNode("default", "/weights", row)
+	for _, format := range []string{"GGUF", "safetensors"} {
+		row.Format = format
+		explicit := nativeTestNode("explicit", "/weights", row)
+		for _, order := range [][]models.NodeFacts{{original, explicit}, {explicit, original}} {
+			s, err := resolveModelSpec(row.Path, &models.ClusterSnapshot{Nodes: order})
+			if format == "GGUF" && (err != nil || s.Format != models.ModelFormatGGUF) {
+				t.Errorf("lost GGUF default: %+v %v", s, err)
+			}
+			if format == "safetensors" && (err == nil || !strings.Contains(err.Error(), "conflicting native")) {
+				t.Errorf("conflicting formats accepted: %+v %v", s, err)
+			}
+		}
 	}
 }

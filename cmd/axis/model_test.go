@@ -21,6 +21,8 @@ import (
 
 type fakeModelRunner struct {
 	started         [][]string
+	startErr        error
+	probeErr        error
 	stopped         []int
 	stopTargets     []modellife.StopTarget
 	probed          []int
@@ -52,7 +54,7 @@ func (f *fakeModelRunner) Resume(_ context.Context, _ models.NodeFacts, _ *confi
 
 func (f *fakeModelRunner) Start(_ context.Context, _ models.NodeFacts, _ *config.NodeConfig, plan modellife.StartPlan) error {
 	f.started = append(f.started, append([]string(nil), plan.Argv...))
-	return nil
+	return f.startErr
 }
 func (f *fakeModelRunner) Stop(_ context.Context, _ models.NodeFacts, _ *config.NodeConfig, target modellife.StopTarget) (modelStopDisposition, error) {
 	f.stopped = append(f.stopped, target.Port)
@@ -64,7 +66,7 @@ func (f *fakeModelRunner) Stop(_ context.Context, _ models.NodeFacts, _ *config.
 }
 func (f *fakeModelRunner) Probe(_ context.Context, _ models.NodeFacts, _ *config.NodeConfig, port int) error {
 	f.probed = append(f.probed, port)
-	return nil
+	return f.probeErr
 }
 func (f *fakeModelRunner) Await(_ context.Context, _ models.NodeFacts, _ *config.NodeConfig, instance models.ModelInstance, opts modellife.AwaitOptions) (models.ModelOperationReceipt, error) {
 	f.awaitedTargets = append(f.awaitedTargets, instance.ID)
@@ -772,29 +774,33 @@ func TestModelRefreshHonorsOperationBudget(t *testing.T) {
 	}
 }
 
-type rejectedNativeRunner struct{ fakeModelRunner }
-
-func (r *rejectedNativeRunner) Start(context.Context, models.NodeFacts, *config.NodeConfig, modellife.StartPlan) error {
-	return errors.New("invalid GGUF")
-}
-
-func TestNativeStartFailureSkipsProbe(t *testing.T) {
+func TestNativeFailurePhase(t *testing.T) {
 	stubModelSnapshot(t, testSnap())
 	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
-	r := &rejectedNativeRunner{}
-	c := modelStartCmd()
-	var buf bytes.Buffer
-	c.SetOut(&buf)
-	if err := c.Flags().Set("format", "json"); err != nil {
-		t.Fatal(err)
-	}
-	err := runModelStart(t.Context(), c, "storage", "/mnt/models/archive.gguf", 12345, r)
-	var receipt models.ModelOperationReceipt
-	if err == nil || !strings.Contains(err.Error(), "model start failed: invalid GGUF") || len(r.probed) > 0 {
-		t.Fatalf("unexpected launch result: %v, probes %v", err, r.probed)
-	}
-	if json.Unmarshal(buf.Bytes(), &receipt) != nil || receipt.Status != models.ModelOperationFailed || receipt.Disposition != "failed" {
-		t.Errorf("wrong rejection: %v %s", err, buf.String())
+	for _, tc := range []struct {
+		startErr   error
+		wantProbes int
+		phase      string
+	}{
+		{context.DeadlineExceeded, 0, "model start failed"},
+		{nil, 1, "started but probe failed"},
+	} {
+		r := &fakeModelRunner{startErr: tc.startErr, probeErr: context.DeadlineExceeded}
+		c := modelStartCmd()
+		var buf bytes.Buffer
+		c.SetOut(&buf)
+		if err := c.Flags().Set("format", "json"); err != nil {
+			t.Fatal(err)
+		}
+		err := runModelStart(t.Context(), c, "storage", "/mnt/models/archive.gguf", 12345, r)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.phase) || len(r.probed) != tc.wantProbes {
+			t.Fatalf("unexpected launch result: %v, probes %v", err, r.probed)
+		}
+		var receipt models.ModelOperationReceipt
+		if json.Unmarshal(buf.Bytes(), &receipt) != nil || receipt.Status != models.ModelOperationFailed ||
+			receipt.Disposition != "failed" || receipt.Error != err.Error() {
+			t.Errorf("wrong failure phase: %v %s", err, buf.String())
+		}
 	}
 }
 

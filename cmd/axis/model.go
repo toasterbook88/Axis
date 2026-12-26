@@ -606,10 +606,11 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 	return nil
 }
 
-// An explicit path cannot be satisfied by a different file of the same name.
-// Within each match class, prefer native metadata over an archived manifest.
-func lookupModelWeight(input string, nodes []models.NodeFacts, allowName bool) *models.DiskWeight {
+// Prefer the exact path, then a model name, then a bare filename. Within
+// a match class a native row takes precedence over an archived manifest.
+func lookupModelWeight(input string, nodes []models.NodeFacts, local bool) (*models.DiskWeight, error) {
 	clean := path.Clean(input)
+	bare := !strings.Contains(input, "/")
 	var best *models.DiskWeight
 	bestRank := 0
 	bestNative := false
@@ -623,20 +624,47 @@ func lookupModelWeight(input string, nodes []models.NodeFacts, allowName bool) *
 			switch {
 			case path.Clean(w.Path) == clean:
 				rank = 3
-			case allowName && strings.EqualFold(w.Name, input):
+			case local:
+				continue
+			case strings.EqualFold(w.Name, input):
 				rank = 2
-			case allowName && strings.EqualFold(path.Base(w.Path), input):
+			case bare && strings.EqualFold(path.Base(w.Path), input):
 				rank = 1
 			default:
 				continue
 			}
-			native := models.CheckNativeWeights(models.ModelFormat(w.Format), w.Source, w.Path) == nil
+			native := models.CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) == nil
+			// A qualified Ollama name may contain a slash. Never turn an
+			// explicit path into a different native file via a name match.
+			if !bare && rank == 2 && (native || w.Name != input) {
+				continue
+			}
 			if rank > bestRank || (rank == bestRank && native && !bestNative) {
 				best, bestRank, bestNative = w, rank, native
 			}
 		}
 	}
-	return best
+	if bestNative && conflictingNativeWeight(*best, nodes) {
+		return nil, fmt.Errorf("conflicting native inventory at %q, supply an explicit model spec", best.Path)
+	}
+	return best, nil
+}
+
+// A single placement spec cannot describe different artifacts at the same
+// path. A parsed local spec bypasses this inference.
+func conflictingNativeWeight(best models.DiskWeight, nodes []models.NodeFacts) bool {
+	name := path.Clean(best.Path)
+	for _, n := range nodes {
+		for _, w := range n.DiskWeights {
+			if !w.Runnable() || path.Clean(w.Path) != name || models.CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) != nil {
+				continue
+			}
+			if w.Bytes != best.Bytes || w.ModelFormat() != best.ModelFormat() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
@@ -668,27 +696,32 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 			}
 		}
 	}
-	bare := !strings.Contains(input, "/")
 	if snap != nil {
-		if w := lookupModelWeight(input, snap.Nodes, bare && !local); w != nil {
+		w, lookupErr := lookupModelWeight(input, snap.Nodes, local)
+		if lookupErr != nil {
+			return models.ModelSpec{}, lookupErr
+		}
+		if w != nil {
 			return models.ModelSpecFromDiskWeight(*w), nil
 		}
 	}
 	if local {
 		return models.ModelSpecFromPath(input, fi.Size()), nil
 	}
-	if snap != nil && bare {
-		// Check resident models
+	if snap != nil {
+		bare := !strings.Contains(input, "/")
+		// An exact Ollama resident name can include a namespace.
 		for _, n := range snap.Nodes {
 			for _, res := range n.ResidentModels {
-				if strings.EqualFold(res.Name, input) {
+				ollama := strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)
+				if (bare && strings.EqualFold(res.Name, input)) || (ollama && res.Name == input) {
 					weightMB := res.WeightSizeMB
 					if weightMB <= 0 {
 						weightMB = 2048
 					}
 					format := models.ModelFormatGGUF
 					engine := models.EngineLlamaCpp
-					if strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama) {
+					if ollama {
 						format = models.ModelFormatOllama
 						engine = models.EngineOllama
 					}
@@ -810,9 +843,10 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return err
 	}
 	startErr := runner.Start(ctx, nf, cfgNode, plan)
-	launched := startErr == nil
-	if launched {
-		startErr = runner.Probe(ctx, nf, cfgNode, plan.Port)
+	if startErr != nil {
+		startErr = fmt.Errorf("model start failed: %w", startErr)
+	} else if probeErr := runner.Probe(ctx, nf, cfgNode, plan.Port); probeErr != nil {
+		startErr = fmt.Errorf("started but probe failed: %w", probeErr)
 	}
 
 	executable := "llama-server"
@@ -859,10 +893,7 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return writeErr
 	}
 	if startErr != nil {
-		if !launched {
-			return fmt.Errorf("model start failed: %w", startErr)
-		}
-		return fmt.Errorf("started but probe failed: %w", startErr)
+		return startErr
 	}
 	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil

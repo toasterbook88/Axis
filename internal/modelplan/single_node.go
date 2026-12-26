@@ -323,7 +323,7 @@ func matchesAccelerator(acc string, requested []models.AcceleratorType) bool {
 func hasLocalWeights(node models.NodeFacts, spec models.ModelSpec) bool {
 	specName := strings.ToLower(strings.TrimSpace(spec.Name))
 	for _, dw := range node.DiskWeights {
-		if !dw.Runnable() || models.CheckNativeWeights(models.ModelFormat(dw.Format), dw.Source, dw.Path) != nil {
+		if !dw.Runnable() || models.CheckNativeWeights(dw.ModelFormat(), dw.Source, dw.Path) != nil {
 			continue
 		}
 		if spec.WeightsPath != "" {

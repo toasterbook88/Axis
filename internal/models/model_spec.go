@@ -106,16 +106,22 @@ func ModelSpecID(name string, format ModelFormat, weightSizeMB int64) string {
 	return "ms-" + digest
 }
 
+// ModelFormat applies the same default to missing inventory formats during
+// conflict checks and model spec construction.
+func (w DiskWeight) ModelFormat() ModelFormat {
+	if w.Format == "" {
+		return ModelFormatGGUF
+	}
+	return ModelFormat(strings.ToLower(w.Format))
+}
+
 // ModelSpecFromDiskWeight creates a canonical ModelSpec from an observed DiskWeight artifact.
 func ModelSpecFromDiskWeight(dw DiskWeight) ModelSpec {
 	weightMB := dw.Bytes / (1024 * 1024)
 	if weightMB == 0 && dw.Bytes > 0 {
 		weightMB = 1
 	}
-	format := ModelFormat(strings.ToLower(dw.Format))
-	if format == "" {
-		format = ModelFormatGGUF
-	}
+	format := dw.ModelFormat()
 
 	// Default heuristic overheads: 512 MiB context, 256 MiB runtime overhead.
 	ctxOverhead := int64(512)

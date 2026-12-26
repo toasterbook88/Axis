@@ -334,7 +334,7 @@ func (node NodeFacts) HasOllamaWeight(weights string) bool {
 		return false
 	}
 	for _, w := range node.DiskWeights {
-		if path.Clean(w.Path) == clean && isOllamaArtifact(ModelFormat(w.Format), w.Source, w.Path) {
+		if path.Clean(w.Path) == clean && isOllamaArtifact(w.ModelFormat(), w.Source, w.Path) {
 			return true
 		}
 	}

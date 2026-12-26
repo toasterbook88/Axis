@@ -11,7 +11,8 @@ archive should never make that JSON a candidate for native execution.
 Keep the catalog and explicit Ollama and MLX paths unchanged. Restrict this
 change to single-node file planning and the llama-server start path.
 
-1. Preserve the format, engine and corresponding ID for Ollama residents.
+1. Preserve the format, engine and corresponding ID for Ollama residents,
+   including exact names with a namespace, after exact file lookup.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
    paths in the canonical `.ollama/models/manifests` directory. An unrelated
    directory named `manifests` alone is insufficient evidence.
@@ -23,7 +24,8 @@ change to single-node file planning and the llama-server start path.
    Only regular files can supply local specs or sizes. A valid local model
    spec still wins. Otherwise exact inventory precedes local file size,
    which can describe an unrelated archive. Retain model name and basename
-   lookup for bare names.
+   lookup for bare names. If native rows disagree about file size or
+   format at that path, refuse inference and require an explicit spec.
    Reject boundary whitespace and parent components (`..`) in native paths
    before normalization, including saved profiles and overrides. Trimming
    a filename or cleaning a symlink followed by a parent component can
@@ -36,7 +38,8 @@ change to single-node file planning and the llama-server start path.
 4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
    arbitrary alias or a symlink. Fail before spawning the server, skip readiness
-   probing and report a failed start separately from a post-launch probe failure.
+   probing and distinguish a failed start from a post-launch probe failure
+   in both the returned error and the structured receipt.
 
 ## Non-goals
 
