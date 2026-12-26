@@ -557,6 +557,9 @@ func loadModelCommandSnapshot(ctx context.Context, live bool, cacheAddr, command
 }
 
 func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string, port int, live bool, cacheAddr, format string) error {
+	if err := models.CheckNativeWeights("", "", specOrWeights); err != nil {
+		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
+	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "plan", true)
 	if err != nil {
 		return err
@@ -792,6 +795,11 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	profile, err := profileForModelStart(cmd, nodeName, weights, port)
 	if err != nil {
 		return err
+	}
+	if profile.Engine == "" || profile.Engine == models.EngineLlamaCpp {
+		if err := profile.CheckNativeWeights(); err != nil {
+			return err
+		}
 	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "start", false)
 	if err != nil {

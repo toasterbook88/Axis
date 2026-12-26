@@ -105,10 +105,18 @@ func TestNativeArgvRefusesInvalidProfiles(t *testing.T) {
 	if err != nil || len(good.Argv) == 0 {
 		t.Fatalf("native file refused: %v", err)
 	}
+	legacy := good.Profile
+	legacy.ArtifactKind = ""
+	if _, err := ArgvFromProfile(legacy); err != nil {
+		t.Fatalf("legacy file profile refused: %v", err)
+	}
 	for _, edit := range []func(*models.ModelRunProfile){
 		func(p *models.ModelRunProfile) { p.Refusals = []string{"blocked"} },
 		func(p *models.ModelRunProfile) { p.SpecSource = "ollama-manifest" },
 		func(p *models.ModelRunProfile) { p.ArtifactKind = models.ArtifactOllamaModelName },
+		func(p *models.ModelRunProfile) { p.ArtifactKind = models.ArtifactMLXModelDir },
+		func(p *models.ModelRunProfile) { p.ArtifactKind = "ollama-model-name " },
+		func(p *models.ModelRunProfile) { p.ArtifactKind = "OLLAMA-MODEL-NAME" },
 		func(p *models.ModelRunProfile) { p.OllamaModel = "team/fixture:latest" },
 		func(p *models.ModelRunProfile) { p.MLXModel = "/models/example" },
 		func(p *models.ModelRunProfile) { p.WeightsPath += " " },
@@ -116,6 +124,9 @@ func TestNativeArgvRefusesInvalidProfiles(t *testing.T) {
 	} {
 		p := good.Profile
 		edit(&p)
+		if plan, err := PlanStartProfile(n, p); err == nil || len(plan.Argv) != 0 {
+			t.Errorf("planned invalid profile: %+v", p)
+		}
 		if argv, err := ArgvFromProfile(p); err == nil || len(argv) > 0 {
 			t.Errorf("projected refused profile: %+v", p)
 		}

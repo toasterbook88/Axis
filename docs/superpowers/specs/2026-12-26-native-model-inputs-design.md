@@ -15,7 +15,8 @@ change to single-node file planning and the llama-server start path.
    including exact names with a namespace, after exact file lookup.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
    paths in the canonical `.ollama/models/manifests` directory. An unrelated
-   directory named `manifests` alone is insufficient evidence.
+   directory named `manifests` alone is insufficient evidence. A native
+   profile can omit the artifact kind or specify `weights-path`.
 2. Recognize a canonical manifest path before opening a file or doing an
    inventory lookup. For a path request, compare cleaned paths before names
    and never replace an explicit path with a different file of the same name.

@@ -905,3 +905,46 @@ func TestNativeMissingExecutableFailsBeforeProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeManifestRejectedBeforeInventory(t *testing.T) {
+	stubModelSnapshot(t, nil)
+	cached, live := 0, 0
+	fetchModelInventorySnapshot = func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		cached++
+		return nil, "", errors.New("cache offline")
+	}
+	loadModelSnapshot = func(context.Context) (*models.ClusterSnapshot, error) {
+		live++
+		return nil, errors.New("live offline")
+	}
+	const manifest = "/weights/.ollama/models/manifests/registry.example/library/item/latest"
+	plan := modelPlanCmd()
+	plan.SetArgs([]string{manifest})
+	plan.SetErr(&bytes.Buffer{})
+	err := plan.Execute()
+	var exit ExitCodeError
+	if !errors.As(err, &exit) || exit.Code != ExitErrNoNodesFit || !strings.Contains(err.Error(), "Ollama") {
+		t.Errorf("expected manifest refusal, got %v", err)
+	}
+	start := modelStartCmd()
+	start.SetArgs([]string{"--node", "worker", "--weights", manifest, "--port", "12345", "--live"})
+	start.SetErr(&bytes.Buffer{})
+	if err := start.Execute(); err == nil || !strings.Contains(err.Error(), "Ollama") {
+		t.Errorf("unexpected start result: %v", err)
+	}
+	for _, kind := range []string{models.ArtifactMLXModelDir, models.ArtifactOllamaModelName, "ollama-model-name ", "OLLAMA-MODEL-NAME"} {
+		saved := writeProfile(t, models.ModelRunProfile{
+			Schema: models.ModelRunSchema, Engine: models.EngineLlamaCpp, Node: "worker",
+			WeightsPath: "/weights/item.gguf", ArtifactKind: kind,
+		})
+		fromPlan := modelStartCmd()
+		fromPlan.SetArgs([]string{"--from-plan", saved})
+		fromPlan.SetErr(&bytes.Buffer{})
+		if err := fromPlan.Execute(); err == nil || !strings.Contains(err.Error(), models.ArtifactWeightsPath) {
+			t.Errorf("unexpected result for artifact kind %q: %v", kind, err)
+		}
+	}
+	if cached != 0 || live != 0 {
+		t.Errorf("invalid inputs reached inventory: cache=%d live=%d", cached, live)
+	}
+}
