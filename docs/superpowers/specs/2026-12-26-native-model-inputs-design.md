@@ -121,3 +121,35 @@ Verdict: approve-with-changes
    by applying the regular file requirement to local reads.
 
 Note: The reviewer reproduced both cases in a temporary directory.
+
+Kind: diff
+Reviewer: nativediff1
+Model: OpenAI
+Base: 83667c634
+Head: 7bdbdf814
+Date: 2026-12-26
+Verdict: revise
+
+1. Major. A namespaced Ollama resident became an estimated file.
+   Fixed in d911c87d0 by preserving exact qualified names.
+2. Major. Same-path files on two targets supplied different sizes.
+   Fixed in d911c87d0 by declining to infer a spec from conflicting rows.
+3. Minor. JSON receipts lost the failure stage. Fixed in d911c87d0
+   by sharing the wrapped error with the command.
+
+Note: The reviewer reproduced all three failures and ran four package selections.
+
+Kind: diff
+Reviewer: nativediff2
+Model: OpenAI
+Base: 83667c634
+Head: 7bdbdf814
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. Namespaced residents fell through to path estimation. Fixed in
+   d911c87d0 with exact file precedence and named resident tests.
+2. Minor. Identical errors hid the failure stage from receipt readers.
+   Fixed in d911c87d0 with the same timeout injected at both stages.
+
+Note: The reviewer reproduced both failures in a second isolated checkout.
