@@ -103,3 +103,18 @@ Verdict: approve-with-changes
    da1bbf72c with explicit precedence for parsed specs and exact inventory.
 
 Note: The reviewer reproduced each case with isolated files and synthetic nodes.
+
+Kind: spec
+Reviewer: nativepathspec
+Model: OpenAI
+Base: 83667c634
+Head: da1bbf72c
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. Trimming boundary whitespace can change the file. Fixed in
+   3d449dac5 by rejecting that spelling before normalization.
+2. Minor. An unopened pipe can stall local lookup. Fixed in 3d449dac5
+   by applying the regular file requirement to local reads.
+
+Note: The reviewer reproduced both cases in a temporary directory.
