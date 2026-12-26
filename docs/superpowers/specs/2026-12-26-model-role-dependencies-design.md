@@ -68,5 +68,4 @@ Verdict: approve-with-changes
 1. Minor. Raw YAML nodes can misidentify binary or null values. Fixed in 2328dd0d6.
 2. Minor. Name the inspected selectors in both formats. Fixed in 2328dd0d6.
 
-No open questions. The reviewer compared the routing and normalization code
-with an isolated probe of encoded configuration and agent defaults.
+Note: The reviewer checked routing, normalization, encoded YAML and agent defaults with isolated probes. No questions.
