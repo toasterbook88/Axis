@@ -186,3 +186,30 @@ Verdict: approve-with-changes
    050c17450 by sharing profile validation with the dispatch check.
 
 Note: The reviewer exercised the local runner and direct projection in isolation.
+
+Kind: diff
+Reviewer: nativefinal1
+Model: OpenAI
+Base: 83667c634
+Head: 351e5f6e7
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Minor. Known manifests triggered discovery before refusal. Fixed in
+   90986d068 with early CLI checks and a test that counts both sources.
+
+Note: The reviewer reproduced the offline failure and ran all four affected packages.
+
+Kind: diff
+Reviewer: nativefinal2
+Model: OpenAI
+Base: 83667c634
+Head: 351e5f6e7
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Minor. An incompatible artifact kind could reach native dispatch.
+   Fixed in 90986d068 with direct and saved-profile tests covering invalid
+   kinds and a control for an omitted kind.
+
+Note: The reviewer tested planning, projection and saved profiles with a fake runner.
