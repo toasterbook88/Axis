@@ -69,3 +69,28 @@ Verdict: approve-with-changes
 2. Minor. Name the inspected selectors in both formats. Fixed in 2328dd0d6.
 
 Note: The reviewer checked routing, normalization, encoded YAML and agent defaults with isolated probes. No questions.
+
+Kind: diff
+Reviewer: rolesdiff1
+Model: OpenAI
+Base: 83667c634
+Head: ad9fce374
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Minor. Show the searched fields even without matches. Fixed in 5e9112e28.
+
+Note: The reviewer built the command, ran focused tests and traced file and network operations in isolation. No questions.
+
+Kind: diff
+Reviewer: rolesdiff2
+Model: OpenAI
+Base: 83667c634
+Head: ad9fce374
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Minor. List the three selector fields on empty results. Fixed in 5e9112e28.
+2. Minor. Use the singular for a single match. Fixed in 5e9112e28.
+
+Note: The reviewer ran focused tests, exercised malformed inputs and traced startup with a FIFO. Release lookup was unavailable in isolation. No questions.
