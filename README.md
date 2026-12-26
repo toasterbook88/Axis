@@ -399,7 +399,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). `main` is protected: required CI check
 
 <p align="center">
   <a href="https://axismcp.app">axismcp.app</a> ·
-  <a href="https://axismcp.tech">axismcp.tech</a> ·
+  <a href="https://www.axismcp.net">axismcp.net</a> ·
   <a href="https://smithsolutionssc.com">smithsolutionssc.com</a> ·
   <a href="https://x.com/AXISBRIDGEMACOS">@AXISBRIDGEMACOS on X</a>
 </p>
