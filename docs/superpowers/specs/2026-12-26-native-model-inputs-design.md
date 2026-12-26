@@ -21,7 +21,7 @@ change to single-node file planning and the llama-server start path.
    For equally matching inventory entries on different targets, use the
    native file's metadata over an Ollama row regardless of snapshot order.
    Retain model name and basename lookup for bare names.
-3. Exclude these inputs before ranking, regardless of listener state. Do not
+3. Exclude Ollama inputs before ranking, regardless of listener state. Do not
    award locality for a matching Ollama entry. Reject a native profile on a
    target whose inventory identifies the same cleaned path as Ollama. Other
    eligible targets remain selectable. A refusal cannot yield launch arguments.
@@ -54,9 +54,23 @@ renamed JSON. Contacting a runtime cannot make a manifest into a weights file.
 Reverse synthetic inventory order for conflicting paths and duplicate
 basenames. Check the selected path, target and size. A canonical manifest
 must never produce a launch profile. Cover listening and absent runtimes,
-locality collisions,
-refused profiles, target conflicts, generic directories, aliased JSON, valid
+locality collisions, refused profiles, target conflicts, generic directories,
+aliased JSON, valid
 GGUF magic and stubbed launch and probe outcomes. Exercise explicit engines
 and the existing review and CI gates. Do not run inference.
 
 ## Review
+
+Kind: spec
+Reviewer: nativespec
+Model: OpenAI
+Base: 83667c634
+Head: 2d5d6c54c
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. First-match inventory lookup can substitute a different file or
+   hide a native target. Fixed in 0c176e65d by requiring path identity and
+   testing both inventory orders.
+
+Note: The reviewer reproduced both lookup errors on synthetic snapshots.
