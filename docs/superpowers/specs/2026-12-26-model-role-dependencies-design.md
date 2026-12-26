@@ -94,3 +94,23 @@ Verdict: approve-with-changes
 2. Minor. Use the singular for a single match. Fixed in 5e9112e28.
 
 Note: The reviewer ran focused tests, exercised malformed inputs and traced startup with a FIFO. Release lookup was unavailable in isolation. No questions.
+
+Kind: diff
+Reviewer: selector-review-a
+Model: OpenAI
+Base: 2b627d5f6
+Head: 929bc1703
+Date: 2026-12-26
+Verdict: approve
+
+Note: The reviewer built the command, ran focused race tests and checked file order, duplicate keys, null containers and malformed inputs. A startup trace with a separate FIFO showed no network activity or file writes. No findings or questions.
+
+Kind: diff
+Reviewer: selector-review-b
+Model: OpenAI
+Base: 2b627d5f6
+Head: 929bc1703
+Date: 2026-12-26
+Verdict: approve
+
+Note: The reviewer compared the configuration loader with the scanner, built the CLI and tested home selection, redaction and null sections. An independent trace confirmed the read-only path. No findings or questions. Both reviews excluded the live release check.
