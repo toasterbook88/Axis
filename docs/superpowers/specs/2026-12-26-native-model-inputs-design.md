@@ -20,10 +20,16 @@ change to single-node file planning and the llama-server start path.
    and never replace an explicit path with a different file of the same name.
    For equally matching inventory entries on different targets, use the
    native file's metadata over an Ollama row regardless of snapshot order.
-   Retain model name and basename lookup for bare names.
+   A valid local model spec still wins. Otherwise exact inventory precedes
+   local file size, which can describe an unrelated archive. Retain model
+   name and basename lookup for bare names.
+   Reject parent components (`..`) in native input paths before cleaning
+   them, including saved profiles and overrides. A symlink followed by a
+   parent component can otherwise point at a different file after cleaning.
 3. Exclude Ollama inputs before ranking, regardless of listener state. Do not
-   award locality for a matching Ollama entry. Reject a native profile on a
-   target whose inventory identifies the same cleaned path as Ollama. Other
+   award locality for a matching Ollama entry. Once a file path is resolved,
+   only a native row with that exact cleaned path counts as local. Reject a
+   profile on a target reporting Ollama at that same path. Other
    eligible targets remain selectable. A refusal cannot yield launch arguments.
 4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
@@ -52,12 +58,15 @@ renamed JSON. Contacting a runtime cannot make a manifest into a weights file.
 ## Tests
 
 Reverse synthetic inventory order for conflicting paths and duplicate
-basenames. Check the selected path, target and size. A canonical manifest
+basenames. Check the selected path, target, size, fit and locality with
+a local JSON alias and with another native file of the same name. Check
+valid local spec precedence and symlink-parent paths in both planning
+and start, including a profile override. A canonical manifest
 must never produce a launch profile. Cover listening and absent runtimes,
 locality collisions, refused profiles, target conflicts, generic directories,
-aliased JSON, valid
-GGUF magic and stubbed launch and probe outcomes. Exercise explicit engines
-and the existing review and CI gates. Do not run inference.
+aliased JSON, valid GGUF magic and stubbed launch and probe outcomes.
+Exercise explicit engines and the existing review and CI gates. Do not
+run inference.
 
 ## Review
 
