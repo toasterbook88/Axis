@@ -156,3 +156,32 @@ Verdict: approve-with-changes
    Fixed in d911c87d0 with the same timeout injected at both stages.
 
 Note: The reviewer reproduced both failures in a second isolated checkout.
+
+Kind: diff
+Reviewer: nativeverify1
+Model: OpenAI
+Base: 83667c634
+Head: f4a063d88
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. Backgrounding a missing executable reported a successful launch.
+   Fixed in 050c17450 by checking both executables on the target before
+   dispatch and reporting only the stage reached.
+
+Note: The reviewer exercised the generated Bash script and ran all four packages.
+
+Kind: diff
+Reviewer: nativeverify2
+Model: OpenAI
+Base: 83667c634
+Head: f4a063d88
+Date: 2026-12-26
+Verdict: approve-with-changes
+
+1. Major. A missing binary still triggered a probe. Fixed in 050c17450
+   with synchronous executable checks and a zero-probe regression.
+2. Minor. Direct projection accepted mixed engine fields. Fixed in
+   050c17450 by sharing profile validation with the dispatch check.
+
+Note: The reviewer exercised the local runner and direct projection in isolation.
