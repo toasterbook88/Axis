@@ -69,8 +69,17 @@ read_pr() {
 }
 
 pr_revision() {
-  jq -ce '[.baseRefName, .baseRefOid, .headRefOid]
-    | select(all(.[]; type == "string" and length > 0))'
+  # The PR's recorded base commit can lag its branch. Track both values
+  # independently so a stable recorded base cannot mask a moving target.
+  local recorded branch live
+  recorded="$(jq -ce '[.baseRefName, .baseRefOid, .headRefOid]
+    | select(all(.[]; type == "string" and length > 0))')" || return 1
+  branch="$(jq -r '.[0] | @uri' <<<"$recorded")" || return 1
+  live="$(gh api "repos/$repo_owner/$repo_name/branches/$branch")" || return 1
+  jq -cse --argjson pr "$recorded" '
+    select(length == 1) | .[0] | select(.name == $pr[0])
+    | .commit.sha | select(type == "string" and test("^[0-9a-f]{40}$"))
+    | $pr + [.]' <<<"$live"
 }
 
 require_same_revision() {
@@ -89,7 +98,8 @@ require_green_rollup() {
       [
         .statusCheckRollup[]?
         | select((.name // "") == $n or (.context // "") == $n)
-        | (.conclusion // .state // "PENDING") | ascii_upcase
+        | (.conclusion // .state // "PENDING")
+        | if . == "" then "PENDING" else ascii_upcase end
       ] | unique | join(",")
     ' <<<"$1")"
     if [[ -z "$conclusion" ]]; then
@@ -351,12 +361,12 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 # Dynamically fetch required checks and repo info.
-pr_json="$(read_pr)"
-revision="$(pr_revision <<<"$pr_json")" || { echo "error: missing PR base or head" >&2; exit 1; }
-base_branch="$(jq -r .baseRefName <<<"$pr_json")"
-head_oid="$(jq -r .headRefOid <<<"$pr_json")"
 repo_owner="$(gh repo view --json owner --jq .owner.login)"
 repo_name="$(gh repo view --json name --jq .name)"
+pr_json="$(read_pr)"
+revision="$(pr_revision <<<"$pr_json")" || { echo "error: missing PR base, live branch tip or head" >&2; exit 1; }
+base_branch="$(jq -r '.baseRefName | @uri' <<<"$pr_json")"
+head_oid="$(jq -r .headRefOid <<<"$pr_json")"
 
 # Keep API errors and malformed responses distinct from a confirmed empty list.
 # Never treat a failed discovery request as "no required checks".
