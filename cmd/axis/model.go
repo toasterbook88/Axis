@@ -846,7 +846,7 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	if startErr != nil {
 		startErr = fmt.Errorf("model start failed: %w", startErr)
 	} else if probeErr := runner.Probe(ctx, nf, cfgNode, plan.Port); probeErr != nil {
-		startErr = fmt.Errorf("started but probe failed: %w", probeErr)
+		startErr = fmt.Errorf("readiness probe failed after dispatch: %w", probeErr)
 	}
 
 	executable := "llama-server"
@@ -1778,7 +1778,17 @@ func shellStart(argv []string, port int) string {
 	check := "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
     echo 'refusing llama-server input: expected a readable regular file with GGUF magic' >&2
     exit 1
-fi; `
+fi
+for tool in nohup ` + shellQuote(argv[0]) + `; do
+    case "$tool" in
+        */*) exe=$tool ;;
+        *) exe=$(command -v "$tool") || exe='' ;;
+    esac
+    if [ ! -f "$exe" ] || [ ! -x "$exe" ]; then
+        echo "required executable unavailable: $tool" >&2
+        exit 1
+    fi
+done; `
 	return check + shellStartLabeled("llama-server", argv, port)
 }
 

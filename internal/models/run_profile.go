@@ -341,8 +341,7 @@ func (node NodeFacts) HasOllamaWeight(weights string) bool {
 	return false
 }
 
-// CheckNativeWeights also rejects a named model disguised as a file profile.
-func (p ModelRunProfile) CheckNativeWeights() error {
+func (p ModelRunProfile) checkNativeWeights() error {
 	if p.ArtifactKind == ArtifactOllamaModelName {
 		return fmt.Errorf("an Ollama model name is not a llama-server weights file")
 	}
@@ -369,7 +368,7 @@ func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID stri
 		PortSource:            PortSourcePlanDefault,
 		SnapshotPublicationID: publicationID,
 	}
-	if err := profile.CheckNativeWeights(); err != nil {
+	if err := profile.checkNativeWeights(); err != nil {
 		profile.Refusals = append(profile.Refusals, err.Error())
 	} else {
 		weights = path.Clean(weights)
@@ -433,7 +432,7 @@ func (p ModelRunProfile) Validate() error {
 	if p.Port < 1 || p.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535")
 	}
-	if err := p.CheckNativeWeights(); err != nil {
+	if err := p.checkNativeWeights(); err != nil {
 		return err
 	}
 	if path.Clean(p.WeightsPath) == "." {

@@ -109,6 +109,8 @@ func TestNativeArgvRefusesInvalidProfiles(t *testing.T) {
 		func(p *models.ModelRunProfile) { p.Refusals = []string{"blocked"} },
 		func(p *models.ModelRunProfile) { p.SpecSource = "ollama-manifest" },
 		func(p *models.ModelRunProfile) { p.ArtifactKind = models.ArtifactOllamaModelName },
+		func(p *models.ModelRunProfile) { p.OllamaModel = "team/fixture:latest" },
+		func(p *models.ModelRunProfile) { p.MLXModel = "/models/example" },
 		func(p *models.ModelRunProfile) { p.WeightsPath += " " },
 		func(p *models.ModelRunProfile) { p.WeightsPath += "/../other" },
 	} {
@@ -116,6 +118,9 @@ func TestNativeArgvRefusesInvalidProfiles(t *testing.T) {
 		edit(&p)
 		if argv, err := ArgvFromProfile(p); err == nil || len(argv) > 0 {
 			t.Errorf("projected refused profile: %+v", p)
+		}
+		if err := ExecArgvMatchesProfile(StartPlan{Profile: p, Argv: good.Argv}); err == nil {
+			t.Errorf("accepted refused dispatch: %+v", p)
 		}
 	}
 }

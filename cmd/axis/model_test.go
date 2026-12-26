@@ -783,7 +783,7 @@ func TestNativeFailurePhase(t *testing.T) {
 		phase      string
 	}{
 		{context.DeadlineExceeded, 0, "model start failed"},
-		{nil, 1, "started but probe failed"},
+		{nil, 1, "readiness probe failed after dispatch"},
 	} {
 		r := &fakeModelRunner{startErr: tc.startErr, probeErr: context.DeadlineExceeded}
 		c := modelStartCmd()
@@ -857,5 +857,51 @@ func TestNativeTargetInput(t *testing.T) {
 				t.Fatalf("expected rejection before launch: %s %v marker=%q (%v)", out, err, got, readErr)
 			}
 		})
+	}
+}
+
+type nativeScriptRunner struct{ fakeModelRunner }
+
+func (*nativeScriptRunner) Start(ctx context.Context, _ models.NodeFacts, _ *config.NodeConfig, plan modellife.StartPlan) error {
+	return exec.CommandContext(ctx, "/bin/sh", "-c", shellStart(plan.Argv, plan.Port)+"\nwait").Run()
+}
+
+func TestNativeMissingExecutableFailsBeforeProbe(t *testing.T) {
+	dir := t.TempDir()
+	weights := filepath.Join(dir, "item.gguf")
+	if err := os.WriteFile(weights, []byte("GGUF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeModelTestExecutable(t, filepath.Join(dir, "head"), "#!/bin/sh\nprintf GGUF\n")
+	writeModelTestExecutable(t, filepath.Join(dir, "fuser"), "#!/bin/sh\nexit 1\n")
+	tools := t.TempDir()
+	writeModelTestExecutable(t, filepath.Join(tools, "nohup"), "#!/bin/sh\nexit 0\n")
+	snap := testSnap()
+	snap.Nodes[0].Resources.Volumes[0].Mount = dir
+	stubModelSnapshot(t, snap)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	for _, binary := range []string{"/bin/true", filepath.Join(dir, "missing server"), dir, weights, "missing-server"} {
+		searchPath := dir
+		if binary != "/bin/true" {
+			searchPath += ":" + tools
+		}
+		t.Setenv("PATH", searchPath)
+		snap.Nodes[0].Tools[0].Path = binary
+		c := modelStartCmd()
+		var buf bytes.Buffer
+		c.SetOut(&buf)
+		if err := c.Flags().Set("format", "json"); err != nil {
+			t.Fatal(err)
+		}
+		r := &nativeScriptRunner{fakeModelRunner{probeErr: context.DeadlineExceeded}}
+		err := runModelStart(t.Context(), c, "storage", weights, 12345, r)
+		var receipt models.ModelOperationReceipt
+		if decodeErr := json.Unmarshal(buf.Bytes(), &receipt); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if err == nil || !strings.Contains(err.Error(), "model start failed") || len(r.probed) != 0 ||
+			receipt.Status != models.ModelOperationFailed || receipt.Error != err.Error() {
+			t.Errorf("binary %q: err %v probes %v receipt %q", binary, err, r.probed, receipt.Error)
+		}
 	}
 }

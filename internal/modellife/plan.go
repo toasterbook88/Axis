@@ -129,17 +129,8 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 	if len(profile.Refusals) > 0 {
 		return nil, fmt.Errorf("refused profile: %s", strings.Join(profile.Refusals, "; "))
 	}
-	if err := profile.CheckNativeWeights(); err != nil {
+	if err := profile.Validate(); err != nil {
 		return nil, err
-	}
-	if profile.BindHost != "127.0.0.1" {
-		return nil, fmt.Errorf("bind host must be 127.0.0.1")
-	}
-	if profile.Port < 1 || profile.Port > 65535 {
-		return nil, fmt.Errorf("port must be between 1 and 65535")
-	}
-	if profile.NGPULayers != nil && profile.NGPULayersMode != "" {
-		return nil, fmt.Errorf("n-gpu-layers accepts an integer or a mode, not both")
 	}
 	bin := profile.EngineBinary
 	if bin == "" {
@@ -165,9 +156,6 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 		argv = append(argv, "-t", strconv.Itoa(*profile.Threads))
 	}
 	if profile.DeviceIndex != nil {
-		if profile.IndexSource != models.IndexSourceNvidiaSMI {
-			return nil, fmt.Errorf("index source %q is not nvidia-smi", profile.IndexSource)
-		}
 		argv = append(argv, "--main-gpu", strconv.Itoa(*profile.DeviceIndex))
 	}
 	return argv, nil

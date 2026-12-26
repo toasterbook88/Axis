@@ -37,9 +37,11 @@ change to single-node file planning and the llama-server start path.
    eligible targets remain selectable. A refusal cannot yield launch arguments.
 4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
-   arbitrary alias or a symlink. Fail before spawning the server, skip readiness
-   probing and distinguish a failed start from a post-launch probe failure
-   in both the returned error and the structured receipt.
+   arbitrary alias or a symlink. Confirm that the server and `nohup` are
+   executable before backgrounding. For a failed start, skip readiness
+   probing. Distinguish a failed start from a failed probe after dispatch
+   in both the returned error and the structured receipt. Dispatch alone
+   cannot establish that the process started or is ready.
 
 ## Non-goals
 
@@ -70,7 +72,8 @@ with trailing whitespace and symlink-parent paths in both planning and
 start, including a profile override. A canonical manifest
 must never produce a launch profile. Cover listening and absent runtimes,
 locality collisions, refused profiles, target conflicts, generic directories,
-aliased JSON, valid GGUF magic and stubbed launch and probe outcomes.
+aliased JSON, valid GGUF magic, mixed engine fields, missing executables
+and stubbed launch and probe outcomes.
 Exercise explicit engines and the existing review and CI gates. Do not
 run inference.
 
