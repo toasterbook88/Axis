@@ -18,6 +18,15 @@ import (
 	"github.com/toasterbook88/axis/internal/models"
 )
 
+// Exercise both phases of lookup without touching the snapshot sources.
+func resolveModelSpec(raw string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
+	input, err := inspectModelInput(raw)
+	if err != nil {
+		return models.ModelSpec{}, err
+	}
+	return input.resolve(snap)
+}
+
 func observeModelNodes(snap *models.ClusterSnapshot) {
 	now := time.Now().UTC()
 	for i := range snap.Nodes {

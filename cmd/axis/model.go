@@ -561,7 +561,8 @@ func loadModelCommandSnapshot(ctx context.Context, live bool, cacheAddr, command
 }
 
 func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string, port int, live bool, cacheAddr, format string) error {
-	if err := models.CheckModelInputPath(specOrWeights); err != nil {
+	input, err := inspectModelInput(specOrWeights)
+	if err != nil {
 		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
 	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "plan", true)
@@ -569,7 +570,7 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 		return err
 	}
 
-	spec, err := resolveModelSpec(specOrWeights, snap)
+	spec, err := input.resolve(snap)
 	if err != nil {
 		// An unresolvable spec is a "no placement target exists" condition,
 		// not a generic crash: reuse the taxonomy's dedicated code.
@@ -765,28 +766,60 @@ func localModelSpec(input string) (models.ModelSpec, bool) {
 	return models.ModelSpec{}, false
 }
 
-func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
-	if input == "" {
-		return models.ModelSpec{}, fmt.Errorf("model spec or weights path is required")
-	}
+// Check the existing local file's location as well as its spelling.
+// Never substitute a local absolute path into a target command.
+func checkLocalModelPath(input string) error {
 	if err := models.CheckModelInputPath(input); err != nil {
-		return models.ModelSpec{}, err
+		return err
 	}
+	abs, err := filepath.Abs(input)
+	if err != nil {
+		return err
+	}
+	if err := models.CheckModelInputPath(abs); err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(input); err == nil {
+		abs, err = filepath.Abs(resolved)
+		if err != nil {
+			return err
+		}
+		return models.CheckModelInputPath(abs)
+	}
+	return nil
+}
 
-	// A parsed spec is authoritative. A local file alone may be an archive
-	// unrelated to the weights observed at the same path on the target.
-	fi, err := os.Stat(input)
-	local := err == nil && fi.Mode().IsRegular()
-	if local {
+type modelPlanInput struct {
+	raw  string
+	file os.FileInfo
+	spec *models.ModelSpec
+}
+
+// Inspect once before discovery. A local spec may be in a parent
+// directory. Only the weights are forwarded to another machine.
+func inspectModelInput(input string) (modelPlanInput, error) {
+	m := modelPlanInput{raw: input}
+	if input == "" {
+		return m, fmt.Errorf("model spec or weights path is required")
+	}
+	if err := checkLocalModelPath(input); err != nil {
+		return m, err
+	}
+	if fi, err := os.Stat(input); err == nil && fi.Mode().IsRegular() {
+		m.file = fi
 		if spec, ok := localModelSpec(input); ok {
-			return spec, nil
+			m.spec = &spec
+			return m, models.CheckNativeWeights(spec.Format, spec.Source, spec.WeightsPath)
 		}
 	}
-	// A spec can live in a parent directory. Only the fallback weights
-	// argument is forwarded to another machine.
-	if err := models.CheckNativeWeights("", "", input); err != nil {
-		return models.ModelSpec{}, err
+	return m, models.CheckNativeWeights("", "", input)
+}
+
+func (m modelPlanInput) resolve(snap *models.ClusterSnapshot) (models.ModelSpec, error) {
+	if m.spec != nil {
+		return *m.spec, nil
 	}
+	input, local := m.raw, m.file != nil
 	if snap != nil {
 		w := lookupModelWeight(input, snap.Nodes, local)
 		// Exact files precede resident names. Never let a name-only disk
@@ -808,7 +841,7 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 		}
 	}
 	if local {
-		return models.ModelSpecFromPath(input, fi.Size()), nil
+		return models.ModelSpecFromPath(input, m.file.Size()), nil
 	}
 
 	// Preserve the estimate for an unobserved file.

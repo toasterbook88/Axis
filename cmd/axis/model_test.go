@@ -994,3 +994,108 @@ func TestNativeLocalStartDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeLocalManifestBeforeDiscovery(t *testing.T) {
+	snap := testSnap()
+	stubModelSnapshot(t, snap)
+	calls := 0
+	fetchModelInventorySnapshot = func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		calls++
+		return snap, "cache", nil
+	}
+	loadModelSnapshot = func(context.Context) (*models.ClusterSnapshot, error) { calls++; return snap, nil }
+	root := t.TempDir()
+	dir := filepath.Join(root, ".ollama", "models")
+	rel := "manifests/registry.example/library/item/latest"
+	full := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	alias := filepath.Join(root, "profile.json")
+	if err := os.Symlink(full, alias); err != nil {
+		t.Fatal(err)
+	}
+	profile := models.NewPlanProfile(snap.Nodes[0], models.ModelSpecFromPath("/mnt/models/sample.gguf", 1<<30), 12345, "")
+	profile.PortSource = models.PortSourceExplicit
+	data, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{rel, full, alias} {
+		c := modelStartCmd()
+		c.SetOut(&bytes.Buffer{})
+		if err := c.Flags().Set("from-plan", name); err != nil {
+			t.Fatal(err)
+		}
+		r := &fakeModelRunner{startErr: os.ErrInvalid}
+		err := runModelStart(t.Context(), c, "", "", 0, r)
+		if err == nil || !strings.Contains(err.Error(), "Ollama") || len(r.started) != 0 || calls != 0 {
+			t.Errorf("saved input %q: %v starts=%d inventory=%d", name, err, len(r.started), calls)
+		}
+	}
+	if err := os.WriteFile(full, []byte(`{"schemaVersion":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	specFile := filepath.Join(root, "spec.json")
+	data, err = json.Marshal(models.ModelSpecFromPath(full, 1<<30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specFile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{rel, full, alias, specFile} {
+		c := modelPlanCmd()
+		c.SetOut(&bytes.Buffer{})
+		c.SetErr(&bytes.Buffer{})
+		output := filepath.Join(t.TempDir(), "profile.json")
+		c.SetArgs([]string{name, "--write-profile", output})
+		err := c.Execute()
+		_, statErr := os.Stat(output)
+		if err == nil || !strings.Contains(err.Error(), "Ollama") || calls != 0 || !os.IsNotExist(statErr) {
+			t.Errorf("plan input %q: %v inventory=%d profile=%v", name, err, calls, statErr)
+		}
+	}
+}
+
+func TestNativeSpecParsedOnceBeforeDiscovery(t *testing.T) {
+	snap := testSnap()
+	stubModelSnapshot(t, snap)
+	dir := t.TempDir()
+	input := filepath.Join(dir, "spec.json")
+	out := filepath.Join(dir, "profile.json")
+	writeSpec := func(weights string) {
+		t.Helper()
+		data, err := json.Marshal(models.ModelSpecFromPath(weights, 1<<30))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const expected = "/mnt/models/first.gguf"
+	writeSpec(expected)
+	fetchModelInventorySnapshot = func(context.Context, string) (*models.ClusterSnapshot, string, error) {
+		writeSpec("/mnt/models/second.gguf")
+		return snap, "cache", nil
+	}
+	c := modelPlanCmd()
+	c.SetOut(&bytes.Buffer{})
+	c.SetArgs([]string{input, "--port", "12345", "--write-profile", out})
+	if err := c.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := models.LoadModelRunProfile(data)
+	if err != nil || profile.WeightsPath != expected {
+		t.Fatalf("unexpected profile: %q %v", profile.WeightsPath, err)
+	}
+}
