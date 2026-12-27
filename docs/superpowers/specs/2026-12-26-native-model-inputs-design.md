@@ -460,3 +460,40 @@ Verdict: revise
    Fixed in 887085a40 with both key orders covered.
 
 Note: Reran the five collector, JSON, override and target shell probes successfully with no inference.
+
+Kind: diff
+Reviewer: fresh-context subagent (first input decoding review)
+Model: OpenAI
+Base: f9891775e
+Head: b394ef933
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Retrying typed JSON errors as YAML could drop an explicit
+   engine restriction. Fixed in 232b671e9 by separating the decoders.
+2. Major. Expanding a relocated store on a target could hide a manifest
+   behind redundant separators. Fixed in 232b671e9 by checking a cleaned
+   copy on every expansion while retaining the physical path.
+3. Major. Invalid Unicode in incoming disk inventory changed the name
+   or path before validation. Fixed in 232b671e9 by marking those rows
+   inventory only and escaping the affected labels.
+
+Note: Reran the independent snapshot, saved-profile and shell probes with isolated fixtures.
+
+Kind: diff
+Reviewer: fresh-context subagent (second input decoding review)
+Model: OpenAI
+Base: f9891775e
+Head: b394ef933
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Non-Unicode filenames from the remote collector could select
+   another real file. Fixed in 232b671e9 at the individual row decoder
+   with a control for the valid filename.
+2. Major. JSON numbers decoded as YAML could silently drop an empty
+   engine list. Fixed in 232b671e9 by retaining JSON type errors.
+3. Major. A dot or extra separator in a target link could bypass the
+   manifest check. Fixed in 232b671e9 with relocated store coverage.
+
+Note: The isolated collector, both number variants and all link spellings passed on replay.
