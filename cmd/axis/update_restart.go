@@ -71,7 +71,9 @@ func (u installedUpdate) restartThroughSupervisor(ctx context.Context, deps daem
 func (r updateRestart) matches(meta daemon.Metadata, id daemonIdentity, pid int) bool {
 	prefix := strings.ToLower(meta.Commit)
 	commit := strings.ToLower(id.Commit)
-	if meta.PID != pid || meta.StartedAt.IsZero() || meta.Version != id.Version ||
+	// The public health payload formats start time to whole seconds.
+	if meta.PID != pid || meta.StartedAt.IsZero() || id.StartedAt.IsZero() ||
+		meta.StartedAt.Unix() != id.StartedAt.Unix() || meta.Version != id.Version ||
 		len(prefix) < 7 || !strings.HasPrefix(commit, prefix) || !r.installed(meta.Executable) {
 		return false
 	}

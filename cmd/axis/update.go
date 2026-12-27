@@ -252,9 +252,9 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 		} else if reason != "" {
 			fmt.Fprintf(out, "File at running path: v%s commit %s\n", displayVersion(info.Version), info.Build.display())
 		}
-		if info.ManagedBy != "" && info.ManagedBy != axisbuildinfo.UpdateManagedBy {
-			fmt.Fprintf(out, "Managed by:      %s\n", info.ManagedBy)
-		}
+	}
+	if info.ManagedBy != "" && info.ManagedBy != axisbuildinfo.UpdateManagedBy {
+		fmt.Fprintf(out, "Managed by:      %s\n", info.ManagedBy)
 	}
 	if reason != "" {
 		fmt.Fprintf(out, "Running binary: protected (%s). Preserve this build and review local changes.\n", reason)
@@ -694,8 +694,9 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		original installInfo
 	}
 	type planned struct {
-		paths []selectedPath
-		file  os.FileInfo
+		paths  []selectedPath
+		file   os.FileInfo
+		digest [sha256.Size]byte
 		// replacePath is the regular file written by replaceExecutable.
 		replacePath string
 		// label is the user-facing path (symlink path when applicable).
@@ -782,8 +783,12 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		if err != nil || !file.Mode().IsRegular() {
 			return fmt.Errorf("refusing update: destination unavailable at %s", replacePath)
 		}
+		digest, ok := installationDigest(replacePath, file)
+		if !ok {
+			return fmt.Errorf("refusing update: cannot confirm installation at %s", replacePath)
+		}
 		seenReplace[replacePath] = len(plan)
-		plan = append(plan, planned{file: file, replacePath: replacePath, label: label, version: info.Version, paths: []selectedPath{selected}})
+		plan = append(plan, planned{file: file, digest: digest, replacePath: replacePath, label: label, version: info.Version, paths: []selectedPath{selected}})
 	}
 
 	if len(plan) == 0 {
@@ -812,8 +817,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 				return fmt.Errorf("refusing update: installation changed at %s", path.target)
 			}
 		}
-		file, statErr := os.Lstat(p.replacePath)
-		if statErr != nil || !sameInstallation(file, p.file) {
+		if digest, ok := installationDigest(p.replacePath, p.file); !ok || digest != p.digest {
 			return fmt.Errorf("refusing update: installation changed at %s", p.replacePath)
 		}
 	}
@@ -821,7 +825,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	fmt.Fprintf(out, "Updating %d install(s)...\n", len(plan))
 	updated := 0
 	failed := 0
-	installed := installedUpdate{files: make(map[string]os.FileInfo), tags: tags}
+	installed := newInstalledUpdate(binary, tags)
 	for _, p := range plan {
 		if err := installReplaceExecutable(p.replacePath, binary); err != nil {
 			failed++

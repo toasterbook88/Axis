@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,7 @@ import (
 )
 
 func fixtureDaemon(version string) daemonIdentity {
-	return daemonIdentity{Version: version, Commit: fixtureRevision(version), BuildClean: true, RestartReady: true, CacheReady: true}
+	return daemonIdentity{StartedAt: time.Unix(4242, 0), Version: version, Commit: fixtureRevision(version), BuildClean: true, RestartReady: true, CacheReady: true}
 }
 
 func fixtureMetadata(version string, pid int, exe string) daemon.Metadata {
@@ -47,6 +48,7 @@ func stubStandaloneUpdate(t *testing.T, target, before, want string) (*standalon
 		metadata: fixtureMetadata(before, 111, target), health: fixtureDaemon(before),
 		owner: 111, standalone: true,
 	}
+	s.health.StartedAt = s.metadata.StartedAt
 	prevDeps, prevHealth, prevGrace := restartServiceDeps, restartFetchHealth, restartGraceWindow
 	t.Cleanup(func() { restartServiceDeps, restartFetchHealth, restartGraceWindow = prevDeps, prevHealth, prevGrace })
 	restartGraceWindow = 15 * time.Millisecond
@@ -103,8 +105,68 @@ func stubStandaloneUpdate(t *testing.T, target, before, want string) (*standalon
 	return s, u
 }
 
+// Closing the old listener does not close its accepted connections.
+func TestUpdateHealthFollowsListenerHandoff(t *testing.T) {
+	serve := func(addr, version string) net.Listener {
+		l, err := net.Listen("tcp4", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "{\"version\":\""+version+"\"}")
+		})}
+		go func() { _ = srv.Serve(l) }()
+		t.Cleanup(func() { _ = srv.Close() })
+		return l
+	}
+	first := serve("127.0.0.1:0", "1.0.0")
+	addr := first.Addr().String()
+	if id, err := versionQueryDaemon(t.Context(), addr); err != nil || id.Version != "1.0.0" {
+		t.Fatalf("old listener: %+v, %v", id, err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	serve(addr, "2.0.0")
+	if id, err := versionQueryDaemon(t.Context(), addr); err != nil || id.Version != "2.0.0" {
+		t.Fatalf("new listener: %+v, %v", id, err)
+	}
+}
+
+func TestUpdateUsesHealthTimePrecision(t *testing.T) {
+	path := writeOldBinary(t, t.TempDir(), "axis")
+	u := fixtureUpdate(t, path)
+	physical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := updateRestart{installedUpdate: u, physical: physical}
+	meta, id := fixtureMetadata(current(), 4242, path), fixtureDaemon(current())
+	meta.StartedAt = meta.StartedAt.Add(950 * time.Millisecond)
+	if !r.matches(meta, id, 4242) {
+		t.Fatal("metadata and health agree to the reported second")
+	}
+}
+
+func TestUpdateManualRestartRejectsUnknownServiceFlags(t *testing.T) {
+	home := t.TempDir()
+	writeManagedUnit(t, home, "/opt/axis daemon start --addr /custom.sock --bad-flag")
+	deps := daemonServiceDependencies{
+		goos: "linux", homeDir: func() (string, error) { return home, nil },
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "restart") {
+				t.Fatal("restarted a service with an unknown address")
+			}
+			return nil, nil
+		},
+	}
+	if err := restartSupervisedDaemon(t.Context(), deps, "/default.sock", installedUpdate{}, current(), io.Discard); err == nil {
+		t.Fatal("accepted an invalid managed command")
+	}
+}
+
 func TestUpdateStandalonePreconditions(t *testing.T) {
-	for _, change := range []string{"PID", "lost owner", "foreign service", "commit", "dirty", "missing commit", "ambiguous prefix", "metadata version", "other file", "missing start", "new process", "unverified health", "lost health", "newer", "grace"} {
+	for _, change := range []string{"PID", "lost owner", "foreign service", "commit", "dirty", "missing commit", "ambiguous prefix", "metadata version", "other file", "missing start", "new process", "start conflict", "missing health start", "unverified health", "lost health", "newer", "grace"} {
 		t.Run(change, func(t *testing.T) {
 			target := writeOldBinary(t, t.TempDir(), "axis")
 			h := &updateRestartHarness{}
@@ -154,6 +216,10 @@ func TestUpdateStandalonePreconditions(t *testing.T) {
 			s.onProbe = func() {
 				if s.probes == 2 {
 					switch change {
+					case "start conflict":
+						s.health.StartedAt = s.health.StartedAt.Add(time.Second)
+					case "missing health start":
+						s.health.StartedAt = time.Time{}
 					case "unverified health", "grace":
 						s.health.BuildClean = false
 					case "lost health":
@@ -204,7 +270,7 @@ func TestUpdateStandaloneAfterStop(t *testing.T) {
 }
 
 func TestUpdateStandaloneResult(t *testing.T) {
-	for _, change := range []string{"new listener", "different scope", "ownership lost during metadata", "wrong PID", "wrong revision", "dirty", "pending", "metadata stale", "wrong executable", "lost file"} {
+	for _, change := range []string{"new listener", "different scope", "ownership lost during metadata", "wrong PID", "wrong revision", "dirty", "pending", "metadata stale", "start conflict", "wrong executable", "lost file"} {
 		t.Run(change, func(t *testing.T) {
 			target := writeOldBinary(t, t.TempDir(), "axis")
 			(&updateRestartHarness{}).install(t)
@@ -227,6 +293,8 @@ func TestUpdateStandaloneResult(t *testing.T) {
 					s.health.RestartReady = false
 				case "metadata stale":
 					s.metadata.Stale = true
+				case "start conflict":
+					s.health.StartedAt = s.health.StartedAt.Add(time.Second)
 				case "wrong executable":
 					s.metadata.Executable = ""
 				case "lost file":

@@ -161,10 +161,11 @@ func TestUpdateRequiresUsableStartCommand(t *testing.T) {
 	for suffix, want := range map[string]bool{
 		" ignore_errors=no ; }": true,
 		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=111 ; code=(null) ; status=0/0 }": true,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=222 ; code=(null) ; status=0/0 }": false,
 		"": false, " }": false, " ignore_errors=no": false, " ignore_errors=no ; } trailing": false,
 		" ignore_errors=yes ; }": false, " ignore_errors=no ; pid=1 ; pid=2 ; }": false,
 	} {
-		if got := matchesLoadedCommand(prefix+suffix, base); got != want {
+		if got := matchesLoadedCommand(prefix+suffix, base, 111); got != want {
 			t.Errorf("result for %q: %v", suffix, got)
 		}
 	}

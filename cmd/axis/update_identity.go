@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -252,8 +254,44 @@ func (b updateBuild) differs(rev string) bool {
 // Only successful replacements participate in the restart decision.
 // Manual daemon restarts use the zero value and retain their own behavior.
 type installedUpdate struct {
-	files map[string]os.FileInfo
-	tags  releaseTags
+	files  map[string]os.FileInfo
+	tags   releaseTags
+	digest [sha256.Size]byte
+}
+
+func newInstalledUpdate(binary []byte, tags releaseTags) installedUpdate {
+	return installedUpdate{
+		files:  make(map[string]os.FileInfo),
+		tags:   tags,
+		digest: sha256.Sum256(binary),
+	}
+}
+
+// An in-place rewrite can preserve inode, size and modification time.
+// Compare contents via a regular descriptor, checking that the path
+// still refers to that installation after the bounded read.
+func installationDigest(path string, expected os.FileInfo) ([sha256.Size]byte, bool) {
+	var digest [sha256.Size]byte
+	if expected == nil || !expected.Mode().IsRegular() || expected.Size() <= 0 {
+		return digest, false
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return digest, false
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !sameInstallation(fi, expected) {
+		return digest, false
+	}
+	h := sha256.New()
+	if n, err := io.Copy(h, io.LimitReader(f, expected.Size())); err != nil || n != expected.Size() {
+		return digest, false
+	}
+	if fi, err := os.Lstat(path); err != nil || !sameInstallation(fi, expected) {
+		return digest, false
+	}
+	copy(digest[:], h.Sum(nil))
+	return digest, true
 }
 
 // Store a regular file at its physical path just after the successful
@@ -265,6 +303,9 @@ func (u installedUpdate) record(path string) bool {
 	}
 	file, err := os.Lstat(resolved)
 	if err != nil || !file.Mode().IsRegular() {
+		return false
+	}
+	if sum, ok := installationDigest(resolved, file); !ok || sum != u.digest {
 		return false
 	}
 	u.files[resolved] = file
@@ -284,8 +325,12 @@ func (u installedUpdate) replaced(path string) bool {
 	if err != nil {
 		return false
 	}
-	file, err := os.Lstat(resolved)
-	return err == nil && file.Mode().Perm()&0111 != 0 && sameInstallation(file, u.files[resolved])
+	file := u.files[resolved]
+	if file == nil || file.Mode().Perm()&0111 == 0 {
+		return false
+	}
+	sum, ok := installationDigest(resolved, file)
+	return ok && sum == u.digest
 }
 
 func (u installedUpdate) allowRestart(ctx context.Context, addr, want string, out io.Writer) (daemonIdentity, bool) {

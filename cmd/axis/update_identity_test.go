@@ -148,7 +148,11 @@ func fixtureHealth(t *testing.T) {
 func fixtureUpdate(t *testing.T, path string) installedUpdate {
 	t.Helper()
 	fixtureHealth(t)
-	u := installedUpdate{files: make(map[string]os.FileInfo), tags: releaseTags{current(): fixtureRevision(current())}}
+	binary, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := newInstalledUpdate(binary, releaseTags{current(): fixtureRevision(current())})
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil || !u.record(canonical) {
 		t.Fatalf("record test replacement %q: %v", path, err)
@@ -311,7 +315,7 @@ func TestUpdateRefusesUnverifiedTargetsBeforeDownload(t *testing.T) {
 }
 
 func TestUpdateRechecksWholeBatchAndArchive(t *testing.T) {
-	for _, tc := range []string{"source changed", "link moved", "file replaced", "wrong release", "wrong platform", "not a Go executable", "right release"} {
+	for _, tc := range []string{"source changed", "link moved", "file replaced", "in place", "wrong release", "wrong platform", "not a Go executable", "right release"} {
 		t.Run(tc, func(t *testing.T) {
 			prevInspect, prevArchive, prevWrite := inspectBinary, archiveUpdateBuild, installReplaceExecutable
 			t.Cleanup(func() {
@@ -340,6 +344,8 @@ func TestUpdateRechecksWholeBatchAndArchive(t *testing.T) {
 			archiveUpdateBuild = func(data []byte) updateBuild {
 				b := fixtureBuild("2.0.0")
 				switch tc {
+				case "in place":
+					rewriteKeepingFileInfo(t, last)
 				case "file replaced":
 					if err := os.Rename(writeOldBinary(t, filepath.Dir(last), "new"), last); err != nil {
 						t.Fatal(err)
@@ -633,7 +639,7 @@ func TestUpdateDisplayStampNeverAuthorizesWrite(t *testing.T) {
 
 func TestUpdateServiceAddressMatchesDaemonFlags(t *testing.T) {
 	for _, flags := range [][]string{{"--addr=/custom.sock"}, {"--addr", "/first.sock", "--addr", "/custom.sock"},
-		{"--addr", "/custom.sock", "--cache-addr", "/cache.sock"}} {
+		{"--addr", "/custom.sock", "--no-color"}, {"--addr", "/custom.sock", "--cache-addr", "/cache.sock"}} {
 		svc := serviceFromArgs(append([]string{"/opt/axis", "daemon", "start"}, flags...))
 		if svc.addr != "/custom.sock" {
 			t.Errorf("address for %q = %q", flags, svc.addr)
@@ -664,9 +670,23 @@ func TestUpdateMissingSupervisorEvidence(t *testing.T) {
 	}
 }
 
+func rewriteKeepingFileInfo(t *testing.T, path string) {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(fi.Size())), fi.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUpdateReplacedFileMovesDuringHealth(t *testing.T) {
 	for _, supervisor := range []supervisorType{supervisorSystemd, supervisorNone} {
-		for _, kind := range []string{"link", "other file"} {
+		for _, kind := range []string{"link", "other file", "in place"} {
 			t.Run(fmt.Sprintf("%d/%s", supervisor, kind), func(t *testing.T) {
 				dir := t.TempDir()
 				target := writeOldBinary(t, dir, "axis")
@@ -679,6 +699,10 @@ func TestUpdateReplacedFileMovesDuringHealth(t *testing.T) {
 				healthy := probeUpdateHealth
 				moved := false
 				probeUpdateHealth = func(ctx context.Context, addr string) (daemonIdentity, error) {
+					if !moved && kind == "in place" {
+						rewriteKeepingFileInfo(t, target)
+						moved = true
+					}
 					if !moved {
 						if err := os.Rename(target, target+".saved"); err != nil {
 							t.Fatal(err)
@@ -891,6 +915,14 @@ func TestUpdateManagedFileWithoutBuildMetadata(t *testing.T) {
 	}
 	target := writeOldBinary(t, dir, "axis")
 	(&updateRestartHarness{}).install(t)
+	var self bytes.Buffer
+	cmd := updateCmd()
+	cmd.SetContext(t.Context())
+	cmd.SetOut(&self)
+	reportCheck(cmd, fixtureTags(t, current(), current()), target, nil, "", current(), 0)
+	if !strings.Contains(self.String(), "Managed by:      homebrew") || !strings.Contains(self.String(), "unverified file at running path") {
+		t.Errorf("missing running file ownership: %s", self.String())
+	}
 	for _, explicit := range []string{"", target} {
 		var out bytes.Buffer
 		cmd := updateCmd()

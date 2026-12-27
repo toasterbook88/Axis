@@ -51,6 +51,10 @@ func writeCommandError(root *cobra.Command, args []string, out io.Writer, err er
 	return ExitCode(err)
 }
 
+func bindRootFlags(root *cobra.Command, noColor *bool) {
+	root.PersistentFlags().BoolVar(noColor, "no-color", false, "disable colored output")
+}
+
 func newRootCmd() *cobra.Command {
 	var noColor bool
 
@@ -107,7 +111,7 @@ axis chat and axis llm were removed; use axis agent and axis ai route.`,
 		},
 	}
 
-	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
+	bindRootFlags(root, &noColor)
 
 	root.AddGroup(&cobra.Group{
 		ID:    "cluster",

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/toasterbook88/axis/internal/daemon"
 )
 
@@ -99,9 +100,13 @@ func serviceFromArgs(args []string) supervisedService {
 	if len(args) < 3 || args[1] != "daemon" || args[2] != "start" {
 		return supervisedService{}
 	}
-	// Include persistent daemon flags in exactly the same way as the CLI.
+	// Reuse the CLI's flags, including those inherited from both parents,
+	// without constructing unrelated commands or running any hooks.
 	var cacheAddr string
-	cmd, _, err := daemonStartGroup(&cacheAddr).Find(args[2:3])
+	root := &cobra.Command{Use: "axis"}
+	bindRootFlags(root, new(bool))
+	root.AddCommand(daemonStartGroup(&cacheAddr))
+	cmd, _, err := root.Find(args[1:3])
 	if err != nil {
 		return supervisedService{}
 	}
@@ -246,6 +251,9 @@ func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies
 	if sup == supervisorNone {
 		return restartStandaloneDaemon(ctx, addr, wantVersion, out)
 	}
+	if svc.execPath == "" {
+		return fmt.Errorf("cannot determine daemon command and address for managed service")
+	}
 	if err := restartViaSupervisor(ctx, deps, sup, out); err != nil {
 		return err
 	}
@@ -300,15 +308,16 @@ func restartAfterUpdate(ctx context.Context, addr string, update installedUpdate
 
 // daemonIdentity is the build identity a running daemon reports on /health.
 type daemonIdentity struct {
-	Version      string `json:"version"`
-	Commit       string `json:"commit"`
-	BuildClean   bool   `json:"build_clean"`
-	RestartReady bool   `json:"restart_ready"`
-	CacheReady   bool   `json:"cache_ready"`
-	CacheStale   bool   `json:"cache_stale"`
-	CacheError   string `json:"cache_last_error"`
-	Status       string `json:"status"`
-	Name         string `json:"name"`
+	StartedAt    time.Time `json:"started_at"`
+	Version      string    `json:"version"`
+	Commit       string    `json:"commit"`
+	BuildClean   bool      `json:"build_clean"`
+	RestartReady bool      `json:"restart_ready"`
+	CacheReady   bool      `json:"cache_ready"`
+	CacheStale   bool      `json:"cache_stale"`
+	CacheError   string    `json:"cache_last_error"`
+	Status       string    `json:"status"`
+	Name         string    `json:"name"`
 }
 
 func (id daemonIdentity) consistent() bool {
@@ -328,6 +337,11 @@ func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error
 // or silently accept conflicting identity fields.
 func queryDaemonIdentity(ctx context.Context, addr, endpoint, token string, dst any) error {
 	client, baseURLAddr := daemon.HttpClientForAddr(addr)
+	// A TCP connection to the old daemon can outlive a listener handoff.
+	// Unix sockets already have a dedicated non-pooling transport.
+	if client.Transport == nil {
+		client.Transport = &http.Transport{DisableKeepAlives: true}
+	}
 	// A redirect describes another endpoint, not the service we may restart.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	baseURL := daemon.NormalizeAddr(baseURLAddr)

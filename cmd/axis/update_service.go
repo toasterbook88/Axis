@@ -104,7 +104,7 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 		args := systemdExecStartArgs(string(data))
 		svc := serviceFromArgs(args)
 		svc.pid = servicePID(props["MainPID"])
-		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() || !matchesLoadedCommand(props["ExecStart"], args) {
+		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() || !matchesLoadedCommand(props["ExecStart"], args, svc.pid) {
 			return supervisorNone, supervisedService{}, unknown
 		}
 		svc.unit, svc.contents = unit, sha256.Sum256(data)
@@ -152,7 +152,7 @@ func servicePID(s string) int {
 
 // Restrict automatic restarts to one unambiguous ExecStart command.
 // systemctl show flattens argv. Decline ambiguous quoting and expansions.
-func matchesLoadedCommand(line string, args []string) bool {
+func matchesLoadedCommand(line string, args []string, pid int) bool {
 	if len(args) == 0 {
 		return false
 	}
@@ -189,7 +189,7 @@ func matchesLoadedCommand(line string, args []string) bool {
 				return false
 			}
 		case "pid":
-			if _, err := strconv.ParseUint(value, 10, 31); err != nil {
+			if pid <= 1 || servicePID(value) != pid {
 				return false
 			}
 		case "code", "status":
