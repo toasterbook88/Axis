@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -100,7 +99,8 @@ func updateCmd() *cobra.Command {
 	var noRestart bool
 
 	cmd := &cobra.Command{
-		Use: "update",
+		Use:  "update",
+		Args: cobra.NoArgs,
 		// Short must not contain the substring "discover" — root help tests
 		// assert the old `discover` command is gone via that token.
 		Short: "Update the axis binary to the latest published release",
@@ -110,13 +110,24 @@ func updateCmd() *cobra.Command {
 			"modified unless you pass --all (or target one path with --path).\n\n" +
 			"Before replacing any file, axis verifies:\n" +
 			"  • Go build identity (module path " + axisModulePath + ") without executing it\n" +
+			"  • clean full Git revision matching its version tag and this platform\n" +
 			"  • per-target version (never silently downgrades a newer install)\n" +
 			"  • package-manager ownership (Homebrew/Nix/… paths are skipped)\n\n" +
-			"Use --check to report the running binary and any shadows without installing.\n" +
+			"Use --check to inspect the running CLI, daemon and other installs without installing.\n" +
 			"Use --all to refresh every validated install that is older than the latest release.\n" +
-			"Use --path to update a single explicit path.\n" +
+			"Use --path to select one file. It cannot bypass identity checks.\n" +
+			"Only builds verified against the first 100 repository tags can be replaced.\n" +
+			"Automatic restart requires a verified clean daemon and a replaced executable.\n" +
 			"Use --no-restart to skip restarting the daemon after a successful update.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("path") {
+				if strings.TrimSpace(targetPath) == "" {
+					return fmt.Errorf("--path requires a nonempty install path")
+				}
+				if updateAll {
+					return fmt.Errorf("--path and --all cannot be combined")
+				}
+			}
 			return runUpdate(cmd, checkOnly, updateAll, targetPath, noRestart)
 		},
 	}
@@ -143,12 +154,11 @@ type ghAsset struct {
 type installInfo struct {
 	// Path is the discovered install path (absolute; may be a symlink).
 	Path string
-	// Resolved is the symlink target when Path is a symlink (for ownership checks
-	// and for the actual file we replace — we never convert a symlink into a
-	// regular file in place).
+	// Resolved follows every symlink, including parent directories.
 	Resolved string
 	// IsSymlink is true when Path is a symbolic link.
 	IsSymlink bool
+	Build     updateBuild
 	// Version is the embedded release version when known (no leading v).
 	Version string
 	// ManagedBy is non-empty when the path is owned by a package manager.
@@ -159,172 +169,148 @@ type installInfo struct {
 	Reason string
 }
 
-// updateMode selects how unknown-version targets are treated.
-type updateMode int
-
-const (
-	// modeSelf: only the running binary (unknown version allowed via process buildinfo).
-	modeSelf updateMode = iota
-	// modeAll: implicit multi-install discovery — unknown-version secondaries refused.
-	modeAll
-	// modePath: explicit --path — operator-authorized; unknown version allowed after identity.
-	modePath
-)
-
 func runUpdate(cmd *cobra.Command, checkOnly, updateAll bool, targetPath string, noRestart bool) error {
 	out := cmd.OutOrStdout()
-	errOut := cmd.ErrOrStderr()
 	current := axisbuildinfo.Version
 	fmt.Fprintf(out, "Current version: v%s\n", current)
-
 	if axisbuildinfo.UpdateManagedBy != "" {
 		fmt.Fprintf(out, "Managed by:      %s\n", axisbuildinfo.UpdateManagedBy)
 	}
-
-	fmt.Fprintf(out, "Checking for updates...\n")
-
+	fmt.Fprintln(out, "Checking for updates...")
+	self := resolveSelfPath()
+	shadows := listKnownInstallPaths(self)
 	rel, err := fetchLatestRelease()
 	if err != nil {
+		if checkOnly {
+			fmt.Fprintln(out, "Latest release unavailable. Local identities are unverified.")
+			reportCheck(cmd, nil, self, shadows, targetPath, "", 0)
+		}
 		return fmt.Errorf("checking latest release: %w", err)
 	}
-
 	latest := strings.TrimPrefix(rel.TagName, "v")
-	fmt.Fprintf(out, "Latest version:  v%s\n", latest)
-
-	selfPath := resolveSelfPath()
-	shadows := listKnownInstallPaths(selfPath)
-	if !checkOnly {
-		reportShadows(out, shadows)
-	}
-
 	relation, err := compareReleaseVersions(current, latest)
 	if err != nil {
 		return fmt.Errorf("comparing versions: %w", err)
 	}
+	fmt.Fprintf(out, "Latest version:  v%s\n", latest)
 
+	if !checkOnly {
+		if len(shadows) > 0 {
+			fmt.Fprintf(out, "Other known installs: %d (use --check for details)\n", len(shadows))
+		}
+		if !updateAll && targetPath == "" {
+			if axisbuildinfo.UpdateManagedBy != "" {
+				fmt.Fprintln(out, "Refusing in-place update. Please use your package manager to upgrade.")
+				return nil
+			}
+			if relation > 0 {
+				fmt.Fprintln(out, "Current build is newer than the latest published release.")
+				fmt.Fprintln(out, "Refusing to downgrade the currently running binary.")
+				return nil
+			}
+		}
+	}
+
+	tags, err := fetchReleaseTags()
+	if err != nil {
+		fmt.Fprintln(out, "Release revisions unverified: tag list unavailable.")
+	}
 	if checkOnly {
-		return reportCheck(out, current, latest, relation, shadows)
+		reportCheck(cmd, tags, self, shadows, targetPath, latest, relation)
+		return nil
 	}
-
-	// Select mutation targets: self by default; --all expands; --path is exclusive.
-	mode := modeSelf
-	switch {
-	case targetPath != "":
-		mode = modePath
-	case updateAll:
-		mode = modeAll
+	if tags[latest] == "" {
+		return fmt.Errorf("cannot verify latest release tag, refusing to update")
 	}
-	targets, err := selectUpdateTargets(targetPath, updateAll, selfPath)
+	targets, err := selectUpdateTargets(targetPath, updateAll, self)
 	if err != nil {
 		return err
 	}
-
-	// Self-only path still respects package-manager and downgrade rules for the
-	// running binary before download.
-	if mode == modeSelf {
-		if axisbuildinfo.UpdateManagedBy != "" {
-			fmt.Fprintf(out, "Refusing in-place update. This installation is managed by '%s'. Please use your package manager to upgrade.\n", axisbuildinfo.UpdateManagedBy)
-			printShadowHint(out, shadows, latest)
-			return nil
-		}
-		switch relation {
-		case 0:
-			fmt.Fprintf(out, "Already up to date.\n")
-			printShadowHint(out, shadows, latest)
-			return nil
-		case 1:
-			fmt.Fprintf(out, "Current build is newer than the latest published release.\n")
-			fmt.Fprintf(out, "Refusing to downgrade the currently running binary.\n")
-			printShadowHint(out, shadows, latest)
-			return nil
-		case -1:
-			fmt.Fprintf(out, "Update available: v%s → v%s\n", current, latest)
-		}
-	}
-
-	return installRelease(cmd, rel, latest, targets, selfPath, mode, noRestart, errOut, out)
+	return installRelease(cmd, rel, latest, targets, self, tags, noRestart, cmd.ErrOrStderr(), out)
 }
 
-// reportCheck reports the running binary's status plus every shadow install.
-// It takes no self path: callers pass the list from listKnownInstallPaths,
-// which has already excluded the running binary by absolute path and by
-// resolved file. Accepting a selfPath here would imply this function enforces
-// that exclusion, when it does not.
-func reportCheck(out io.Writer, current, latest string, relation int, shadows []string) error {
-	switch relation {
-	case 0:
-		fmt.Fprintf(out, "Running binary: already up to date (v%s).\n", current)
-	case -1:
-		fmt.Fprintf(out, "Running binary: update available v%s → v%s\n", current, latest)
-		if axisbuildinfo.UpdateManagedBy != "" {
-			fmt.Fprintf(out, "Run your package manager (e.g. brew upgrade axis) to install.\n")
-		} else {
-			fmt.Fprintf(out, "Run `axis update` (without --check) to install.\n")
+func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []string, explicit, latest string, relation int) {
+	out := cmd.OutOrStdout()
+	process := processUpdateBuild()
+	current := axisbuildinfo.Version
+	fmt.Fprintf(out, "Running CLI: %s v%s commit %s\n", orDefault(self, "unknown path"), current, process.display())
+	reportUpdateDaemon(cmd.Context(), out, tags, process)
+	info, err := inspectBinary(self)
+	reason := tags.checkFile(info, self)
+	if err != nil || !info.IsAxis {
+		reason = "unverified file at running path"
+	} else {
+		if process.differs(info.Build.source.Revision) ||
+			(process.moduleVersion != "" && info.Build.moduleVersion != "" && process.moduleVersion != info.Build.moduleVersion) ||
+			(process.source.Clean && info.Build.source.Dirty) || (process.source.Dirty && info.Build.source.Clean) {
+			fmt.Fprintf(out, "File at running path differs: v%s commit %s\n", displayVersion(info.Version), info.Build.display())
+		} else if reason != "" {
+			fmt.Fprintf(out, "File at running path: v%s commit %s\n", displayVersion(info.Version), info.Build.display())
 		}
-	case 1:
+		if info.ManagedBy != "" && info.ManagedBy != axisbuildinfo.UpdateManagedBy {
+			fmt.Fprintf(out, "Managed by:      %s\n", info.ManagedBy)
+		}
+	}
+	if reason != "" {
+		fmt.Fprintf(out, "Running binary: protected (%s). Preserve this build and review local changes.\n", reason)
+	}
+	switch {
+	case relation > 0:
 		fmt.Fprintf(out, "Running binary: newer than the latest published release (v%s > v%s).\n", current, latest)
-		fmt.Fprintf(out, "No update available for the running binary; refusing to suggest a downgrade.\n")
+	case reason != "":
+	case relation == 0:
+		fmt.Fprintf(out, "Running binary: already up to date (v%s).\n", current)
+	case info.ManagedBy != "" || axisbuildinfo.UpdateManagedBy != "":
+		fmt.Fprintln(out, "Use your package manager to upgrade.")
+	case tags[latest] != "" && explicit == "":
+		fmt.Fprintf(out, "Running binary: update available v%s → v%s. Run `axis update` to install.\n", current, latest)
 	}
 
-	// Multi-install status: the condition plain --check used to miss.
+	if explicit != "" {
+		abs, err := absoluteInstallPath(explicit)
+		if err == nil && abs != self && !slices.Contains(shadows, abs) {
+			shadows = append(shadows, explicit)
+		}
+	}
 	stale := 0
-	for _, p := range shadows {
-		info, err := inspectBinary(p)
+	canUpdateAll := reason == "" && tags[latest] != "" && explicit == ""
+	for _, path := range shadows {
+		label := "Shadow"
+		if explicit != "" && sameFile(path, explicit) {
+			label = "Target"
+		}
+		info, err := inspectBinary(path)
 		if err != nil || !info.IsAxis {
+			fmt.Fprintf(out, "%s (unverified AXIS file): %s\n", label, path)
 			continue
 		}
-		if info.ManagedBy != "" {
-			fmt.Fprintf(out, "Shadow (managed/%s, skipped): %s v%s\n", info.ManagedBy, info.Path, displayVersion(info.Version))
-			continue
-		}
-		if info.Version == "" {
-			fmt.Fprintf(out, "Shadow (version unknown): %s\n", info.Path)
-			continue
-		}
-		rel, err := compareReleaseVersions(info.Version, latest)
-		if err != nil {
-			continue
-		}
-		switch rel {
-		case -1:
+		why := tags.checkFile(info, self)
+		rel, cmpErr := compareReleaseVersions(info.Version, latest)
+		status := ""
+		switch {
+		case info.ManagedBy != "":
+			status = "managed/" + info.ManagedBy + ", skipped"
+			if why != "" {
+				status += ", " + why
+			}
+		case why != "" || cmpErr != nil:
+			status = "protected: " + orDefault(why, "unverified version")
+			canUpdateAll = false
+		case rel < 0:
+			status = "stale"
 			stale++
-			fmt.Fprintf(out, "Shadow (stale): %s v%s → v%s\n", info.Path, info.Version, latest)
-		case 0:
-			fmt.Fprintf(out, "Shadow (current): %s v%s\n", info.Path, info.Version)
-		case 1:
-			fmt.Fprintf(out, "Shadow (newer): %s v%s (will not be downgraded)\n", info.Path, info.Version)
+		case rel > 0:
+			status = "newer, will not be downgraded"
+		default:
+			status = "current"
+		}
+		fmt.Fprintf(out, "%s (%s): %s v%s commit %s\n", label, status, info.Path, displayVersion(info.Version), info.Build.display())
+		if process.differs(info.Build.source.Revision) {
+			fmt.Fprintf(out, "Warning: %s revision differs from running CLI\n", strings.ToLower(label))
 		}
 	}
-	if stale > 0 {
+	if stale > 0 && canUpdateAll {
 		fmt.Fprintf(out, "Run `axis update --all` to refresh %d stale shadow install(s).\n", stale)
-	}
-	return nil
-}
-
-func reportShadows(out io.Writer, shadows []string) {
-	if len(shadows) == 0 {
-		return
-	}
-	// Lightweight note during non-check runs; detailed status is in --check / printShadowHint.
-	fmt.Fprintf(out, "Other known installs: %d (use --check for details, --all to update stale ones)\n", len(shadows))
-}
-
-// printShadowHint notes how many shadow installs are stale. Like reportCheck,
-// it relies on the caller's list already excluding the running binary.
-func printShadowHint(out io.Writer, shadows []string, latest string) {
-	stale := 0
-	for _, p := range shadows {
-		info, err := inspectBinary(p)
-		if err != nil || !info.IsAxis || info.ManagedBy != "" || info.Version == "" {
-			continue
-		}
-		rel, err := compareReleaseVersions(info.Version, latest)
-		if err == nil && rel < 0 {
-			stale++
-		}
-	}
-	if stale > 0 {
-		fmt.Fprintf(out, "Note: %d other install(s) are older than v%s. Run `axis update --all` to refresh them.\n", stale, latest)
 	}
 }
 
@@ -332,48 +318,21 @@ func displayVersion(v string) string {
 	if v == "" {
 		return "unknown"
 	}
-	return v
+	return updateField(v)
 }
 
 func selectUpdateTargets(explicitPath string, updateAll bool, selfPath string) ([]string, error) {
 	if explicitPath != "" {
 		return []string{explicitPath}, nil
 	}
-	if updateAll {
-		// Self first, then other known installs (PATH + common).
-		seen := map[string]bool{}
-		var out []string
-		add := func(p string) {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				return
-			}
-			abs, err := filepath.Abs(p)
-			if err != nil {
-				abs = p
-			}
-			if seen[abs] {
-				return
-			}
-			seen[abs] = true
-			out = append(out, abs)
-		}
-		if selfPath != "" {
-			add(selfPath)
-		}
-		for _, p := range listKnownInstallPaths(selfPath) {
-			add(p)
-		}
-		// Also raw PATH/common entries that listKnownInstallPaths already covers.
-		if len(out) == 0 {
-			return nil, fmt.Errorf("could not determine axis binary location to update")
-		}
-		return out, nil
-	}
 	if selfPath == "" {
 		return nil, fmt.Errorf("could not determine the running axis binary path")
 	}
-	return []string{selfPath}, nil
+	targets := []string{selfPath}
+	if updateAll {
+		targets = append(targets, listKnownInstallPaths(selfPath)...)
+	}
+	return targets, nil
 }
 
 func compareReleaseVersions(current, latest string) (int, error) {
@@ -411,29 +370,10 @@ func commonAxisInstallCandidates() []string {
 func listKnownInstallPaths(selfPath string) []string {
 	seen := map[string]bool{}
 	var paths []string
-	selfAbs := ""
-	if selfPath != "" {
-		if a, err := filepath.Abs(selfPath); err == nil {
-			selfAbs = a
-		}
-	}
 	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		abs, err := absoluteInstallPath(p)
+		if err != nil || sameFile(abs, selfPath) {
 			return
-		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			abs = p
-		}
-		if selfAbs != "" && abs == selfAbs {
-			return
-		}
-		// Also skip if same resolved file as self.
-		if selfAbs != "" {
-			if sameFile(abs, selfAbs) {
-				return
-			}
 		}
 		if seen[abs] {
 			return
@@ -451,7 +391,7 @@ func listKnownInstallPaths(selfPath string) []string {
 		if strings.TrimSpace(dir) == "" {
 			continue
 		}
-		add(filepath.Join(dir, name))
+		add(dir + string(os.PathSeparator) + name)
 	}
 	for _, c := range commonAxisInstallCandidates() {
 		add(c)
@@ -459,18 +399,37 @@ func listKnownInstallPaths(selfPath string) []string {
 	return paths
 }
 
+// Keep the exact spelling until symlinks have been resolved. Abs or
+// Join would clean link/.. and could select an unrelated installation.
+func absoluteInstallPath(path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("empty install path")
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return wd + string(os.PathSeparator) + path, nil
+}
+
 func sameFile(a, b string) bool {
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
-	if err1 != nil {
-		ra = a
+	left, err := absoluteInstallPath(a)
+	if err != nil {
+		return false
 	}
-	if err2 != nil {
-		rb = b
+	right, err := absoluteInstallPath(b)
+	if err != nil {
+		return false
 	}
-	aa, _ := filepath.Abs(ra)
-	ab, _ := filepath.Abs(rb)
-	return aa == ab
+	if left == right {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(left)
+	rb, err2 := filepath.EvalSymlinks(right)
+	return err1 == nil && err2 == nil && ra == rb
 }
 
 // resolveSelfPath returns the absolute path of the running binary without
@@ -492,11 +451,11 @@ func resolveSelfPath() string {
 // reads version metadata when available, and detects package-manager ownership.
 func inspectAxisInstall(path string) (installInfo, error) {
 	info := installInfo{Path: path}
-	abs, err := filepath.Abs(path)
-	if err == nil {
-		info.Path = abs
+	abs, err := absoluteInstallPath(path)
+	if err != nil {
+		return info, err
 	}
-
+	info.Path = abs
 	fi, err := os.Lstat(info.Path)
 	if err != nil {
 		return info, err
@@ -506,17 +465,20 @@ func inspectAxisInstall(path string) (installInfo, error) {
 		return info, nil
 	}
 
-	resolved := info.Path
-	if fi.Mode()&os.ModeSymlink != 0 {
-		info.IsSymlink = true
-		if r, err := filepath.EvalSymlinks(info.Path); err == nil {
-			resolved = r
-			if a, err := filepath.Abs(r); err == nil {
-				resolved = a
-			}
-		}
+	info.IsSymlink = fi.Mode()&os.ModeSymlink != 0
+	resolved, err := filepath.EvalSymlinks(info.Path)
+	if err != nil {
+		return info, err
 	}
 	info.Resolved = resolved
+	fi, err = os.Stat(resolved)
+	if err != nil {
+		return info, err
+	}
+	if !fi.Mode().IsRegular() {
+		info.Reason = "not a regular file"
+		return info, nil
+	}
 
 	// Package-manager check on both the install path and resolved destination.
 	if mgr, ok := packageManagerForPath(info.Path); ok {
@@ -525,23 +487,12 @@ func inspectAxisInstall(path string) (installInfo, error) {
 		info.ManagedBy = mgr
 	}
 
-	// Running binary: trust process buildinfo for version/identity when path matches self.
-	if self := resolveSelfPath(); self != "" && (info.Path == self || sameFile(info.Path, self)) {
-		info.IsAxis = true
-		info.Version = strings.TrimPrefix(axisbuildinfo.Version, "v")
-		if axisbuildinfo.UpdateManagedBy != "" && info.ManagedBy == "" {
-			info.ManagedBy = axisbuildinfo.UpdateManagedBy
-		}
-		return info, nil
+	// The process may outlive the file it started from. Read the
+	// destination even when it is the CLI's own path.
+	if self := resolveSelfPath(); self != "" && sameFile(resolved, self) && axisbuildinfo.UpdateManagedBy != "" {
+		info.ManagedBy = axisbuildinfo.UpdateManagedBy
 	}
-
-	bi, err := buildinfo.ReadFile(info.Path)
-	if err != nil {
-		// Try resolved path if different (broken open on some symlink cases).
-		if resolved != info.Path {
-			bi, err = buildinfo.ReadFile(resolved)
-		}
-	}
+	bi, err := buildinfo.ReadFile(resolved)
 	if err != nil {
 		info.Reason = fmt.Sprintf("not a Go binary: %v", err)
 		return info, nil
@@ -551,6 +502,7 @@ func inspectAxisInstall(path string) (installInfo, error) {
 		return info, nil
 	}
 	info.IsAxis = true
+	info.Build = inspectBuild(bi)
 	info.Version = versionFromBuildInfo(bi)
 	if info.Version == "" {
 		info.Reason = "AXIS binary but version metadata unavailable"
@@ -646,8 +598,11 @@ func fetchLatestRelease() (*ghRelease, error) {
 		return nil, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
 	}
 	var rel ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	if err := readIdentityJSON(resp.Body, &rel); err != nil {
 		return nil, err
+	}
+	if !strings.HasPrefix(rel.TagName, "v") {
+		return nil, fmt.Errorf("invalid latest release tag")
 	}
 	return &rel, nil
 }
@@ -719,9 +674,15 @@ func downloadReleaseBinary(cmd *cobra.Command, rel *ghRelease, version string) (
 	return binary, nil
 }
 
-func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets []string, selfPath string, mode updateMode, noRestart bool, errOut, out io.Writer) error {
+func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets []string, selfPath string, tags releaseTags, noRestart bool, errOut, out io.Writer) error {
+	if rel.TagName != "v"+latest || tags[latest] == "" {
+		return fmt.Errorf("cannot verify latest release tag, refusing to update")
+	}
 	// Validate every target before downloading.
 	type planned struct {
+		original installInfo
+		file     os.FileInfo
+		target   string
 		// replacePath is the regular file written by replaceExecutable.
 		replacePath string
 		// label is the user-facing path (symlink path when applicable).
@@ -736,12 +697,15 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 
 	for _, target := range targets {
 		info, err := inspectBinary(target)
-		if err != nil {
-			fmt.Fprintf(errOut, "warning: skipping %s: %v\n", target, err)
-			continue
-		}
-		if !info.IsAxis {
-			fmt.Fprintf(errOut, "warning: skipping %s: %s\n", target, orDefault(info.Reason, "not an AXIS binary"))
+		if err != nil || !info.IsAxis {
+			reason := orDefault(info.Reason, "not an AXIS binary")
+			if err != nil {
+				reason = err.Error()
+			}
+			if len(targets) == 1 || sameFile(target, selfPath) {
+				return fmt.Errorf("refusing update of %s: %s", target, reason)
+			}
+			fmt.Fprintf(errOut, "warning: skipping %s: %s\n", target, reason)
 			continue
 		}
 		if info.ManagedBy != "" {
@@ -749,56 +713,39 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			continue
 		}
 
-		// Per-target version gate: never silently downgrade.
-		if info.Version != "" {
-			reln, err := compareReleaseVersions(info.Version, latest)
-			if err != nil {
-				fmt.Fprintf(errOut, "warning: skipping %s: cannot compare version %q: %v\n", info.Path, info.Version, err)
-				continue
-			}
-			switch reln {
-			case 0:
-				fmt.Fprintf(out, "Already current: %s (v%s)\n", info.Path, info.Version)
-				continue
-			case 1:
-				fmt.Fprintf(out, "Skipped (newer than release v%s): %s is v%s\n", latest, info.Path, info.Version)
-				continue
-			}
-		} else {
-			// Unknown version:
-			//  - explicit --path: operator authorized → allow after identity check
-			//  - running self: process buildinfo usually supplies version; if not, allow
-			//  - implicit --all secondaries: refuse (may hide a newer local build)
-			isSelf := selfPath != "" && (info.Path == selfPath || sameFile(info.Path, selfPath) || sameFile(info.Resolved, selfPath))
-			if mode == modeAll && !isSelf {
-				fmt.Fprintf(errOut, "warning: skipping %s: AXIS binary but version metadata unavailable (refusing implicit --all replace; use --path to force)\n", info.Path)
-				continue
-			}
-			if mode == modeSelf && !isSelf {
-				fmt.Fprintf(errOut, "warning: skipping %s: AXIS binary but version metadata unavailable\n", info.Path)
-				continue
-			}
-			// modePath, or self under modeSelf/modeAll: proceed
+		// An unreadable version or a private revision is never implicit
+		// authority to overwrite a build, even with an explicit --path.
+		relation, cmpErr := compareReleaseVersions(info.Version, latest)
+		if cmpErr != nil {
+			return fmt.Errorf("refusing update of %s: unverified version", info.Path)
 		}
-
-		// Preserve symlink topology: replace the resolved regular file, not the
-		// symlink node (which would turn the link into a standalone binary).
-		replacePath := info.Path
+		if relation > 0 {
+			fmt.Fprintf(out, "Skipped (newer than release v%s): %s is v%s\n", latest, info.Path, info.Version)
+			continue
+		}
+		if why := tags.checkFile(info, selfPath); why != "" {
+			if relation == 0 {
+				fmt.Fprintf(out, "Protected: %s (%s). Version alone cannot establish release identity.\n", info.Path, why)
+				continue
+			}
+			return fmt.Errorf("refusing update of %s: %s. Preserve this build and review local changes", info.Path, why)
+		}
+		if relation == 0 {
+			fmt.Fprintf(out, "Already current: %s (v%s)\n", info.Path, info.Version)
+			continue
+		}
+		replacePath := info.Resolved
+		if replacePath == "" || (info.IsSymlink && replacePath == info.Path) {
+			return fmt.Errorf("refusing update of %s: unresolved destination", info.Path)
+		}
+		if mgr, ok := packageManagerForPath(replacePath); ok {
+			fmt.Fprintf(out, "Skipped (managed by %s): %s\n", mgr, info.Path)
+			continue
+		}
 		label := info.Path
-		if info.IsSymlink {
-			if info.Resolved == "" || info.Resolved == info.Path {
-				fmt.Fprintf(errOut, "warning: skipping %s: symlink with unresolvable target\n", info.Path)
-				continue
-			}
-			// Re-check management on the resolved destination alone (already done
-			// in inspect, but be explicit if destination differs).
-			if mgr, ok := packageManagerForPath(info.Resolved); ok {
-				fmt.Fprintf(out, "Skipped (symlink → managed by %s): %s → %s\n", mgr, info.Path, info.Resolved)
-				continue
-			}
-			replacePath = info.Resolved
-			label = fmt.Sprintf("%s → %s", info.Path, info.Resolved)
-			fmt.Fprintf(out, "Symlink install: will update target %s (keeping link %s)\n", info.Resolved, info.Path)
+		if replacePath != info.Path {
+			label = fmt.Sprintf("%s → %s", info.Path, replacePath)
+			fmt.Fprintf(out, "Symlink install: will update target %s (keeping link %s)\n", replacePath, info.Path)
 		}
 
 		// Deduplicate aliases that resolve to the same file.
@@ -815,8 +762,12 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			continue
 		}
 
+		file, err := os.Lstat(replacePath)
+		if err != nil || !file.Mode().IsRegular() {
+			return fmt.Errorf("refusing update: destination unavailable at %s", replacePath)
+		}
 		seenReplace[replacePath] = true
-		plan = append(plan, planned{replacePath: replacePath, label: label, version: info.Version})
+		plan = append(plan, planned{file: file, replacePath: replacePath, label: label, version: info.Version, original: info, target: target})
 	}
 
 	if len(plan) == 0 {
@@ -831,6 +782,21 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	binary, err := downloadReleaseBinary(cmd, rel, latest)
 	if err != nil {
 		return err
+	}
+
+	if why := archiveUpdateBuild(binary).refusal(latest, tags); why != "" {
+		return fmt.Errorf("refusing release binary: %s", why)
+	}
+	// Reinspect every original path before the first write. A moved link
+	// or a replacement during the download invalidates the batch.
+	for _, p := range plan {
+		now, err := inspectBinary(p.target)
+		file, statErr := os.Lstat(p.replacePath)
+		if err != nil || now != p.original || tags.checkFile(now, selfPath) != "" ||
+			statErr != nil || !os.SameFile(file, p.file) || file.Mode() != p.file.Mode() ||
+			file.Size() != p.file.Size() || !file.ModTime().Equal(p.file.ModTime()) {
+			return fmt.Errorf("refusing update: installation changed at %s", p.target)
+		}
 	}
 
 	fmt.Fprintf(out, "Updating %d install(s)...\n", len(plan))
@@ -870,7 +836,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		fmt.Fprintf(out, "Restarting daemon...\n")
 		// Only paths that were actually replaced: a failed service binary
 		// must not be restarted as if it were new.
-		if err := restartAfterUpdate(cmd.Context(), api.DefaultAddr(), replacedPaths, latest, out); err != nil {
+		if err := restartAfterUpdate(cmd.Context(), api.DefaultAddr(), installedUpdate{paths: replacedPaths, tags: tags}, latest, out); err != nil {
 			return fmt.Errorf("update succeeded but daemon restart failed: %w", err)
 		}
 	}

@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -201,14 +201,14 @@ func restartViaSupervisor(ctx context.Context, deps daemonServiceDependencies, s
 // It detects the active supervisor and restarts through it. If no supervisor
 // is active, it falls back to the standalone restart path.
 //
-// replacedPaths are the paths just updated (for update); if non-empty, the
+// update.paths are the paths just updated (for update); if non-empty, the
 // service ExecStart must be among them or the restart is skipped with a
 // warning. This prevents restarting a daemon that would bring back an old
 // binary.
 //
 // wantVersion is the version the restarted daemon must report: the installed
 // release after an update, or this binary's own version for a plain restart.
-func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies, addr string, replacedPaths []string, wantVersion string, out io.Writer) error {
+func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies, addr string, update installedUpdate, wantVersion string, out io.Writer) error {
 	sup, svc, err := detectSupervisor(ctx, deps)
 	if err != nil {
 		return err
@@ -218,35 +218,48 @@ func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies
 		// did not replace it (--path, or --all with this install skipped),
 		// the respawned daemon would still be the old version: skip the
 		// restart rather than kill a working daemon and time out.
-		if len(replacedPaths) > 0 {
+		if len(update.paths) > 0 {
 			exe, exeErr := restartSpawnExecutable()
-			if exeErr != nil || !pathAmong(exe, replacedPaths) {
+			if exeErr != nil || !pathAmong(exe, update.paths) {
 				fmt.Fprintf(out, "Warning: this binary (%s) was not updated; skipping standalone daemon restart. Restart the daemon from an updated install.\n", orDefault(exe, "unknown path"))
 				return nil
 			}
+			if !update.allowRestart(ctx, addr, out) {
+				return nil
+			}
+			// Do not shed update restrictions on a transition to a
+			// supervised service between detection and the health check.
+			if again, _, err := detectSupervisor(ctx, deps); err != nil || again != supervisorNone {
+				fmt.Fprintln(out, "Service changed, skipping standalone daemon restart.")
+				return nil
+			}
 		}
-		return restartDaemonExpecting(ctx, addr, wantVersion, out)
+		return restartStandaloneDaemon(ctx, addr, wantVersion, out)
 	}
-	return restartThroughSupervisor(ctx, deps, sup, svc, addr, replacedPaths, wantVersion, pollDaemonVersion, out)
+	return restartThroughSupervisor(ctx, deps, sup, svc, addr, update, wantVersion, pollDaemonVersion, out)
 }
 
 // restartThroughSupervisor restarts a detected supervised daemon and waits
 // for it to report wantVersion through poll.
-func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, addr string, replacedPaths []string, wantVersion string, poll func(context.Context, string, string, io.Writer) error, out io.Writer) error {
-	// For update: verify the service exec path was among the replaced paths.
-	if len(replacedPaths) > 0 && svc.execPath != "" {
-		if !pathAmong(svc.execPath, replacedPaths) {
-			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", svc.execPath)
+func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, addr string, update installedUpdate, wantVersion string, poll func(context.Context, string, string, io.Writer) error, out io.Writer) error {
+	// Probe and poll the actual service address, including under sudo.
+	addr = orDefault(svc.addr, addr)
+	if len(update.paths) > 0 {
+		if !filepath.IsAbs(svc.execPath) || !pathAmong(svc.execPath, update.paths) {
+			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", orDefault(svc.execPath, "unknown"))
+			return nil
+		}
+		if !update.allowRestart(ctx, addr, out) {
+			return nil
+		}
+		again, current, err := detectSupervisor(ctx, deps)
+		if err != nil || again != sup || current != svc || !pathAmong(current.execPath, update.paths) {
+			fmt.Fprintln(out, "Service changed, skipping automatic restart.")
 			return nil
 		}
 	}
 	if err := restartViaSupervisor(ctx, deps, sup, out); err != nil {
 		return err
-	}
-	// Poll where the service actually listens: a unit installed with
-	// "daemon service install --addr" serves there, not on the default.
-	if svc.addr != "" {
-		addr = svc.addr
 	}
 	return poll(ctx, addr, wantVersion, out)
 }
@@ -293,8 +306,7 @@ func pollForDaemonVersion(ctx context.Context, addr, wantVersion string, out io.
 // then delegates to restartSupervisedDaemon. Under sudo it restarts the
 // invoking user's service instead of root's. wantVersion is the release just
 // installed; the updating binary's own version is the old one.
-// It is a var so tests can override it.
-var restartAfterUpdate = func(ctx context.Context, addr string, replacedPaths []string, wantVersion string, out io.Writer) error {
+func restartAfterUpdate(ctx context.Context, addr string, update installedUpdate, wantVersion string, out io.Writer) error {
 	deps := restartServiceDeps()
 	inv, underSudo, err := lookupSudoInvoker()
 	if err != nil {
@@ -302,21 +314,24 @@ var restartAfterUpdate = func(ctx context.Context, addr string, replacedPaths []
 		return nil
 	}
 	if !underSudo {
-		return restartSupervisedDaemon(ctx, deps, addr, replacedPaths, wantVersion, out)
+		return restartSupervisedDaemon(ctx, deps, addr, update, wantVersion, out)
 	}
-	return restartSudoInvokerDaemon(ctx, deps, inv, replacedPaths, wantVersion, out)
+	return restartSudoInvokerDaemon(ctx, deps, inv, update, wantVersion, out)
 }
 
 // daemonIdentity is the build identity a running daemon reports on /health.
 type daemonIdentity struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
+	Version    string `json:"version"`
+	Commit     string `json:"commit"`
+	BuildClean bool   `json:"build_clean"`
 }
 
 // versionQueryDaemon queries the daemon's /health endpoint and returns its
 // version and commit. It returns an error if the daemon is not responding.
 func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error) {
 	client, baseURLAddr := daemon.HttpClientForAddr(addr)
+	// A redirect describes another endpoint, not the service we may restart.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	baseURL := daemon.NormalizeAddr(baseURLAddr)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/health", nil)
 	if err != nil {
@@ -331,7 +346,7 @@ func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error
 		return daemonIdentity{}, fmt.Errorf("health check returned %s", resp.Status)
 	}
 	var id daemonIdentity
-	if err := json.NewDecoder(resp.Body).Decode(&id); err != nil {
+	if err := readIdentityJSON(resp.Body, &id); err != nil {
 		return daemonIdentity{}, err
 	}
 	return id, nil

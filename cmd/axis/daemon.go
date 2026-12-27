@@ -369,9 +369,15 @@ func restartDaemonExpecting(ctx context.Context, addr, wantVersion string, out i
 		return err
 	}
 	if sup != supervisorNone {
-		return restartSupervisedDaemon(ctx, deps, addr, nil, wantVersion, out)
+		return restartSupervisedDaemon(ctx, deps, addr, installedUpdate{}, wantVersion, out)
 	}
 
+	return restartStandaloneDaemon(ctx, addr, wantVersion, out)
+}
+
+// The caller has resolved the supervisor. Do not restart through a
+// different service here without the update's path and identity guards.
+func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer) error {
 	listenAddr, err := daemonListenAddr(addr)
 	if err != nil {
 		return err

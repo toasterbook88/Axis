@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"debug/buildinfo"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/api"
+	axisbuildinfo "github.com/toasterbook88/axis/internal/buildinfo"
+	"github.com/toasterbook88/axis/internal/persist"
+)
+
+// Ignore new metadata fields, but never let a duplicate field overwrite a
+// decision. Both the tag service and the daemon return extensible objects.
+func readIdentityJSON(r io.Reader, dst any) error {
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil || len(data) > limit {
+		return fmt.Errorf("cannot read bounded identity metadata")
+	}
+	var raw json.RawMessage
+	if err := persist.DecodeStrictJSON(data, &raw); err != nil {
+		return fmt.Errorf("invalid identity metadata")
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+// Fetch a fixed page once. Never interpolate an installed version or
+// revision into a network request. An absent tag cannot authorize a write.
+type releaseTags map[string]string
+
+func fetchReleaseTags() (releaseTags, error) {
+	url := fmt.Sprintf("%s/repos/%s/%s/tags?per_page=100", updateAPIBase, updateOwner, updateRepo)
+	resp, err := updateGetFunc(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub tag API returned %d", resp.StatusCode)
+	}
+	var page []struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := readIdentityJSON(resp.Body, &page); err != nil || len(page) == 0 || len(page) > 100 {
+		return nil, fmt.Errorf("invalid tag list")
+	}
+	tags := make(releaseTags)
+	for _, tag := range page {
+		if !strings.HasPrefix(tag.Name, "v") {
+			continue
+		}
+		v := strings.TrimPrefix(tag.Name, "v")
+		sha := tag.Commit.SHA
+		if _, dup := tags[v]; dup || len(sha) != 40 || v == "" {
+			return nil, fmt.Errorf("ambiguous or invalid release tag")
+		}
+		if _, err := hex.DecodeString(sha); err != nil {
+			return nil, fmt.Errorf("invalid tag revision")
+		}
+		tags[v] = strings.ToLower(sha)
+	}
+	return tags, nil
+}
+
+// A Go module can contain more than one command. Keep broad discovery
+// separate from the evidence required to overwrite a file.
+type updateBuild struct {
+	source        axisbuildinfo.Source
+	command       bool
+	moduleVersion string
+	displayStamp  string // process-only fallback, never used as source evidence
+}
+
+func inspectBuild(bi *buildinfo.BuildInfo) updateBuild {
+	if bi == nil {
+		return updateBuild{}
+	}
+	return updateBuild{
+		source:        axisbuildinfo.ReadSource(bi),
+		command:       bi.Path == axisModulePath+"/cmd/axis" && bi.Main.Path == axisModulePath && bi.Main.Replace == nil,
+		moduleVersion: bi.Main.Version,
+	}
+}
+
+func (b updateBuild) display() string {
+	rev := orDefault(b.source.Revision, orDefault(b.displayStamp, "unknown"))
+	if b.source.Dirty {
+		return updateField(rev) + "-dirty"
+	}
+	return updateField(rev)
+}
+
+// A blank reason is the only affirmative result. Never use a display
+// abbreviation, the running process or a version comparison as file proof.
+func (b updateBuild) refusal(version string, tags releaseTags) string {
+	switch {
+	case !b.command:
+		return "unverified command"
+	case b.source.Dirty:
+		return "dirty working tree"
+	case !b.source.Clean || b.source.Revision == "":
+		return "unverified source revision"
+	case b.source.GOOS != runtime.GOOS || b.source.GOARCH != runtime.GOARCH:
+		return "incompatible or unverified platform"
+	case version == "" || b.moduleVersion != "v"+version:
+		return "unverified module version"
+	case tags[version] == "":
+		return "unverified release tag"
+	case b.source.Revision != tags[version]:
+		return "revision differs from release tag"
+	}
+	return ""
+}
+
+var processUpdateBuild = func() updateBuild {
+	info, _ := debug.ReadBuildInfo()
+	return runningBuild(inspectBuild(info), axisbuildinfo.ResolvedCommit())
+}
+
+func runningBuild(b updateBuild, stamp string) updateBuild {
+	if !b.source.MatchesDisplay(stamp) {
+		b.source.Clean = false
+	}
+	if b.source.Revision == "" {
+		b.displayStamp = strings.TrimSuffix(stamp, "-dirty")
+		b.source.Dirty = b.source.Dirty || strings.HasSuffix(stamp, "-dirty")
+	}
+	return b
+}
+
+var archiveUpdateBuild = func(data []byte) updateBuild {
+	bi, err := buildinfo.Read(bytes.NewReader(data))
+	if err != nil {
+		return updateBuild{}
+	}
+	return inspectBuild(bi)
+}
+
+func (tags releaseTags) checkFile(info installInfo, selfPath string) string {
+	if reason := info.Build.refusal(info.Version, tags); reason != "" {
+		return reason
+	}
+	if selfPath != "" && (sameFile(info.Path, selfPath) || sameFile(info.Resolved, selfPath)) {
+		process := processUpdateBuild()
+		if why := process.refusal(axisbuildinfo.Version, tags); why != "" {
+			return "running build: " + why
+		}
+		if info.Version != axisbuildinfo.Version || process != info.Build {
+			return "running build differs from file"
+		}
+	}
+	return ""
+}
+
+var probeUpdateHealth = versionQueryDaemon
+
+func (tags releaseTags) daemonReason(id daemonIdentity) string {
+	tag := tags[strings.TrimPrefix(id.Version, "v")]
+	switch {
+	case tag == "" || id.Commit == "":
+		return "unverified daemon revision"
+	case !id.BuildClean || strings.HasSuffix(id.Commit, "-dirty"):
+		return "unverified daemon cleanliness"
+	case len(id.Commit) < 7 || !strings.HasPrefix(tag, strings.ToLower(id.Commit)):
+		return "daemon revision differs from release tag"
+	}
+	return ""
+}
+
+// Use the same user, service and socket rules as an update restart. The
+// service path is configuration, not proof of the running process's path.
+func reportUpdateDaemon(ctx context.Context, out io.Writer, tags releaseTags, process updateBuild) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	deps := restartServiceDeps()
+	addr := api.DefaultAddr()
+	inv, sudo, err := lookupSudoInvoker()
+	if err != nil {
+		fmt.Fprintln(out, "Daemon: unobserved (unknown user)")
+		return
+	}
+	if sudo {
+		deps = deps.forSudoInvoker(inv)
+		addr = filepath.Join(persist.AxisDirIn(inv.home), "axis.sock")
+	}
+	sup, svc, err := detectSupervisor(ctx, deps)
+	if err != nil {
+		fmt.Fprintln(out, "Daemon: unobserved (service lookup failed)")
+		return
+	}
+	if sup != supervisorNone {
+		fmt.Fprintf(out, "Service executable: %s\n", updateField(orDefault(svc.execPath, "unknown")))
+		addr = orDefault(svc.addr, addr)
+	}
+	id, err := probeUpdateHealth(ctx, addr)
+	if err != nil {
+		fmt.Fprintln(out, "Daemon: unobserved (no health response)")
+		return
+	}
+	fmt.Fprintf(out, "Daemon: v%s commit %s", displayVersion(strings.TrimPrefix(id.Version, "v")), updateField(orDefault(id.Commit, "unknown")))
+	if reason := tags.daemonReason(id); reason != "" {
+		fmt.Fprintf(out, " (%s, automatic restart disabled)", reason)
+	}
+	fmt.Fprintln(out)
+	if process.differs(id.Commit) {
+		fmt.Fprintln(out, "Warning: daemon revision differs from running CLI")
+	}
+}
+
+// Escape terminal controls from status fields without altering comparisons.
+func updateField(value string) string {
+	if strings.IndexFunc(value, func(r rune) bool { return !strconv.IsPrint(r) }) >= 0 {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
+func (b updateBuild) differs(rev string) bool {
+	shown := orDefault(b.source.Revision, b.displayStamp)
+	return rev != "" && shown != "" && !axisbuildinfo.SameCommit(rev, shown)
+}
+
+// Only successful replacements participate in the restart decision.
+// Manual daemon restarts use the zero value and retain their own behavior.
+type installedUpdate struct {
+	paths []string
+	tags  releaseTags
+}
+
+func (u installedUpdate) allowRestart(ctx context.Context, addr string, out io.Writer) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	id, err := probeUpdateHealth(ctx, addr)
+	if err != nil {
+		fmt.Fprintln(out, "Daemon health unobserved, skipping automatic restart.")
+		return false
+	}
+	if reason := u.tags.daemonReason(id); reason != "" {
+		fmt.Fprintf(out, "Warning: %s, skipping automatic restart. Preserve the running build.\n", reason)
+		return false
+	}
+	return true
+}

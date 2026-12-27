@@ -75,7 +75,7 @@ func TestInstallReleaseFailsFastOnUnwritableTarget(t *testing.T) {
 	defer func() { inspectBinary = prevInspect }()
 	inspectBinary = func(path string) (installInfo, error) {
 		abs, _ := filepath.Abs(path)
-		return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0"}, nil
+		return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0", Build: fixtureBuild("0.1.0")}, nil
 	}
 
 	cmd := updateCmd()
@@ -84,7 +84,7 @@ func TestInstallReleaseFailsFastOnUnwritableTarget(t *testing.T) {
 	cmd.SetErr(&errOut)
 
 	rel := &ghRelease{TagName: "v1.0.0"}
-	err := installRelease(cmd, rel, "1.0.0", []string{target}, "", modeAll, true, &errOut, &out)
+	err := installRelease(cmd, rel, "1.0.0", []string{target}, "", fixtureTags(t, "0.1.0", "1.0.0"), true, &errOut, &out)
 	if err == nil {
 		t.Fatalf("expected an error for an unwritable target\nout=%s\nerr=%s", out.String(), errOut.String())
 	}
