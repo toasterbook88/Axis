@@ -758,3 +758,33 @@ Verdict: revise
    distinct from non-text data. Added both encodings and a USTAR case.
 
 Note: Reproduced all four truncated declarations and the archive cases, then replayed them successfully. The weight header check remains bounded.
+
+Kind: diff
+Reviewer: fresh-context subagent (archive member review)
+Model: OpenAI
+Base: f9891775e
+Head: 8d496a138
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. A registry port, tag or bracket in a tar member name
+   blocked exact inventory. Fixed in be44a71c6 by recognizing a
+   tar header from one bounded block before parsing text.
+
+Note: Replayed all four archive names, the header-only probe and YAML alias controls.
+
+Kind: diff
+Reviewer: fresh-context subagent (prefixed document review)
+Model: OpenAI
+Base: f9891775e
+Head: 8d496a138
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Whitespace before a UTF-16 byte order mark masked the
+   model declaration. Fixed in be44a71c6 by normalizing the prefix
+   before choosing an encoding and retaining the UTF-16 marker.
+2. Minor. Archive members with punctuation could suppress native
+   matches. Fixed in be44a71c6 with bounded tar recognition.
+
+Note: Replayed the CLI, fake dispatch and exact inventory probes. Both byte orders, empty and truncated lists and punctuated member names passed.
