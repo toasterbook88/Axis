@@ -15,13 +15,15 @@ change to single-node file planning and the llama-server start path.
    including exact names with a namespace, after exact file lookup.
    Prefer a resident Ollama name to a disk name or basename. Refuse
    ambiguous resident names. Enforce any explicit engine list before
-   ranking or constructing a native profile.
+   ranking or constructing a native profile. Keep an explicit empty
+   list distinct from omission when reusing JSON or YAML output.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
    paths in the canonical `.ollama/models/manifests` directory. An unrelated
    directory named `manifests` alone is insufficient evidence. A native
    profile can omit the artifact kind or specify `weights-path`.
 2. Recognize a canonical manifest path before opening a file or doing an
-   inventory lookup. For a path request, compare cleaned paths before names
+   inventory lookup, including saved profiles and overrides. For a path
+   request, compare cleaned paths before names
    and never replace an explicit path with a different file of the same name.
    For equally matching inventory entries on different targets, use the
    native file's metadata over an Ollama row regardless of snapshot order.
@@ -60,7 +62,10 @@ a file being replaced between inspection and launch.
 manifest records. [Run profiles](../../../internal/models/run_profile.go) retain
 source and format. [Launch planning](../../../internal/modellife/plan.go)
 projects the target argument. Use that evidence without additional discovery.
-The target read is bounded to four bytes. No throughput optimization is proposed.
+The target read is bounded to four bytes. A local binary GGUF header can
+rule out a text spec. A 32 MiB sparse fixture formerly allocated over
+32 MiB during lookup. The header check in 27ae3bd58 leaves the remainder
+unread, covered by a counting reader and the same allocation probe.
 
 ## Alternatives
 
@@ -283,3 +288,34 @@ Verdict: revise
    selected one runtime. Fixed in 05b04f593 in both snapshot orders.
 
 Note: Reproduced all three cases, then reran the probes and native tests successfully.
+
+Kind: diff
+Reviewer: fresh-context subagent (first round-trip review)
+Model: OpenAI
+Base: f9891775e
+Head: 28e6b1e8c
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Reusing a JSON or YAML spec dropped an empty engine list.
+   Fixed in 27ae3bd58 by preserving a non-nil list in both encodings.
+2. Minor. An invalid manifest override could block on a saved profile
+   pipe. Fixed in 27ae3bd58 by checking the override before the read.
+
+Note: Reproduced both failures and confirmed the fixes with file and pipe probes.
+
+Kind: diff
+Reviewer: fresh-context subagent (second round-trip review)
+Model: OpenAI
+Base: f9891775e
+Head: 28e6b1e8c
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. The emitted spec converted an engine refusal into a runnable
+   profile. Fixed in 27ae3bd58 with JSON and YAML replan tests for all
+   four list variants and a fake runner for allowed dispatches.
+2. Minor. A profile at a canonical manifest path could reach dispatch.
+   Fixed in 27ae3bd58 by checking the profile filename before opening it.
+
+Note: Both original probes passed after the fix, with no real inference.
