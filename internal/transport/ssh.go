@@ -406,6 +406,46 @@ func (e *SSHExecutor) Close() error {
 	return nil
 }
 
+// newSession opens an SSH session while honoring ctx cancellation/deadlines.
+// golang.org/x/crypto/ssh's Client.NewSession has no context parameter and can
+// block indefinitely if a remote sshd stops answering after the handshake.
+func (e *SSHExecutor) newSession(ctx context.Context, client *ssh.Client) (*ssh.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type result struct {
+		sess *ssh.Session
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		sess, err := client.NewSession()
+		ch <- result{sess: sess, err: err}
+	}()
+
+	select {
+	case res := <-ch:
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if res.sess != nil {
+				_ = res.sess.Close()
+			}
+			return nil, ctxErr
+		}
+		if res.err != nil {
+			return nil, fmt.Errorf("ssh session: %w", res.err)
+		}
+		return res.sess, nil
+	case <-ctx.Done():
+		_ = e.Close()
+		_ = client.Close()
+		res := <-ch
+		if res.sess != nil {
+			_ = res.sess.Close()
+		}
+		return nil, ctx.Err()
+	}
+}
+
 // RunWithStdin executes a command via SSH, feeding stdin to the remote process.
 // Used to deliver large payloads (execution context) without inflating the
 // command string: ssh passes cmd to the remote shell as ONE argv element, and
@@ -433,9 +473,9 @@ func (e *SSHExecutor) RunWithStdin(ctx context.Context, cmd string, stdin []byte
 		return "", fmt.Errorf("ssh client not connected")
 	}
 
-	session, err := client.NewSession()
+	session, err := e.newSession(ctx, client)
 	if err != nil {
-		return "", fmt.Errorf("ssh session: %w", err)
+		return "", err
 	}
 	defer session.Close()
 
@@ -484,9 +524,9 @@ func (e *SSHExecutor) Run(ctx context.Context, cmd string) (string, error) {
 		return "", fmt.Errorf("ssh client not connected")
 	}
 
-	session, err := client.NewSession()
+	session, err := e.newSession(ctx, client)
 	if err != nil {
-		return "", fmt.Errorf("ssh session: %w", err)
+		return "", err
 	}
 	defer session.Close()
 
@@ -578,9 +618,9 @@ func (e *SSHExecutor) Stream(ctx context.Context, cmd string, stdout, stderr io.
 		return fmt.Errorf("ssh client not connected")
 	}
 
-	session, err := client.NewSession()
+	session, err := e.newSession(ctx, client)
 	if err != nil {
-		return fmt.Errorf("ssh session: %w", err)
+		return err
 	}
 	defer session.Close()
 
