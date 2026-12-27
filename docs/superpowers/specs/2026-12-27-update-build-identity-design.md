@@ -47,13 +47,17 @@ An unsupported positional argument can also fall through to a normal update.
   absolute service executable resolving to a successfully replaced path
   before any supervised update restart, including under sudo. Preserve
   `--no-restart`, standalone path checks and readiness checks. Never infer
-  the executable path from a matching commit.
+  the executable path from a matching commit. Check the actual service
+  being restarted. A change of supervisor or address during restart must
+  never drop the replacement set or reuse health from another address.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
   be verified, including unknown versions and explicit paths. An unrelated
   shadow cannot block a bounded update. Retain the existing checksum,
-  URL, symlink and permission protections. Validate the extracted command's
+  URL, symlink and permission protections. Resolve the entire path,
+  including parent directory links, for ownership, deduplication and
+  pre-write checks. Validate the extracted command's
   build metadata against the latest tag and platform before writing.
   Recheck planned file identities after download before the first replacement.
   A failed file or release identity gate leaves selected bytes alone and
@@ -96,7 +100,8 @@ tag errors, custom addresses, managed installs, downgrade refusal, symlink
 targets, mixed batches, unsupported positionals and an explicit path.
 Include empty path variants, foreign architectures in single and batch
 updates, and a matching display commit without clean build evidence.
-Check missing service paths with and without sudo. A valid file can be
+Check missing service paths with and without sudo, a newly detected
+supervisor and a symlinked package directory. A valid file can be
 updated with an unavailable daemon but no restart may be attempted. Assert
 no archive fetch or replacement on rejected input, no replacement on wrong
 asset identity or changed files, and a working positive update and restart.
