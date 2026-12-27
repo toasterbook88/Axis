@@ -821,3 +821,34 @@ Verdict: revise
    sequence. The binary marker collision control is retained.
 
 Note: Replayed both comment variants through the CLI and fake runner. Neither produced a usable native profile.
+
+Kind: diff
+Reviewer: fresh-context subagent (container recognition review)
+Model: OpenAI
+Base: f9891775e
+Head: 492ace149
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. Compression frame sizes and checksums could look like
+   document syntax. Fixed in dcfae2323 with a bounded archive
+   check before parsing. No decompressor is needed.
+
+Note: Validated and replayed bzip2, Zstandard, LZ4 and XZ fixtures against a native inventory control.
+
+Kind: diff
+Reviewer: fresh-context subagent (Unicode dispatch review)
+Model: OpenAI
+Base: f9891775e
+Head: 492ace149
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A UTF-16 JSON filename containing a next-line character
+   could be changed by YAML folding. Fixed in dcfae2323 by decoding
+   wide text before JSON classification, rejecting invalid surrogate
+   pairs and requiring escapes for ambiguous YAML line breaks.
+2. Minor. Bzip2 and Zstandard metadata could block a native inventory
+   match. Fixed in dcfae2323 with the archive prefix checks.
+
+Note: Replayed the fake launch with two distinct existing files. The UTF-8 and both UTF-16 variants preserve the original filename. Added a supplementary character and malformed input controls.
