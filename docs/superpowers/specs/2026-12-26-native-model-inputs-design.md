@@ -14,7 +14,11 @@ change to single-node file planning and the llama-server start path.
 1. Preserve the format, engine and corresponding ID for Ollama residents,
    including exact names with a namespace, after exact file lookup.
    Prefer a resident Ollama name to a disk name or basename. Refuse
-   ambiguous resident names. Enforce any explicit engine list before
+   ambiguous resident names. Collectors label canonical manifests
+   with the short model and tag. Also recognize their namespace and
+   registry-qualified forms from the path, including the implicit
+   latest tag. Preserve catalog labels and exact native file precedence.
+   Enforce any explicit engine list before
    ranking or constructing a native profile. Keep an explicit empty
    list distinct from omission when reusing JSON or YAML output.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
@@ -27,18 +31,25 @@ change to single-node file planning and the llama-server start path.
    the JSON boundary. A changed filename can select a different file.
    Preserve unrepresentable inventory rows with escaped labels and
    the existing inventory-only kind on the wire. Reject ambiguous
-   JSON keys before decoding engine restrictions.
-   For a path
-   request, compare cleaned paths before names
+   JSON keys before decoding engine restrictions. A local document
+   declares a spec with the model schema, an explicit weights path,
+   an engine list, or all required model fields (ID, name, format,
+   memory). Reject malformed specs. An unrelated archive can have
+   fields of those names with different types. It cannot override an
+   exact inventory match. Preserve explicit Ollama source and format
+   evidence. Only read saved profiles from regular files.
+   For a path request, compare cleaned paths before names
    and never replace an explicit path with a different file of the same name.
    For equally matching inventory entries on different targets, use the
    native file's metadata over an Ollama row regardless of snapshot order.
    Only regular files can supply local specs or sizes. A valid local model
    spec still wins. Otherwise exact inventory precedes local file size,
    which can describe an unrelated archive. Retain model name and basename
-   lookup for bare names. If native rows disagree about file size or
-   format at that path, refuse inference and require an explicit spec.
-   Reject boundary whitespace and parent components (`..`) in native paths
+   lookup for bare names. If equally ranked native matches identify
+   distinct paths, require an explicit path or spec. If native rows
+   disagree about file size or format at one path, require an explicit
+   spec. Reject directory suffixes (`/` or `/.`), boundary whitespace
+   and parent components (`..`) in native paths
    before normalization, including saved profiles and overrides. Trimming
    a filename or cleaning a symlink followed by a parent component can
    point at a different file.
@@ -50,7 +61,10 @@ change to single-node file planning and the llama-server start path.
 4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
    arbitrary alias or a symlink. Inspect target links with `readlink`
-   before reading the header. Confirm that the server and `nohup` are
+   before reading the header. When traversing a relocated `.ollama`
+   store, remember the manifest directory by filesystem identity and
+   reject later aliases to it. This does not require discovering
+   unrelated stores or scanning disks. Confirm that the server and `nohup` are
    executable before backgrounding. For a failed start, skip readiness
    probing. Give distinct reasons for invalid weights and missing
    executables. Distinguish a failed start from a failed probe after dispatch
@@ -96,6 +110,9 @@ must never produce a launch profile. Cover listening and absent runtimes,
 locality collisions, refused profiles, target conflicts, generic directories,
 aliased JSON, valid GGUF magic, mixed engine fields, missing executables
 and stubbed launch and probe outcomes.
+Exercise collected short and qualified archive labels, both orders of
+native name and basename ties, directory suffixes, a saved-profile pipe,
+unrelated typed metadata and nested aliases into a relocated store.
 Exercise explicit engines and the existing review and CI gates. Do not
 run inference.
 
