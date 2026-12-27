@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
 	"os"
@@ -881,12 +882,32 @@ func TestNativeArchiveAndWideText(t *testing.T) {
 			t.Fatalf("local tar blocked exact inventory: %+v, %v", spec, err)
 		}
 	}
+	for _, stamp := range []int64{0, 0x6759403a} {
+		var archive bytes.Buffer
+		writer := gzip.NewWriter(&archive)
+		writer.Name = "metadata.json"
+		writer.ModTime = time.Unix(stamp, 0)
+		if _, err := writer.Write([]byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, archive.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if spec, err := resolveModelSpec(file, snap); err != nil || spec.Memory.WeightSizeMB != 1024 {
+			t.Fatalf("gzip timestamp %d blocked inventory: %+v, %v", stamp, spec, err)
+		}
+	}
 	// NULs in UTF-16 must not turn a spec into a file request.
 	for _, prefix := range []string{"", " ", "\n", "\t\xef\xbb\xbf \n", "\u00a0"} {
 		for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
 			for _, suffix := range []string{"[]\n", "["} {
 				wide := order.AppendUint16([]byte(prefix), 0xfeff)
-				for _, c := range []byte("id: demo\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 1}\nweights_path: /weights/model.gguf\nsupported_engines: " + suffix) {
+				// With one leading space this comment puts two NULs and
+				// an opening brace at the end of the binary length field.
+				for _, c := range "#Ā{\nid: demo\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 1}\nweights_path: /weights/model.gguf\nsupported_engines: " + suffix {
 					wide = order.AppendUint16(wide, uint16(c))
 				}
 				if err := os.WriteFile(file, wide, 0600); err != nil {
@@ -903,7 +924,6 @@ func TestNativeArchiveAndWideText(t *testing.T) {
 			}
 		}
 	}
-
 }
 
 func TestNativeLocalDocumentIdentity(t *testing.T) {

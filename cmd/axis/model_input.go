@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,14 +169,35 @@ func readSpecContent(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	if len(header) >= 8 {
-		// A binary length can coincide with a UTF-16 byte order mark.
-		// In that case also require the start of the SafeTensors JSON.
-		length := header[6] == 0 && header[7] == 0
-		safetensors := length && len(header) >= 9 && header[8] == '{'
-		gguf := bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header[:8], 0) >= 0
-		if gguf || safetensors || (length && !wideTextBOM(modelDocumentStart(header))) {
+		if bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header[:8], 0) >= 0 {
 			return nil, nil
 		}
+		// A supported header length fits in 32 bits. Four consecutive
+		// NUL bytes cannot occur in valid UTF-16 YAML. Two can.
+		size := binary.LittleEndian.Uint64(header[:8])
+		if size > 0 && size < 1<<32 {
+			if !wideTextBOM(modelDocumentStart(header)) {
+				return nil, nil
+			}
+			// A length can itself begin with a byte order mark.
+			if len(header) >= 9 && header[8] == '{' {
+				if f, ok := r.(*os.File); ok {
+					fi, err := f.Stat()
+					if err != nil {
+						return nil, err
+					}
+					if fi.Size() < int64(size)+8 {
+						return nil, fmt.Errorf("incomplete binary header")
+					}
+				}
+				return nil, nil
+			}
+		}
+	}
+	// Container headers can include punctuation in arbitrary binary
+	// fields, including the gzip timestamp. Do not decompress them.
+	if bytes.HasPrefix(header, []byte("\x1f\x8b\x08")) || bytes.HasPrefix(header, []byte("PK\x03\x04")) {
+		return nil, nil
 	}
 	// Validate just the first tar block. Member names can look like
 	// YAML or JSON. Never open, extract or scan the archive contents.
