@@ -29,3 +29,15 @@ func TestNativeInventoryPreservesDistinctPaths(t *testing.T) {
 		t.Fatalf("lossy inventory: %s", raw)
 	}
 }
+
+func TestNativeInventoryRejectsLossyWire(t *testing.T) {
+	for _, field := range []string{"path", "name"} {
+		for _, bad := range []string{"\xff", `\ud800`, `\udcff`} {
+			raw := []byte(`{"` + field + `":"item-` + bad + `.gguf"}`)
+			var row DiskWeight
+			if err := json.Unmarshal(raw, &row); err != nil || row.Runnable() || row.Kind != "unknown" || row.Name == "item-\ufffd.gguf" || row.Path == "item-\ufffd.gguf" {
+				t.Errorf("accepted lossy %s: %q", field, bad)
+			}
+		}
+	}
+}

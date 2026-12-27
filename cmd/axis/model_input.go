@@ -159,6 +159,7 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 	if err != nil || len(content) == 0 {
 		return nil, nil
 	}
+	var spec models.ModelSpec
 	if json.Valid(content) {
 		if !persist.ValidJSONUnicode(content) {
 			return nil, fmt.Errorf("invalid Unicode in model spec")
@@ -169,14 +170,21 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 		if err := persist.DecodeStrictJSON(content, &raw); err != nil {
 			return nil, err
 		}
-		var spec models.ModelSpec
-		if json.Unmarshal(content, &spec) == nil && spec.Validate() == nil {
-			return &spec, nil
-		}
+		// Never retry a JSON type error as YAML. YAML coercion and
+		// different field matching could drop an engine restriction.
+		err = json.Unmarshal(content, &spec)
+	} else {
+		err = yaml.Unmarshal(content, &spec)
 	}
-	var spec models.ModelSpec
-	if yaml.Unmarshal(content, &spec) == nil && spec.Validate() == nil {
+	if err == nil {
+		err = spec.Validate()
+	}
+	if err == nil {
 		return &spec, nil
+	}
+	// Other local files can still be resolved through disk inventory.
+	if spec.Schema == "axis.model-spec/v1" || spec.WeightsPath != "" || spec.SupportedEngines != nil {
+		return nil, fmt.Errorf("invalid model spec: %w", err)
 	}
 	return nil, nil
 }

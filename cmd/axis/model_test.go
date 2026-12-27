@@ -814,6 +814,7 @@ func TestNativeTargetInput(t *testing.T) {
 		{"native link", "GGUF", true},
 		{"archive link", "GGUF", false},
 		{"archive directory link", "GGUF", false},
+		{"relocated store", "GGUF", false},
 		{"short", "GGU", false},
 		{"directory", "", false},
 		{"missing", "", false},
@@ -830,6 +831,20 @@ func TestNativeTargetInput(t *testing.T) {
 			case "missing":
 			case "directory":
 				w = filepath.Dir(w)
+			case "relocated store":
+				real := filepath.Join(dir, "store/models/manifests/item")
+				if err := os.MkdirAll(filepath.Dir(real), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(real, []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("store", filepath.Join(dir, ".ollama")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(dir+"/.ollama/./models//manifests/item", w); err != nil {
+					t.Fatal(err)
+				}
 			case "archive link", "archive directory link":
 				archive := filepath.Join(dir, ".ollama", "models", "manifests", "registry.example", "library", "item")
 				if err := os.MkdirAll(archive, 0700); err != nil {
@@ -1277,6 +1292,19 @@ func TestNativeAmbiguousSpecFields(t *testing.T) {
 		}
 		if _, err := inspectModelInput(f); err == nil || !strings.Contains(err.Error(), "duplicate") {
 			t.Errorf("accepted conflicting engine lists: %v", err)
+		}
+	}
+}
+
+func TestNativeJSONSpecRetainsTypeErrors(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "input")
+	for _, bad := range []string{`"parameter_count":7`, `"quantization":9`, `"weights_path":false`} {
+		data := []byte(`{"schema":"axis.model-spec/v1","id":"item","name":"item","format":"gguf","memory":{"weight_size_mb":1},"SUPPORTED_ENGINES":[],` + bad + `}`)
+		if err := os.WriteFile(f, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inspectModelInput(f); err == nil {
+			t.Errorf("reinterpreted invalid JSON field %s as YAML", bad)
 		}
 	}
 }

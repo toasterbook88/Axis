@@ -287,3 +287,20 @@ func TestObservedWeightVolumeUsesRootAndLongestMount(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
+	res := parseDiskWeightsJSON(`{"weights":[
+		{"name":"item","path":"/weights/dir-\udcff/item.gguf","kind":"model","format":"gguf","bytes":1234},
+		{"name":"other","path":"/weights/dir-\ufffd/item.gguf","kind":"model","format":"gguf","bytes":1000}
+	]}`)
+	if len(res.Weights) != 2 {
+		t.Fatalf("lost inventory: %+v", res)
+	}
+	bad, good := res.Weights[0], res.Weights[1]
+	if bad.Runnable() || bad.Path == good.Path || bad.Bytes != 1234 || bad.Name != "item" || !good.Runnable() || good.Path != "/weights/dir-\ufffd/item.gguf" {
+		t.Errorf("changed paths: %+v", res)
+	}
+	if models.ModelSpecFromDiskWeight(bad).CheckNativeWeights() == nil {
+		t.Error("inventory-only path converted into native spec")
+	}
+}

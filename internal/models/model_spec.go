@@ -146,7 +146,9 @@ func ModelSpecFromDiskWeight(dw DiskWeight) ModelSpec {
 	}
 
 	engines := []string{"llama.cpp"}
-	if format == ModelFormatOllama {
+	if !dw.Runnable() {
+		engines = []string{}
+	} else if format == ModelFormatOllama {
 		engines = []string{"ollama"}
 	}
 

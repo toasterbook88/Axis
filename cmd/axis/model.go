@@ -1655,9 +1655,25 @@ const targetWeightPathCheck = `axis_native_path() (
         /*) rest=$1 ;;
         *) here=$(pwd -P) || exit 1; rest=$here/$1 ;;
     esac
+    # Inspect a cleaned copy after each expansion. Keep the original
+    # components for physical traversal, particularly a parent after a link.
+    check_spelling() {
+        check=$1 clean=
+        while [ -n "$check" ]; do
+            seg=${check%%/*}
+            if [ "$seg" = "$check" ]; then check=; else check=${check#*/}; fi
+            case "$seg" in
+                ''|.) continue ;;
+                ..) clean=${clean%/*} ;;
+                *) clean=$clean/$seg ;;
+            esac
+        done
+        case "$clean" in */.ollama/models/manifests/*) return 1 ;; esac
+        return 0
+    }
     dir= links=0
+    check_spelling "$rest" || exit 1
     while [ -n "$rest" ]; do
-        case "$dir/$rest" in */.ollama/models/manifests/*) exit 1 ;; esac
         part=${rest%%/*}
         if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
         case "$part" in
@@ -1672,6 +1688,7 @@ const targetWeightPathCheck = `axis_native_path() (
             link=${link%??}
             case "$link" in /*) dir= ;; esac
             rest=$link${rest:+/$rest}
+            check_spelling "$dir/$rest" || exit 1
         else
             dir=$file
         fi
