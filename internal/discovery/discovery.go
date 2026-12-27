@@ -39,8 +39,9 @@ var newLocalDiscoveryCollector = func(name, role string, labels map[string]strin
 	return facts.NewLocalCollector(name, role, labels)
 }
 var newRemoteDiscoveryCollector = func(nc config.NodeConfig) facts.Collector {
-	spec := nc.SSHDialSpec()
-	// SSHDialSpec.Host is PrimaryHostname() (endpoints first, else Hostname).
+	spec := defaultLastGoodCache.DialSpec(nc)
+	// SSHDialSpec.Host is PrimaryHostname() (endpoints first, else Hostname),
+	// optionally promoted to the last verified configured endpoint in memory.
 	exec := transport.NewSSHExecutorFromDial(spec.Host, spec.Port, spec.User, DialTimeoutSec(nc), spec.Fallbacks)
 	rc := facts.NewRemoteCollector(nc.Name, nc.Role, spec.Host, exec)
 	rc.Labels = nc.Labels
@@ -275,6 +276,14 @@ func discover(ctx context.Context, cfg *config.Config, seeded []config.NodeConfi
 				if nf.Error == "" {
 					nf.Error = nodeCtx.Err().Error()
 				}
+			}
+
+			if !discoveryIsLocalConfig(nc) {
+				connectedTarget := ""
+				if nf != nil {
+					connectedTarget = nf.ResolvedDialTarget
+				}
+				defaultLastGoodCache.Record(nc, nf, connectedTarget)
 			}
 
 			if nf != nil && nf.Status != models.StatusUnreachable && len(nf.Addresses) > 0 && !models.IsLocalNode(*nf) && nodeCtx.Err() == nil {
