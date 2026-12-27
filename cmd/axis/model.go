@@ -565,14 +565,15 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 		return err
 	}
 
-	spec, err := input.resolve(snap)
+	view := modelplan.NewSingleNodeView(snap)
+	spec, err := input.resolve(view.Nodes)
 	if err != nil {
 		// An unresolvable spec is a "no placement target exists" condition,
 		// not a generic crash: reuse the taxonomy's dedicated code.
 		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
 	}
 
-	plan, err := modelplan.PlanSingleNode(snap, spec, port)
+	plan, err := view.Plan(spec, port)
 	if err != nil {
 		return err
 	}

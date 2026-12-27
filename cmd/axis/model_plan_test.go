@@ -24,7 +24,7 @@ func resolveModelSpec(raw string, snap *models.ClusterSnapshot) (models.ModelSpe
 	if err != nil {
 		return models.ModelSpec{}, err
 	}
-	return input.resolve(snap)
+	return input.resolve(modelplan.NewSingleNodeView(snap).Nodes)
 }
 
 func observeModelNodes(snap *models.ClusterSnapshot) {
@@ -833,7 +833,9 @@ func TestNativeLocalDocumentIdentity(t *testing.T) {
 	file := filepath.Join(dir, "sample.gguf")
 	row := models.DiskWeight{Name: "sample", Path: file, Format: "gguf", Bytes: 1 << 30}
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, row)}}
-	for _, doc := range []string{`{"id":17,"schemaVersion":2,"layers":[]}`, `{"source":{"type":"archive"},"memory":1}`, "schema: archive/v1\nformat: {version: 1}\n", "FORMAT: {version: 1}\nSOURCE: {type: archive}\n"} {
+	for _, doc := range []string{`{"id":17,"schemaVersion":2,"layers":[]}`, `{"source":{"type":"archive"},"memory":1}`, "schema: archive/v1\nformat: {version: 1}\n", "FORMAT: {version: 1}\nSOURCE: {type: archive}\n",
+		`{"schemaVersion":2,"labels":{"Id":1,"id":2}}`, "id: 12\n---\narchive: 1\n",
+		"- id: 42\n  name: archive\n  weights_path: reference\n"} {
 		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -906,7 +908,10 @@ func TestNativePartialDeclarationNeverBecomesAFile(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "item")
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, models.DiskWeight{Path: file, Name: "item", Format: "gguf", Bytes: 1 << 30})}}
-	for _, doc := range []string{`{"schema":"axis.model-spec/v1","supported_engines":[],`, "schema: axis.model-spec/v1\nsupported_engines: []\nid: [", `{"source":"ollama-manifest"}`, `{"format":"ollama"}`, "format: Ollama\n", "source: ollama-manifest\n", "id: 12\n---\nschema: axis.model-spec/v1\nsupported_engines: []\n"} {
+	for _, doc := range []string{`{"schema":"axis.model-spec/v1","supported_engines":[],`, "schema: axis.model-spec/v1\nsupported_engines: []\nid: [", `{"source":"ollama-manifest"}`, `{"format":"ollama"}`, "format: Ollama\n", "source: ollama-manifest\n",
+		`{"id":"item","name":"demo","format":"gguf","memory":{"weight_size_mb":1}`,
+		`{"supported\u005fengines":[],`, `{"source":" ollama-manifest ",`,
+		"id: item\nname: demo\nformat: gguf\nmemory: [", "id: 12\n---\nschema: axis.model-spec/v1\nsupported_engines: []\n"} {
 		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -970,5 +975,32 @@ func TestNativeExplicitSpecTargetConflict(t *testing.T) {
 				t.Errorf("conflicting target allowed: %v %v", start.Argv, err)
 			}
 		}
+	}
+}
+
+func TestNativeExpiryDoesNotBlockCurrentTarget(t *testing.T) {
+	row := models.DiskWeight{Path: "/weights/item.gguf", Name: "item", Format: "gguf", Bytes: 1 << 30}
+	good := nativeTestNode("good", "/weights", row)
+	spec := models.ModelSpecFromDiskWeight(row)
+	row.Bytes = 2 << 30
+	old := nativeTestNode("old", "/weights", row)
+	snap := &models.ClusterSnapshot{Timestamp: time.Now(), Nodes: []models.NodeFacts{good, old}}
+	observeModelNodes(snap)
+	if plan, err := modelplan.PlanSingleNode(snap, spec, 12345); err != nil || plan.Selected != nil {
+		t.Fatalf("two current sizes must conflict: %v %+v", err, plan.Selected)
+	}
+	expired := time.Now().Add(-models.RuntimeMaxAge - time.Second)
+	snap.Nodes[1].RuntimeEvidence.ObservedAt = expired
+	snap.Nodes[1].CollectedAt = expired
+	snap.Nodes[1].ResidentModels = []models.ResidentModel{{Name: "item", Runtime: models.EngineOllama}}
+	for _, input := range []string{row.Path, row.Name} {
+		s, err := resolveModelSpec(input, snap)
+		if err != nil || s.WeightsPath != row.Path || s.Memory.WeightSizeMB != 1024 {
+			t.Errorf("expired lookup: %v %+v", err, s)
+		}
+	}
+	plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
+	if err != nil || plan.BestCandidate != "good" || len(snap.Nodes[1].DiskWeights) != 1 {
+		t.Fatalf("expired row changed placement or snapshot: %v %+v", err, plan)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/toasterbook88/axis/internal/models"
-	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // Prefer the exact path, then a model name, then a bare filename. Within
@@ -198,100 +196,129 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 
 // A generic archive can share fields such as id, source and format with
 // ModelSpec yet use different types. Classify before typed decoding.
-func declaresModelSpec(fields map[string]string) bool {
-	var id, name, format, memory bool
-	for key, value := range fields {
-		switch {
-		case strings.EqualFold(key, "schema") && value == "axis.model-spec/v1",
-			strings.EqualFold(key, "weights_path"), strings.EqualFold(key, "supported_engines"),
-			strings.EqualFold(key, "source") && strings.EqualFold(strings.TrimSpace(value), "ollama-manifest"),
-			strings.EqualFold(key, "format") && strings.EqualFold(strings.TrimSpace(value), models.EngineOllama):
-			return true
-		case strings.EqualFold(key, "id"):
-			id = true
-		case strings.EqualFold(key, "name"):
-			name = true
-		case strings.EqualFold(key, "format"):
-			format = true
-		case strings.EqualFold(key, "memory"):
-			memory = true
-		}
-	}
-	return id && name && format && memory
+type modelFields struct {
+	declared, id, name, format, memory bool
 }
 
-// On syntax errors a visible model declaration must not be reinterpreted
-// as a filename. This fallback never authorizes a launch.
-var modelDeclaration = regexp.MustCompile(`(?im)(?:^|[,{])\s*["']?(?:(?:weights_path|supported_engines)["']?\s*:|schema["']?\s*:\s*["']?axis\.model-spec/v1|source["']?\s*:\s*["']?ollama-manifest|format["']?\s*:\s*["']?ollama)`)
+func (f *modelFields) observe(key, value string) {
+	switch {
+	case strings.EqualFold(key, "schema") && value == "axis.model-spec/v1",
+		strings.EqualFold(key, "weights_path"), strings.EqualFold(key, "supported_engines"),
+		strings.EqualFold(key, "source") && strings.EqualFold(strings.TrimSpace(value), "ollama-manifest"),
+		strings.EqualFold(key, "format") && strings.EqualFold(strings.TrimSpace(value), models.EngineOllama):
+		f.declared = true
+	case strings.EqualFold(key, "id"):
+		f.id = true
+	case strings.EqualFold(key, "name"):
+		f.name = true
+	case strings.EqualFold(key, "format"):
+		f.format = true
+	case strings.EqualFold(key, "memory"):
+		f.memory = true
+	}
+}
+
+func (f modelFields) isSpec() bool {
+	return f.declared || (f.id && f.name && f.format && f.memory)
+}
 
 func decodeModelDocument(content []byte, spec *models.ModelSpec) (bool, error) {
-	hints := make(map[string]string)
 	if json.Valid(content) {
-		// Never retry JSON as YAML. Coercion and different field
-		// matching could drop an explicit engine restriction.
-		if bytes.TrimSpace(content)[0] != '{' {
-			return false, nil
-		}
-		var fields map[string]json.RawMessage
-		if !persist.ValidJSONUnicode(content) {
-			return false, fmt.Errorf("invalid Unicode in model spec")
-		}
-		if err := persist.DecodeStrictJSON(content, &fields); err != nil {
+		// Observe every top-level key before binding. A later duplicate
+		// must not hide a declaration. ModelSpec rejects ambiguity in
+		// declared documents without imposing its schema on other data.
+		var fields modelFields
+		dec := json.NewDecoder(bytes.NewReader(content))
+		dec.UseNumber()
+		if first, err := dec.Token(); err != nil || first != json.Delim('{') {
 			return false, err
 		}
-		for k, v := range fields {
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return false, err
+			}
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return false, err
+			}
 			var value string
-			if len(v) > 0 && v[0] == '"' {
-				if err := json.Unmarshal(v, &value); err != nil {
+			if len(raw) > 0 && raw[0] == '"' {
+				if err := json.Unmarshal(raw, &value); err != nil {
 					return false, err
 				}
 			}
-			hints[k] = value
+			fields.observe(key.(string), value)
 		}
-		if !declaresModelSpec(hints) {
+		if !fields.isSpec() {
 			return false, nil
 		}
+		// Never reinterpret JSON type errors using YAML coercion.
 		return true, json.Unmarshal(content, spec)
 	}
-	var doc yaml.Node
+	return decodeYAMLModelDocument(content, spec)
+}
+
+func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(content))
-	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		if modelDeclaration.Match(content) {
-			return false, fmt.Errorf("malformed model declaration")
+	var count int
+	var declared bool
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if err == io.EOF {
+			return declared, nil
 		}
-		return false, nil
-	}
-	// Inspect effective YAML fields, including aliases and merged defaults.
-	var fields map[string]yaml.Node
-	if err := doc.Decode(&fields); err != nil {
-		return false, err
-	}
-	for key, value := range fields {
-		if value.Kind == yaml.AliasNode && value.Alias != nil {
-			value = *value.Alias
+		if err != nil {
+			// A syntax error cannot reliably reveal which keys existed,
+			// especially with escaped names or a truncated last field.
+			if declared || bytes.ContainsAny(content, "{[:") {
+				return false, fmt.Errorf("malformed model document")
+			}
+			return false, nil
 		}
-		hints[key] = value.Value
-		fields[key] = value
-	}
-	var extra yaml.Node
-	if dec.Decode(&extra) != io.EOF {
-		return false, fmt.Errorf("expected a single model spec")
-	}
-	if !declaresModelSpec(hints) {
-		return false, nil
-	}
-	for key, value := range fields {
+		count++
+		if declared {
+			return false, fmt.Errorf("expected a single model spec")
+		}
+		if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+			continue
+		}
+		// Inspect effective fields, including aliases and merged defaults.
+		var entries map[string]yaml.Node
+		if err := doc.Decode(&entries); err != nil {
+			return false, err
+		}
+		var fields modelFields
+		for key, value := range entries {
+			if value.Kind == yaml.AliasNode && value.Alias != nil {
+				value = *value.Alias
+				entries[key] = value
+			}
+			fields.observe(key, value.Value)
+		}
+		if !fields.isSpec() {
+			continue
+		}
+		if count != 1 {
+			return false, fmt.Errorf("expected a single model spec")
+		}
 		// YAML uses case-sensitive matching, even in JSON-shaped documents.
-		for _, name := range []string{"weights_path", "format", "source", "supported_engines"} {
-			if key != name && strings.EqualFold(key, name) {
-				return false, fmt.Errorf("expected model spec field %q", name)
+		for key, value := range entries {
+			for _, name := range []string{"weights_path", "format", "source", "supported_engines"} {
+				if key != name && strings.EqualFold(key, name) {
+					return false, fmt.Errorf("expected model spec field %q", name)
+				}
+			}
+			if key == "supported_engines" && (value.Kind != yaml.SequenceNode || value.ShortTag() != "!!seq") {
+				return false, fmt.Errorf("supported_engines must be a list")
 			}
 		}
-		if key == "supported_engines" && value.Kind != yaml.SequenceNode {
-			return false, fmt.Errorf("supported_engines must be a list")
+		if err := doc.Decode(spec); err != nil {
+			return false, err
 		}
+		declared = true
 	}
-	return true, doc.Decode(spec)
 }
 
 // Command-supplied paths can be spelled directly or nested in a local
@@ -404,17 +431,17 @@ func inspectModelInput(input string) (modelPlanInput, error) {
 	return m, models.CheckNativeWeights("", "", input)
 }
 
-func (m modelPlanInput) resolve(snap *models.ClusterSnapshot) (models.ModelSpec, error) {
+func (m modelPlanInput) resolve(nodes []models.NodeFacts) (models.ModelSpec, error) {
 	if m.spec != nil {
 		return *m.spec, nil
 	}
 	input, local := m.raw, m.file != nil
-	if snap != nil {
-		w, ambiguous := lookupModelWeight(input, snap.Nodes, local)
+	if len(nodes) > 0 {
+		w, ambiguous := lookupModelWeight(input, nodes, local)
 		// Exact files precede resident names. Never let a name-only disk
 		// match silently change the runtime of an Ollama resident.
 		if !local && (w == nil || path.Clean(w.Path) != path.Clean(input)) {
-			res, err := lookupModelResident(input, snap.Nodes)
+			res, err := lookupModelResident(input, nodes)
 			if err != nil {
 				return models.ModelSpec{}, err
 			}
@@ -430,7 +457,7 @@ func (m modelPlanInput) resolve(snap *models.ClusterSnapshot) (models.ModelSpec,
 				if err := checkLocalModelPath(w.Path); err != nil {
 					return models.ModelSpec{}, err
 				}
-				if conflictingNativeWeight(*w, snap.Nodes) {
+				if conflictingNativeWeight(*w, nodes) {
 					return models.ModelSpec{}, fmt.Errorf("conflicting native inventory at %q, specify a distinct path, target or format", w.Path)
 				}
 			}
