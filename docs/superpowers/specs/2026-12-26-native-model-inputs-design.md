@@ -349,3 +349,33 @@ Verdict: revise
    and reusing the parsed spec.
 
 Note: The probes now observe zero inventory and dispatch calls for invalid inputs.
+
+Kind: diff
+Reviewer: fresh-context subagent (first working directory review)
+Model: OpenAI
+Base: f9891775e
+Head: c1daad65b
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A logical working directory concealed the physical location of
+   a relative spec or saved profile. Fixed in bfd532f0c by resolving
+   the absolute path and its containing directory before reading.
+
+Note: Reproduced both cases and verified zero discovery calls, writes or dispatches on refusal.
+
+Kind: diff
+Reviewer: fresh-context subagent (second working directory review)
+Model: OpenAI
+Base: f9891775e
+Head: c1daad65b
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A relative path from a symlinked directory bypassed both
+   manifest checks. Fixed in bfd532f0c with CLI regressions covering
+   local specs and saved profiles.
+2. Minor. An invalid weights override could wait on a saved profile
+   pipe. Fixed in bfd532f0c by validating the original override first.
+
+Note: Both independent probes now pass, including the unopened pipe and both invalid spellings.
