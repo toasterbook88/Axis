@@ -697,3 +697,35 @@ Verdict: revise
    Fixed in c7466d5b4 by requiring string entries, including YAML aliases.
 
 Note: Replayed the unreadable spec with and without an inventory match and both malformed list encodings. Also checked a short read error and encoded YAML declarations.
+
+Kind: diff
+Reviewer: fresh-context subagent (first collector layout review)
+Model: OpenAI
+Base: f9891775e
+Head: 1487ed775
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. A model named library was confused with the default
+   namespace. Fixed in b570e0eb1 by distinguishing full tagged
+   paths from shorter library paths without changing catalog labels.
+
+Note: Replayed the collector and placement failures and the six neighboring name controls. Exact native files still win.
+
+Kind: diff
+Reviewer: fresh-context subagent (second collector layout review)
+Model: OpenAI
+Base: f9891775e
+Head: 1487ed775
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A tagged library model yielded a saved native profile.
+   Fixed in b570e0eb1 with a CLI regression in addition to the
+   collector and placement cases.
+2. Minor. Complex keys in unrelated YAML prevented exact inventory
+   lookup. Fixed in b570e0eb1 by inspecting scalar keys and merged
+   defaults before decoding a model. Validate keys on declared specs
+   before typed binding, including nested mappings.
+
+Note: Replayed both probes, the non-text fixture and the YAML key and path round trips. Added a merged engine restriction alongside an unrelated complex key.
