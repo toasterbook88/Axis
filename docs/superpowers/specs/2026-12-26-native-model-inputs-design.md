@@ -25,6 +25,9 @@ change to single-node file planning and the llama-server start path.
    inventory lookup, including saved profiles, overrides and intermediate
    symlink targets. Require lossless Unicode when a native path crosses
    the JSON boundary. A changed filename can select a different file.
+   Preserve unrepresentable inventory rows with escaped labels and
+   the existing inventory-only kind on the wire. Reject ambiguous
+   JSON keys before decoding engine restrictions.
    For a path
    request, compare cleaned paths before names
    and never replace an explicit path with a different file of the same name.
@@ -46,7 +49,8 @@ change to single-node file planning and the llama-server start path.
    eligible targets remain selectable. A refusal cannot yield launch arguments.
 4. Before native dispatch on the target, check for a regular file and the four
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
-   arbitrary alias or a symlink. Confirm that the server and `nohup` are
+   arbitrary alias or a symlink. Inspect target links with `readlink`
+   before reading the header. Confirm that the server and `nohup` are
    executable before backgrounding. For a failed start, skip readiness
    probing. Give distinct reasons for invalid weights and missing
    executables. Distinguish a failed start from a failed probe after dispatch
@@ -418,3 +422,41 @@ Verdict: approve-with-changes
    length prefix before reading the payload.
 
 Note: The counting reader and the independent sparse-file allocation probe both passed after the fix.
+
+Kind: diff
+Reviewer: fresh-context subagent (first nested input review)
+Model: OpenAI
+Base: f9891775e
+Head: d36be58ca
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Link traversal missed weights nested in specs, saved profiles
+   and overrides. Fixed in 887085a40 by checking them before discovery
+   and checking the target link chain before reading the header.
+2. Major. An invalid inventory filename could be exported in a rejected
+   plan as a different valid filename. Fixed in 887085a40 by rejecting
+   unrepresentable names and paths before native lookup and export.
+3. Major. A case-folded duplicate JSON key could hide a restricted engine
+   list. Fixed in 887085a40 with strict key checks before decoding.
+
+Note: Reproduced all four probes on the reviewed code and verified all four fixes in isolation.
+
+Kind: diff
+Reviewer: fresh-context subagent (second nested input review)
+Model: OpenAI
+Base: f9891775e
+Head: d36be58ca
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A manifest link inside an otherwise valid file request could
+   reach the launcher. Fixed in 887085a40 with nested and target checks
+   and a positive control for a regular native link.
+2. Major. Snapshot JSON could silently substitute a different inventory
+   path. Fixed in 887085a40 by retaining those rows as inventory only
+   and preserving real replacement-character filenames as distinct.
+3. Minor. Duplicate engine keys could replace an explicit empty list.
+   Fixed in 887085a40 with both key orders covered.
+
+Note: Reran the five collector, JSON, override and target shell probes successfully with no inference.
