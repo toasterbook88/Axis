@@ -946,3 +946,13 @@ Verdict: revise
    declared terminator, without allocating from the header.
 
 Note: Replayed both tags with a fake launcher and real short and long newc, crc and odc fixtures with exact native inventory.
+
+Kind: diff
+Reviewer: Gemini (independent re-review)
+Model: Google
+Base: f9891775e
+Head: 469ab3029
+Date: 2026-12-27
+Verdict: approve
+
+Note: No blocking issues found in 98d5d697d/469ab3029. Verified arHeader/cpioHeader text precedence and bounded terminator lookup in cmd/axis/model_document.go, plus duplicate/case-folded key rejection in checkInventoryFields (internal/models/disk_weight.go and resident_model.go). Verified make lint, race tests across internal/facts, internal/modelinventory, internal/modellife, internal/modelplan, internal/models and hermetic cmd/axis, verify-public-boundary, verify-doc-facts, verify-repo-truth, and verify-import-tiers all pass.
