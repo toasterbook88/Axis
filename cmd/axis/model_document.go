@@ -90,7 +90,9 @@ func archiveHeader(header []byte) bool {
 	}
 	if len(header) >= 10 && string(header[:3]) == "BZh" && header[3] >= '1' && header[3] <= '9' {
 		block := string(header[4:10])
-		return block == "1AY&SY" || block == "\x17\x72\x45\x38\x50\x90"
+		// The block marker is printable and can be a YAML key.
+		return block == "\x17\x72\x45\x38\x50\x90" ||
+			(block == "1AY&SY" && binarySample(header[10:]))
 	}
 	if len(header) != 512 || bytes.IndexByte(header, 0) < 0 {
 		return false
@@ -99,6 +101,18 @@ func archiveHeader(header []byte) bool {
 	// headers require a following block, which we do not read.
 	member, err := tar.NewReader(bytes.NewReader(header)).Next()
 	return member != nil || (errors.Is(err, io.ErrUnexpectedEOF) && string(header[257:262]) == "ustar")
+}
+
+// A partial rune at the end of a bounded peek is not binary evidence.
+func binarySample(sample []byte) bool {
+	for utf8.FullRune(sample) {
+		r, n := utf8.DecodeRune(sample)
+		if (r == utf8.RuneError && n == 1) || (r < ' ' && r != '\t' && r != '\r' && r != '\n') {
+			return true
+		}
+		sample = sample[n:]
+	}
+	return false
 }
 
 // A GGUF version or the high bytes of a SafeTensors header length
@@ -372,8 +386,12 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec, wide bool) 
 		}
 		// A YAML document marker can wrap JSON-shaped data. Require
 		// the escaped YAML form rather than silently folding a filename.
-		if bytes.Contains(content, []byte("\u0085")) {
-			return false, fmt.Errorf("escape next-line characters in a YAML model document")
+		// Block YAML exported by yaml.v3 can use indented line and
+		// paragraph separators in single-quoted scalars. In a flow map,
+		// the same indentation could instead be part of a JSON path.
+		if bytes.Contains(content, []byte("\u0085")) ||
+			(doc.Content[0].Style&yaml.FlowStyle != 0 && bytes.ContainsAny(content, "\u2028\u2029")) {
+			return false, fmt.Errorf("escape line breaks in a YAML model document")
 		}
 		if !scalarModelKeys(&doc) {
 			return false, fmt.Errorf("expected scalar model spec keys")

@@ -36,6 +36,39 @@ func TestNativeCompressedHeadersKeepInventory(t *testing.T) {
 	}
 }
 
+func TestNativeTextWithArchivePrefix(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "input.gguf")
+	row := models.DiskWeight{Path: file, Name: "model", Format: "gguf", Bytes: 1 << 30}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, row)}}
+	doc := "BZh91AY&SY: metadata\nid: x\nname: demo\nformat: gguf\n" +
+		"memory: {weight_size_mb: 4}\nweights_path: /weights/model.gguf\nsupported_engines: []\n"
+	if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := resolveModelSpec(file, snap)
+	if err != nil || spec.CheckNativeWeights() == nil {
+		t.Fatalf("lost declared engine restriction: %+v, %v", spec, err)
+	}
+	if binarySample([]byte("text\xe2\x80")) {
+		t.Fatal("partial UTF-8 rune classified as binary")
+	}
+}
+
+func TestNativeWrappedJSONFilename(t *testing.T) {
+	for _, sep := range []string{"\u0085", "\u2028", "\u2029"} {
+		want := "/weights/a" + sep + " b.gguf"
+		doc := "{\"weights_path\":\"" + want + "\"}"
+		for _, prefix := range []string{"", "---\n", "# header\n"} {
+			var spec models.ModelSpec
+			ok, err := decodeModelDocument([]byte(prefix+doc), &spec)
+			if prefix == "" && err != nil || err == nil && (!ok || spec.WeightsPath != want) {
+				t.Errorf("prefix %q path %q: got %q, %v", prefix, want, spec.WeightsPath, err)
+			}
+		}
+	}
+}
+
 func TestNativeWideJSONFilename(t *testing.T) {
 	dir := t.TempDir()
 	want := filepath.Join(dir, "a\u0085b-𐀀.gguf")
