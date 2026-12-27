@@ -948,3 +948,38 @@ func TestNativeManifestRejectedBeforeInventory(t *testing.T) {
 		t.Errorf("invalid inputs reached inventory: cache=%d live=%d", cached, live)
 	}
 }
+
+func TestNativeLocalStartDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	weights := filepath.Join(dir, "input.gguf")
+	snap := testSnap()
+	snap.Nodes[0].Hostname = "localhost"
+	snap.Nodes[0].Resources.Volumes[0].Mount = dir
+	snap.Nodes[0].Tools[0].Path = filepath.Join(dir, "missing-server")
+	stubModelSnapshot(t, snap)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
+	for _, tc := range []struct{ content, want string }{
+		{"{}", "GGUF magic"},
+		{"GGUF", "llama-server executable"},
+	} {
+		if err := os.WriteFile(weights, []byte(tc.content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := modelStartCmd()
+		if err := cmd.Flags().Set("format", "json"); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		err := runModelStart(t.Context(), cmd, "storage", weights, 12345, liveModelRunner{})
+		var receipt models.ModelOperationReceipt
+		if decodeErr := json.Unmarshal(buf.Bytes(), &receipt); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || receipt.Error != err.Error() || !strings.Contains(receipt.Error, tc.want) ||
+			strings.Contains(receipt.Error, "head -c") || strings.Contains(receipt.Error, dir) {
+			t.Errorf("expected concise %q failure, got %q", tc.want, receipt.Error)
+		}
+	}
+}

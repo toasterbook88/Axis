@@ -498,3 +498,94 @@ func TestNativeFormatConflictUsesSpecDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeResidentBeforeNameFallbacks(t *testing.T) {
+	const name = "sample:latest"
+	resident := nativeTestNode("resident", "/weights")
+	resident.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineOllama, WeightSizeMB: 1024}}
+	for _, row := range []models.DiskWeight{
+		{Name: name, Path: "/weights/archive/latest", Source: "ollama-manifest", Format: "ollama", Bytes: 411},
+		{Name: "other", Path: "/weights/other/" + name, Format: "gguf", Bytes: 2 << 30},
+		{Name: name, Path: "/weights/other.gguf", Format: "gguf", Bytes: 2 << 30},
+	} {
+		disk := nativeTestNode("disk", "/weights", row)
+		for _, nodes := range [][]models.NodeFacts{{resident, disk}, {disk, resident}} {
+			s, err := resolveModelSpec(name, &models.ClusterSnapshot{Nodes: nodes})
+			if err != nil || s.ID != models.ModelSpecID(name, models.ModelFormatOllama, 1024) ||
+				s.Memory.WeightSizeMB != 1024 || s.Source != "resident-model" || s.WeightsPath != "" {
+				t.Errorf("lost resident to %q: %+v, %v", row.Path, s, err)
+			}
+		}
+	}
+}
+
+func TestNativeAmbiguousResidentName(t *testing.T) {
+	const name = "sample:latest"
+	a := nativeTestNode("one", "/weights")
+	b := nativeTestNode("two", "/weights")
+	a.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineOllama}}
+	b.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineLlamaCpp}}
+	for _, nodes := range [][]models.NodeFacts{{a, b}, {b, a}} {
+		if s, err := resolveModelSpec(name, &models.ClusterSnapshot{Nodes: nodes}); err == nil || !strings.Contains(err.Error(), "ambiguous resident") {
+			t.Errorf("expected explicit input requirement, got %+v, %v", s, err)
+		}
+	}
+}
+
+func TestNativeEngineRestrictions(t *testing.T) {
+	snap := testSnap()
+	stubModelSnapshot(t, snap)
+	for _, tc := range []struct {
+		name    string
+		engines []string
+		allowed bool
+	}{
+		{"exclusive", []string{models.EngineOllama}, false},
+		{"mixed", []string{models.EngineOllama, models.EngineLlamaCpp}, true},
+		{"omitted", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := models.ModelSpecFromPath("/mnt/models/sample.gguf", 1<<30)
+			spec.SupportedEngines = tc.engines
+			node := snap.Nodes[0]
+			direct := models.NewPlanProfile(node, spec, 12345, "")
+			direct.PortSource = models.PortSourceExplicit
+			start, err := modellife.PlanStartProfile(node, direct)
+			if (err == nil) != tc.allowed || (len(start.Argv) != 0) != tc.allowed {
+				t.Errorf("direct profile argv %q, error %v", start.Argv, err)
+			}
+			data, err := json.Marshal(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			input, out := filepath.Join(dir, "spec.json"), filepath.Join(dir, "profile.json")
+			if err := os.WriteFile(input, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := modelPlanCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs([]string{input, "--port", "12345", "--write-profile", out})
+			err = cmd.Execute()
+			raw, readErr := os.ReadFile(out)
+			if !tc.allowed {
+				if err == nil || !os.IsNotExist(readErr) || !strings.Contains(buf.String(), "llama.cpp") {
+					t.Fatalf("unexpected plan: %v, profile: %v, output: %s", err, readErr, buf.String())
+				}
+				return
+			}
+			if err != nil || readErr != nil {
+				t.Fatalf("plan: %v, profile: %v", err, readErr)
+			}
+			profile, err := models.LoadModelRunProfile(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if start, err := modellife.PlanStartProfile(node, profile); err != nil || len(start.Argv) < 3 || start.Argv[2] != spec.WeightsPath {
+				t.Fatalf("saved profile argv %q, error %v", start.Argv, err)
+			}
+		})
+	}
+}

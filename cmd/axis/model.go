@@ -612,7 +612,7 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 
 // Prefer the exact path, then a model name, then a bare filename. Within
 // a match class a native row takes precedence over an archived manifest.
-func lookupModelWeight(input string, nodes []models.NodeFacts, local bool) (*models.DiskWeight, error) {
+func lookupModelWeight(input string, nodes []models.NodeFacts, local bool) *models.DiskWeight {
 	clean := path.Clean(input)
 	bare := !strings.Contains(input, "/")
 	var best *models.DiskWeight
@@ -648,10 +648,59 @@ func lookupModelWeight(input string, nodes []models.NodeFacts, local bool) (*mod
 			}
 		}
 	}
-	if bestNative && conflictingNativeWeight(*best, nodes) {
-		return nil, fmt.Errorf("conflicting native inventory at %q, supply an explicit model spec", best.Path)
+	return best
+}
+
+// A resident is identified by name and runtime. A bare filename is a
+// fallback, and a manifest's byte count describes JSON, not the resident.
+func lookupModelResident(input string, nodes []models.NodeFacts) (*models.ResidentModel, error) {
+	bare := !strings.Contains(input, "/")
+	var match *models.ResidentModel
+	for _, node := range nodes {
+		for i := range node.ResidentModels {
+			res := &node.ResidentModels[i]
+			ollama := strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)
+			if !(bare && strings.EqualFold(res.Name, input)) && !(ollama && res.Name == input) {
+				continue
+			}
+			if match != nil && (!strings.EqualFold(strings.TrimSpace(match.Runtime), strings.TrimSpace(res.Runtime)) ||
+				match.WeightSizeMB != res.WeightSizeMB || match.Name != res.Name) {
+				return nil, fmt.Errorf("ambiguous resident %q, supply a weights path or explicit model spec", input)
+			}
+			match = res
+		}
 	}
-	return best, nil
+	return match, nil
+}
+
+func residentModelSpec(res models.ResidentModel) models.ModelSpec {
+	weightMB := res.WeightSizeMB
+	if weightMB <= 0 {
+		weightMB = 2048
+	}
+	format := models.ModelFormatGGUF
+	engine := models.EngineLlamaCpp
+	if strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama) {
+		format = models.ModelFormatOllama
+		engine = models.EngineOllama
+	}
+	return models.ModelSpec{
+		Schema:           "axis.model-spec/v1",
+		ID:               models.ModelSpecID(res.Name, format, weightMB),
+		Name:             res.Name,
+		Format:           format,
+		Source:           "resident-model",
+		ObservedAt:       time.Now().UTC(),
+		Accelerators:     []models.AcceleratorType{models.AcceleratorCUDA, models.AcceleratorMetal, models.AcceleratorROCm, models.AcceleratorCPU},
+		SupportedEngines: []string{engine},
+		ParallelismModes: []string{"single-node"},
+		Memory: models.ModelMemoryRequirements{
+			WeightSizeMB:      weightMB,
+			ContextOverheadMB: 512,
+			RuntimeOverheadMB: 256,
+			RecommendedVRAMMB: weightMB + 512,
+		},
+	}
 }
 
 // A single placement spec cannot describe different artifacts at the same
@@ -701,56 +750,27 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 		}
 	}
 	if snap != nil {
-		w, lookupErr := lookupModelWeight(input, snap.Nodes, local)
-		if lookupErr != nil {
-			return models.ModelSpec{}, lookupErr
+		w := lookupModelWeight(input, snap.Nodes, local)
+		// Exact files precede resident names. Never let a name-only disk
+		// match silently change the runtime of an Ollama resident.
+		if !local && (w == nil || path.Clean(w.Path) != path.Clean(input)) {
+			res, err := lookupModelResident(input, snap.Nodes)
+			if err != nil {
+				return models.ModelSpec{}, err
+			}
+			if res != nil && (w == nil || strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)) {
+				return residentModelSpec(*res), nil
+			}
 		}
 		if w != nil {
+			if models.CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) == nil && conflictingNativeWeight(*w, snap.Nodes) {
+				return models.ModelSpec{}, fmt.Errorf("conflicting native inventory at %q, supply an explicit model spec", w.Path)
+			}
 			return models.ModelSpecFromDiskWeight(*w), nil
 		}
 	}
 	if local {
 		return models.ModelSpecFromPath(input, fi.Size()), nil
-	}
-	if snap != nil {
-		bare := !strings.Contains(input, "/")
-		// An exact Ollama resident name can include a namespace.
-		for _, n := range snap.Nodes {
-			for _, res := range n.ResidentModels {
-				ollama := strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)
-				if (bare && strings.EqualFold(res.Name, input)) || (ollama && res.Name == input) {
-					weightMB := res.WeightSizeMB
-					if weightMB <= 0 {
-						weightMB = 2048
-					}
-					format := models.ModelFormatGGUF
-					engine := models.EngineLlamaCpp
-					if ollama {
-						format = models.ModelFormatOllama
-						engine = models.EngineOllama
-					}
-					spec := models.ModelSpec{
-						Schema:           "axis.model-spec/v1",
-						ID:               models.ModelSpecID(res.Name, format, weightMB),
-						Name:             res.Name,
-						Format:           format,
-						Source:           "resident-model",
-						ObservedAt:       time.Now().UTC(),
-						Accelerators:     []models.AcceleratorType{models.AcceleratorCUDA, models.AcceleratorMetal, models.AcceleratorROCm, models.AcceleratorCPU},
-						SupportedEngines: []string{engine},
-						ParallelismModes: []string{"single-node"},
-						Memory: models.ModelMemoryRequirements{
-							WeightSizeMB:      weightMB,
-							ContextOverheadMB: 512,
-							RuntimeOverheadMB: 256,
-							MinVRAMMB:         0,
-							RecommendedVRAMMB: weightMB + 512,
-						},
-					}
-					return spec, nil
-				}
-			}
-		}
 	}
 
 	// Preserve the estimate for an unobserved file.
@@ -1660,9 +1680,34 @@ func (liveModelRunner) Start(ctx context.Context, node models.NodeFacts, cfgNode
 	if len(plan.Argv) == 0 {
 		return fmt.Errorf("empty argv")
 	}
-	script := shellStart(plan.Argv, plan.Port)
-	return runOnNode(ctx, node, cfgNode, script)
+	out, err := runOnNodeCapturing(ctx, node, cfgNode, shellStart(plan.Argv, plan.Port))
+	if err == nil {
+		return nil
+	}
+	// SSH separates stderr and the local executor combines it with stdout.
+	// Only project known markers into the receipt, never shell source.
+	for line := range strings.Lines(out) {
+		switch strings.TrimSpace(line) {
+		case "axis-start-result:weights":
+			return startCheckError{"expected a readable regular file with GGUF magic", err}
+		case "axis-start-result:server":
+			return startCheckError{"llama-server executable unavailable", err}
+		case "axis-start-result:nohup":
+			return startCheckError{"nohup executable unavailable", err}
+		}
+	}
+	return err
 }
+
+// The original transport error carries the full script. Retain its cause
+// for errors.Is and errors.As without printing the script on refusal.
+type startCheckError struct {
+	reason string
+	cause  error
+}
+
+func (e startCheckError) Error() string { return e.reason }
+func (e startCheckError) Unwrap() error { return e.cause }
 
 func (liveModelRunner) Stop(ctx context.Context, node models.NodeFacts, cfgNode *config.NodeConfig, target modellife.StopTarget) (modelStopDisposition, error) {
 	script := shellStopTarget(target)
@@ -1785,6 +1830,7 @@ func shellStart(argv []string, port int) string {
 		return "echo 'missing llama-server weights argument' >&2; exit 1"
 	}
 	check := "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
+    echo 'axis-start-result:weights'
     echo 'refusing llama-server input: expected a readable regular file with GGUF magic' >&2
     exit 1
 fi
@@ -1794,7 +1840,7 @@ for tool in nohup ` + shellQuote(argv[0]) + `; do
         *) exe=$(command -v "$tool") || exe='' ;;
     esac
     if [ ! -f "$exe" ] || [ ! -x "$exe" ]; then
-        echo "required executable unavailable: $tool" >&2
+        if [ "$tool" = nohup ]; then echo 'axis-start-result:nohup'; else echo 'axis-start-result:server'; fi
         exit 1
     fi
 done; `

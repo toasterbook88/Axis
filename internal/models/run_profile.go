@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -341,6 +342,18 @@ func (node NodeFacts) HasOllamaWeight(weights string) bool {
 	return false
 }
 
+// CheckNativeWeights enforces the spec's engine restriction before
+// projecting it into a single-engine profile. Older specs omit the list.
+func (s ModelSpec) CheckNativeWeights() error {
+	if err := CheckNativeWeights(s.Format, s.Source, s.WeightsPath); err != nil {
+		return err
+	}
+	if len(s.SupportedEngines) != 0 && !slices.Contains(s.SupportedEngines, EngineLlamaCpp) {
+		return fmt.Errorf("model spec does not support %s", EngineLlamaCpp)
+	}
+	return nil
+}
+
 // CheckNativeWeights also validates the artifact kind when the profile
 // declares one. Older native profiles can omit it.
 func (p ModelRunProfile) CheckNativeWeights() error {
@@ -370,7 +383,7 @@ func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID stri
 		PortSource:            PortSourcePlanDefault,
 		SnapshotPublicationID: publicationID,
 	}
-	if err := profile.CheckNativeWeights(); err != nil {
+	if err := spec.CheckNativeWeights(); err != nil {
 		profile.Refusals = append(profile.Refusals, err.Error())
 	} else {
 		weights = path.Clean(weights)

@@ -88,7 +88,7 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 	}
 
 	reqMemory := spec.Memory.TotalMemoryMB()
-	inputErr := models.CheckNativeWeights(spec.Format, spec.Source, spec.WeightsPath)
+	inputErr := spec.CheckNativeWeights()
 
 	// Only raw advisory comparisons may omit observation times. A snapshot's
 	// own timestamp or publication cannot establish freshness for its rows.
