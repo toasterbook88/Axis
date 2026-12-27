@@ -96,7 +96,13 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		fromPlan = ""
 	}
 	var profile models.ModelRunProfile
+	if err := models.CheckModelInputPath(weights); err != nil {
+		return profile, err
+	}
 	if strings.TrimSpace(fromPlan) != "" {
+		if err := models.CheckModelInputPath(fromPlan); err != nil {
+			return profile, err
+		}
 		data, readErr := os.ReadFile(fromPlan)
 		if readErr != nil {
 			return models.ModelRunProfile{}, readErr

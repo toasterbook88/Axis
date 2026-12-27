@@ -58,6 +58,13 @@ func (m ModelMemoryRequirements) TotalMemoryMB() int64 {
 	return m.WeightSizeMB + m.ContextOverheadMB + m.RuntimeOverheadMB
 }
 
+// EngineList distinguishes a legacy omission from an explicit empty
+// allowlist when a planner emits a spec for reuse.
+type EngineList []string
+
+// IsZero controls JSON omitzero and YAML omitempty.
+func (engines EngineList) IsZero() bool { return engines == nil }
+
 // ModelSpec represents a canonical, portable description of a runnable model.
 // ModelSpec is not residency; a spec does not imply that the model is loaded.
 type ModelSpec struct {
@@ -72,7 +79,7 @@ type ModelSpec struct {
 	Checksum         string                  `json:"checksum,omitempty" yaml:"checksum,omitempty"`
 	Memory           ModelMemoryRequirements `json:"memory" yaml:"memory"`
 	Accelerators     []AcceleratorType       `json:"accelerators,omitempty" yaml:"accelerators,omitempty"`
-	SupportedEngines []string                `json:"supported_engines,omitempty" yaml:"supported_engines,omitempty"`
+	SupportedEngines EngineList              `json:"supported_engines,omitzero" yaml:"supported_engines,omitempty"`
 	ParallelismModes []string                `json:"parallelism_modes,omitempty" yaml:"parallelism_modes,omitempty"`
 	Source           string                  `json:"source,omitempty" yaml:"source,omitempty"`
 	ObservedAt       time.Time               `json:"observed_at" yaml:"observed_at"`

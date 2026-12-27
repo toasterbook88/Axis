@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -729,6 +732,39 @@ func conflictingNativeWeight(best models.DiskWeight, nodes []models.NodeFacts) b
 	return false
 }
 
+// A local weights argument may be many gigabytes. A binary GGUF
+// header (magic followed by a version containing NUL) cannot begin a
+// JSON or YAML spec. A text key that starts with GGUF is still valid.
+func readSpecContent(r io.Reader) ([]byte, error) {
+	reader := bufio.NewReader(r)
+	header, _ := reader.Peek(8)
+	if bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header, 0) >= 0 {
+		return nil, nil
+	}
+	return io.ReadAll(reader)
+}
+
+func localModelSpec(input string) (models.ModelSpec, bool) {
+	file, err := os.Open(input)
+	if err != nil {
+		return models.ModelSpec{}, false
+	}
+	defer file.Close()
+	content, err := readSpecContent(file)
+	if err != nil || len(content) == 0 {
+		return models.ModelSpec{}, false
+	}
+	var spec models.ModelSpec
+	if json.Unmarshal(content, &spec) == nil && spec.Validate() == nil {
+		return spec, true
+	}
+	var yamlSpec models.ModelSpec
+	if yaml.Unmarshal(content, &yamlSpec) == nil && yamlSpec.Validate() == nil {
+		return yamlSpec, true
+	}
+	return models.ModelSpec{}, false
+}
+
 func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
 	if input == "" {
 		return models.ModelSpec{}, fmt.Errorf("model spec or weights path is required")
@@ -742,20 +778,8 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 	fi, err := os.Stat(input)
 	local := err == nil && fi.Mode().IsRegular()
 	if local {
-		content, readErr := os.ReadFile(input)
-		if readErr == nil {
-			var spec models.ModelSpec
-			if jsonErr := json.Unmarshal(content, &spec); jsonErr == nil && spec.ID != "" && spec.Name != "" {
-				if err := spec.Validate(); err == nil {
-					return spec, nil
-				}
-			}
-			var yamlSpec models.ModelSpec
-			if yamlErr := yaml.Unmarshal(content, &yamlSpec); yamlErr == nil && yamlSpec.ID != "" && yamlSpec.Name != "" {
-				if err := yamlSpec.Validate(); err == nil {
-					return yamlSpec, nil
-				}
-			}
+		if spec, ok := localModelSpec(input); ok {
+			return spec, nil
 		}
 	}
 	// A spec can live in a parent directory. Only the fallback weights

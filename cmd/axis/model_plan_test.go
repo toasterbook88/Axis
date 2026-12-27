@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/toasterbook88/axis/internal/config"
 	"github.com/toasterbook88/axis/internal/modellife"
 	"github.com/toasterbook88/axis/internal/modelplan"
 	"github.com/toasterbook88/axis/internal/models"
@@ -536,6 +537,7 @@ func TestNativeAmbiguousResidentName(t *testing.T) {
 func TestNativeEngineRestrictions(t *testing.T) {
 	snap := testSnap()
 	stubModelSnapshot(t, snap)
+	stubModelConfig(t, &config.Config{Nodes: []config.NodeConfig{{Name: "storage"}}})
 	for _, tc := range []struct {
 		name    string
 		engines []string
@@ -556,41 +558,63 @@ func TestNativeEngineRestrictions(t *testing.T) {
 			if (err == nil) != tc.allowed || (len(start.Argv) != 0) != tc.allowed {
 				t.Errorf("direct profile argv %q, error %v", start.Argv, err)
 			}
-			data, err := json.Marshal(spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The model's omitempty tag would drop an explicit empty list.
-			if tc.engines != nil && len(tc.engines) == 0 {
-				data = append(data[:len(data)-1], []byte(`,"supported_engines":[]}`)...)
-			}
-			dir := t.TempDir()
-			input, out := filepath.Join(dir, "spec.json"), filepath.Join(dir, "profile.json")
-			if err := os.WriteFile(input, data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			cmd := modelPlanCmd()
-			var buf bytes.Buffer
-			cmd.SetOut(&buf)
-			cmd.SetErr(&buf)
-			cmd.SetArgs([]string{input, "--port", "12345", "--write-profile", out})
-			err = cmd.Execute()
-			raw, readErr := os.ReadFile(out)
-			if !tc.allowed {
-				if err == nil || !os.IsNotExist(readErr) || !strings.Contains(buf.String(), "llama.cpp") {
-					t.Fatalf("unexpected plan: %v, profile: %v, output: %s", err, readErr, buf.String())
-				}
-				return
-			}
-			if err != nil || readErr != nil {
-				t.Fatalf("plan: %v, profile: %v", err, readErr)
-			}
-			profile, err := models.LoadModelRunProfile(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if start, err := modellife.PlanStartProfile(node, profile); err != nil || len(start.Argv) < 3 || start.Argv[2] != spec.WeightsPath {
-				t.Fatalf("saved profile argv %q, error %v", start.Argv, err)
+			// Feed the emitted spec back into the CLI. Both encodings must
+			// distinguish a missing list from an explicit empty list.
+			for _, format := range []string{"json", "yaml"} {
+				t.Run(format, func(t *testing.T) {
+					dir := t.TempDir()
+					input := filepath.Join(dir, "spec.json")
+					data, err := json.Marshal(spec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if bytes.Contains(data, []byte("supported_engines")) != (tc.engines != nil) {
+						t.Fatalf("lost engine list presence: %s", data)
+					}
+					for round := 0; round < 2; round++ {
+						out := filepath.Join(t.TempDir(), "profile.json")
+						if err := os.WriteFile(input, data, 0600); err != nil {
+							t.Fatal(err)
+						}
+						cmd := modelPlanCmd()
+						var buf bytes.Buffer
+						cmd.SetOut(&buf)
+						cmd.SetErr(&bytes.Buffer{})
+						cmd.SetArgs([]string{input, "--port", "12345", "--format", format, "--write-profile", out})
+						planErr := cmd.Execute()
+						_, fileErr := os.Stat(out)
+						if (planErr == nil) != tc.allowed || (fileErr == nil) != tc.allowed || (!tc.allowed && !os.IsNotExist(fileErr)) {
+							t.Fatalf("round %d: plan=%v profile=%v", round, planErr, fileErr)
+						}
+						var doc map[string]any
+						if format == "json" {
+							if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+								t.Fatal(err)
+							}
+							data, err = json.Marshal(doc["spec"])
+						} else {
+							if err := yaml.Unmarshal(buf.Bytes(), &doc); err != nil {
+								t.Fatal(err)
+							}
+							data, err = yaml.Marshal(doc["spec"])
+						}
+						if err != nil || bytes.Contains(data, []byte("supported_engines")) != (tc.engines != nil) {
+							t.Fatalf("round %d: %s, %v", round, data, err)
+						}
+						if !tc.allowed {
+							continue
+						}
+						c := modelStartCmd()
+						c.SetOut(&bytes.Buffer{})
+						if err := c.Flags().Set("from-plan", out); err != nil {
+							t.Fatal(err)
+						}
+						r := &fakeModelRunner{startErr: os.ErrInvalid}
+						if err := runModelStart(t.Context(), c, "", "", 0, r); err == nil || len(r.started) != 1 || len(r.started[0]) < 3 || r.started[0][2] != spec.WeightsPath {
+							t.Fatalf("round %d: %v, argv %q", round, err, r.started)
+						}
+					}
+				})
 			}
 		})
 	}
@@ -632,5 +656,16 @@ func TestNativeSpecPathSeparateFromWeights(t *testing.T) {
 		} else if err == nil || !os.IsNotExist(readErr) {
 			t.Errorf("saved invalid profile for %+v: %v %v", tc, err, readErr)
 		}
+	}
+}
+
+func TestNativeBinaryWeightsSkipSpecRead(t *testing.T) {
+	r := strings.NewReader("GGUF\x03\x00\x00\x00" + strings.Repeat("x", 16384))
+	if data, err := readSpecContent(r); err != nil || data != nil || r.Len() == 0 {
+		t.Fatalf("read binary weights as a spec: %d bytes remaining, error %v", r.Len(), err)
+	}
+	text := "GGUF: text field\nname: sample\n"
+	if data, err := readSpecContent(strings.NewReader(text)); err != nil || string(data) != text {
+		t.Fatalf("text spec lost: %q %v", data, err)
 	}
 }

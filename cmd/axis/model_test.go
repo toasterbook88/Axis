@@ -932,6 +932,17 @@ func TestNativeManifestRejectedBeforeInventory(t *testing.T) {
 	if err := start.Execute(); err == nil || !strings.Contains(err.Error(), "Ollama") {
 		t.Errorf("unexpected start result: %v", err)
 	}
+	for _, args := range [][]string{
+		{"--from-plan", manifest},
+		{"--from-plan", filepath.Join(t.TempDir(), "missing"), "--weights", manifest},
+	} {
+		c := modelStartCmd()
+		c.SetErr(&bytes.Buffer{})
+		c.SetArgs(args)
+		if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "Ollama") {
+			t.Errorf("expected manifest refusal before opening profile: %v", err)
+		}
+	}
 	for _, kind := range []string{models.ArtifactMLXModelDir, models.ArtifactOllamaModelName, "ollama-model-name ", "OLLAMA-MODEL-NAME"} {
 		saved := writeProfile(t, models.ModelRunProfile{
 			Schema: models.ModelRunSchema, Engine: models.EngineLlamaCpp, Node: "worker",
