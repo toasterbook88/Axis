@@ -321,7 +321,23 @@ axis update --check
 axis update
 ```
 
-`axis update --all` also updates other validated AXIS copies on `PATH` and in common install locations.
+Start with `axis update --check` to compare the running CLI, the file at its
+path, the daemon and other installations. Matching versions can hide local
+changes. If AXIS marks a build as protected, preserve it and review its
+source before replacing it.
+
+By default `axis update` updates the running install. Use `--path FILE` for
+one install or `--all` to include copies on `PATH` and in common locations.
+AXIS skips package-managed copies and requires a compatible, clean build
+whose full Git revision matches its version in the first 100 repository
+tags. An unverified replacement stops the batch before the archive download.
+The same checks apply to the extracted binary. These checks establish
+source identity only. Review release notes for feature changes.
+
+After a successful replacement, AXIS skips automatic restart if the daemon
+cannot confirm a clean tagged build or the executable cannot be matched
+to a replaced file. Older daemons may lack this evidence. Check the daemon
+before restarting it manually. Use `--no-restart` to leave it running.
 
 To roll back to a previous release, re-run the installer with the tag you want. It replaces an existing AXIS binary in place:
 
