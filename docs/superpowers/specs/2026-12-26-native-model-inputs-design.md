@@ -630,3 +630,41 @@ Verdict: approve-with-changes
    bd11e1ff6 with both reviews and the approved resolutions.
 
 Note: Replayed all archive cases. The qualified label, placement, profile pipe and resident tests from both spec reviews pass in dcf4dbae6. Same-format size conflicts safely leave no selection.
+
+Kind: diff
+Reviewer: fresh-context subagent (first placement review)
+Model: OpenAI
+Base: f9891775e
+Head: 4cd03e186
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Truncated declarations could be treated as files. Fixed in
+   4abe1c4f7 by rejecting syntax errors before inference, including
+   escaped keys and declarations with no schema field.
+2. Minor. Expired runtime evidence could exclude a current target.
+   Fixed in 4abe1c4f7 with one projected view for resolution, conflicts,
+   scoring and the selected profile. The source snapshot is unchanged.
+3. Minor. The operator guide gave the wrong size-conflict remedy.
+   Fixed in 4abe1c4f7 with distinct advice for size and format conflicts.
+
+Note: Replayed both original probes and verified exclusion while both file observations were current.
+
+Kind: diff
+Reviewer: fresh-context subagent (second placement review)
+Model: OpenAI
+Base: f9891775e
+Head: 4cd03e186
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Truncation with escaped or padded fields bypassed a textual
+   key check. Fixed in 4abe1c4f7 by removing that check and separating
+   incomplete input from successfully decoded metadata.
+2. Minor. Nested keys or a non-mapping YAML archive triggered spec
+   validation. Fixed in 4abe1c4f7 by classifying top-level documents
+   first, including streams of unrelated YAML records.
+3. Minor. A spec cannot distinguish differing sizes within one format.
+   Fixed in 4abe1c4f7 in the operator guidance.
+
+Note: The original truncated, archive, sequence and engine controls passed on replay.
