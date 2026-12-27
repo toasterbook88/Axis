@@ -244,14 +244,19 @@ func runBackendProbeScript(ctx context.Context, script string) doctorBackendStat
 
 func doctorCmd() *cobra.Command {
 	var strict bool
+	var peerStatus []string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Validate configuration, SSH connectivity, and daemon health",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDoctor(cmd, strict)
+			if len(peerStatus) > 8 {
+				return fmt.Errorf("--peer-status supports up to eight files")
+			}
+			return runDoctorWithOptions(cmd, strict, peerStatus)
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "treat daemon cache availability as a required check")
+	cmd.Flags().StringArrayVar(&peerStatus, "peer-status", nil, "compare local nodes.yaml against trusted peer status JSON files for roster drift (repeat up to eight times)")
 	return cmd
 }
 
@@ -362,7 +367,7 @@ func installCheckFor(self string, shadows []string) DoctorCheck {
 	}
 }
 
-func runDoctor(cmd *cobra.Command, strict bool) error {
+func runDoctorWithOptions(cmd *cobra.Command, strict bool, peerStatus []string) error {
 	if err := cmd.Context().Err(); err != nil {
 		return err
 	}
@@ -588,7 +593,11 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 				Message: fmt.Sprintf("Reachable, %d node(s) cached", len(snap.Nodes)),
 			})
 			checks = append(checks, diskSpaceDoctorCheck(snap.Nodes))
+			checks = append(checks, staleLANEndpointDoctorChecks(cfg, snap)...)
 		}
+	}
+	if len(peerStatus) > 0 {
+		checks = append(checks, rosterDriftDoctorChecks(cfg, peerStatus)...)
 	}
 	// Metadata is independent of the snapshot: a daemon can be reachable with
 	// a pending mesh restart while its snapshot is unavailable or refreshing.
@@ -610,6 +619,9 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 	)...)
 	checks = append(checks, systemDaemonUnitCheck(doctorProbeSystemUnits())...)
 	if check := doctorProbeBootStart(cmd.Context()); check != nil {
+		checks = append(checks, *check)
+	}
+	if check := doctorProbeServiceExec(cmd.Context()); check != nil {
 		checks = append(checks, *check)
 	}
 
