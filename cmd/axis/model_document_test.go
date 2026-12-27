@@ -40,12 +40,22 @@ func TestNativeCompressedHeadersKeepInventory(t *testing.T) {
 func TestNativeMemberHeaders(t *testing.T) {
 	ar := "!<arch>\n" + "config.json/    " + strings.Repeat(" ", 32) + "2         \x60\n{}"
 	cpio := "070701" + strings.Repeat("0", 88) + "0000000d00000000alpha:latest\x00"
+	long := "070701" + strings.Repeat("0", 88) + "0000020100000000" + strings.Repeat("a", 512) + "\x00"
+	if data, err := readSpecContent(strings.NewReader(long)); err != nil || data != nil {
+		t.Fatalf("long cpio member name: %v", err)
+	}
 	for _, input := range []string{ar, cpio} {
-		if data, err := readSpecContent(strings.NewReader(input)); err != nil || data != nil {
+		data, err := readSpecContent(strings.NewReader(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := decodeModelDocument(data, new(models.ModelSpec)); err != nil || ok {
 			t.Errorf("archive %q treated as a document: %v", input[:6], err)
 		}
 	}
-	for _, prefix := range []string{"!<arch>\n", "070701: extension\n"} {
+	// Even a complete first member header can be valid YAML.
+	comment := "#" + strings.Repeat(" ", 47) + "1         \x60\n"
+	for _, prefix := range []string{"!<arch>\n", "!<arch>\n" + comment, "!<thin>\n" + comment, "070701: extension\n"} {
 		input := prefix + "supported_engines: []\nweights_path: /weights/demo.gguf\nformat: gguf\n"
 		data, err := readSpecContent(strings.NewReader(input))
 		if err != nil || string(data) != input {

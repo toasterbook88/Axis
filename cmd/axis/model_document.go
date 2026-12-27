@@ -95,7 +95,7 @@ func archiveHeader(header []byte) bool {
 		return block == "\x17\x72\x45\x38\x50\x90" ||
 			(block == "1AY&SY" && binarySample(header[10:]))
 	}
-	if unixArchiveHeader(header) {
+	if arHeader(header) && binarySample(header) {
 		return true
 	}
 	if len(header) != 512 || bytes.IndexByte(header, 0) < 0 {
@@ -107,16 +107,24 @@ func archiveHeader(header []byte) bool {
 	return member != nil || (errors.Is(err, io.ErrUnexpectedEOF) && string(header[257:262]) == "ustar")
 }
 
-// Both ar and cpio start with printable text. Verify the first member
-// header before ignoring punctuation in the member name or payload.
-func unixArchiveHeader(b []byte) bool {
-	if len(b) >= 68 && (string(b[:8]) == "!<arch>\n" || string(b[:8]) == "!<thin>\n") {
-		if b[66] != 0x60 || b[67] != '\n' || bytes.ContainsAny(b[8:66], "\r\n\x00") {
+// A printable ar member header can also be a YAML tag and a comment.
+// Text still goes through the normal decoder before archive fallback.
+func arHeader(b []byte) bool {
+	if len(b) < 68 || (string(b[:8]) != "!<arch>\n" && string(b[:8]) != "!<thin>\n") ||
+		b[66] != 0x60 || b[67] != '\n' || bytes.ContainsAny(b[8:66], "\r\n\x00") {
+		return false
+	}
+	// Timestamp, owner, group and mode may be blank on special members.
+	for _, field := range [][]byte{b[24:36], b[36:42], b[42:48], b[48:56]} {
+		if len(bytes.Trim(field, "0123456789 ")) != 0 {
 			return false
 		}
-		_, err := strconv.ParseUint(strings.TrimSpace(string(b[56:66])), 10, 64)
-		return err == nil
 	}
+	_, err := strconv.ParseUint(strings.TrimSpace(string(b[56:66])), 10, 64)
+	return err == nil
+}
+
+func cpioHeader(b []byte, r io.Reader) bool {
 	if len(b) < 76 {
 		return false
 	}
@@ -140,7 +148,22 @@ func unixArchiveHeader(b []byte) bool {
 		return false
 	}
 	size, err := strconv.ParseUint(string(b[start:end]), base, 32)
-	return err == nil && size > 1 && size <= uint64(len(b)-offset) && b[offset+int(size)-1] == 0
+	if err != nil || size <= 1 {
+		return false
+	}
+	last := int64(offset) + int64(size) - 1
+	if last < int64(len(b)) {
+		return b[last] == 0
+	}
+	// For a long name, inspect just its terminator. A claimed size
+	// never controls an allocation or a sequential read.
+	at, ok := r.(io.ReaderAt)
+	if !ok {
+		return false
+	}
+	var endByte [1]byte
+	n, err := at.ReadAt(endByte[:], last)
+	return n == 1 && err == nil && endByte[0] == 0
 }
 
 // A partial rune at the end of a bounded peek is not binary evidence.
@@ -189,7 +212,7 @@ func readSpecContent(r io.Reader) ([]byte, error) {
 			}
 		}
 	}
-	if archiveHeader(header) {
+	if archiveHeader(header) || cpioHeader(header, r) {
 		return nil, nil
 	}
 	return io.ReadAll(reader)
@@ -404,6 +427,9 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec, wide bool) 
 			return declared, nil
 		}
 		if err != nil {
+			if count == 0 && (arHeader(content) || cpioHeader(content, nil)) {
+				return false, nil
+			}
 			// A syntax error cannot reliably reveal which keys existed,
 			// especially with escaped names or a truncated last field.
 			// Punctuation in a non-text payload after a binary prefix

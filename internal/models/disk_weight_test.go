@@ -41,3 +41,26 @@ func TestNativeInventoryRejectsLossyWire(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeInventoryFieldCollisions(t *testing.T) {
+	for _, pair := range [][2]string{
+		{`"source":"ollama-manifest"`, `"Source":"find"`},
+		{`"format":"ollama"`, `"format":"gguf"`},
+		{`"path":"/archive/.ollama/models/manifests/registry/fixture"`, `"P\u0061th":"/weights/demo.gguf"`},
+		{`"runtime":"ollama"`, `"Runtime":"llama.cpp"`},
+	} {
+		for _, fields := range []string{pair[0] + "," + pair[1], pair[1] + "," + pair[0]} {
+			var dst any = new(DiskWeight)
+			if pair[0] == `"runtime":"ollama"` {
+				dst = new(ResidentModel)
+			}
+			if err := json.Unmarshal([]byte("{"+fields+"}"), dst); err == nil {
+				t.Errorf("ambiguous %T identity accepted: %s", dst, fields)
+			}
+		}
+	}
+	var row DiskWeight
+	if err := json.Unmarshal([]byte(`{"path":"ok.gguf","extra":{"Path":3,"path":4}}`), &row); err != nil || !row.Runnable() {
+		t.Errorf("extension interfered with a valid row: %v", err)
+	}
+}

@@ -1,9 +1,19 @@
 package models
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
+
+// The resident name, runtime and weight size drive model resolution.
+func (m *ResidentModel) UnmarshalJSON(data []byte) error {
+	if err := checkInventoryFields(data, "name", "runtime", "weight_size_mb"); err != nil {
+		return err
+	}
+	type wire ResidentModel
+	return json.Unmarshal(data, (*wire)(m))
+}
 
 // ResidentModel is additive truth-plane metadata describing a model that is
 // currently resident in a node runtime according to a live probe.

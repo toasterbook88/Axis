@@ -1,7 +1,9 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"path"
 	"strconv"
 	"strings"
@@ -9,6 +11,38 @@ import (
 
 	"github.com/toasterbook88/axis/internal/persist"
 )
+
+// Reject conflicting inventory identities before encoding/json can
+// overwrite a field. Ignore the shape and spelling of extension data.
+func checkInventoryFields(data []byte, fields ...string) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return err // The typed decoder handles non-objects and null.
+	}
+	seen := make(map[string]bool, len(fields))
+	var value json.RawMessage
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return err
+		}
+		for _, name := range fields {
+			if !strings.EqualFold(key.(string), name) {
+				continue
+			}
+			if seen[name] {
+				return fmt.Errorf("duplicate inventory field %q", name)
+			}
+			seen[name] = true
+			break
+		}
+		if err := d.Decode(&value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // JSON silently replaces invalid bytes with U+FFFD. Keep such an entry
 // visible with an escaped path and the existing inventory-only kind so a
@@ -30,6 +64,9 @@ func (w DiskWeight) MarshalJSON() ([]byte, error) {
 // inventories visible without allowing a lossy name or path to be used.
 // Preserve the rest of the snapshot and tolerate new inventory fields.
 func (w *DiskWeight) UnmarshalJSON(data []byte) error {
+	if err := checkInventoryFields(data, "name", "path", "bytes", "format", "volume", "source", "kind"); err != nil {
+		return err
+	}
 	type wire DiskWeight
 	var row wire
 	if err := json.Unmarshal(data, &row); err != nil {
