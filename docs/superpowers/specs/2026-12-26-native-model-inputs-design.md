@@ -852,3 +852,33 @@ Verdict: revise
    match. Fixed in dcfae2323 with the archive prefix checks.
 
 Note: Replayed the fake launch with two distinct existing files. The UTF-8 and both UTF-16 variants preserve the original filename. Added a supplementary character and malformed input controls.
+
+Kind: diff
+Reviewer: fresh-context subagent (compressed document review)
+Model: OpenAI
+Base: f9891775e
+Head: 5432e57ac
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. A printable bzip2 block marker as the first YAML key
+   hid an explicit empty list of engines. Fixed in 2be953933 by
+   requiring binary evidence before skipping the document.
+
+Note: Replayed the restricted CLI example and the ordinary YAML control. Neither produces a runnable profile.
+
+Kind: diff
+Reviewer: fresh-context subagent (wrapped document review)
+Model: OpenAI
+Base: f9891775e
+Head: 5432e57ac
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A printable prefix could make an inventory row supersede
+   a restricted document. Fixed in 2be953933 as above.
+2. Major. YAML folding could drop spaces after a literal line or
+   paragraph separator in wrapped JSON. Fixed in 2be953933 by
+   requiring escapes for these characters in YAML flow mappings.
+
+Note: Replayed both planning and fake dispatch. JSON preserves the requested name, ambiguous wrapped inputs refuse, and the YAML emitter's own output round trips.
