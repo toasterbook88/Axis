@@ -558,7 +558,7 @@ func loadModelCommandSnapshot(ctx context.Context, live bool, cacheAddr, command
 }
 
 func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string, port int, live bool, cacheAddr, format string) error {
-	if err := models.CheckNativeWeights("", "", specOrWeights); err != nil {
+	if err := models.CheckModelInputPath(specOrWeights); err != nil {
 		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
 	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "plan", true)
@@ -656,19 +656,28 @@ func lookupModelWeight(input string, nodes []models.NodeFacts, local bool) *mode
 func lookupModelResident(input string, nodes []models.NodeFacts) (*models.ResidentModel, error) {
 	bare := !strings.Contains(input, "/")
 	var match *models.ResidentModel
+	var hasOllama, ambiguous bool
 	for _, node := range nodes {
 		for i := range node.ResidentModels {
 			res := &node.ResidentModels[i]
-			ollama := strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)
-			if !(bare && strings.EqualFold(res.Name, input)) && !(ollama && res.Name == input) {
+			if res.Name != input && !(bare && strings.EqualFold(res.Name, input)) {
 				continue
 			}
+			hasOllama = hasOllama || strings.EqualFold(strings.TrimSpace(res.Runtime), models.EngineOllama)
 			if match != nil && (!strings.EqualFold(strings.TrimSpace(match.Runtime), strings.TrimSpace(res.Runtime)) ||
 				match.WeightSizeMB != res.WeightSizeMB || match.Name != res.Name) {
-				return nil, fmt.Errorf("ambiguous resident %q, supply a weights path or explicit model spec", input)
+				ambiguous = true
 			}
 			match = res
 		}
+	}
+	// Only Ollama has qualified resident names. Treat other paths as
+	// files, but include all runtimes when testing a name for ambiguity.
+	if !bare && !hasOllama {
+		return nil, nil
+	}
+	if ambiguous {
+		return nil, fmt.Errorf("ambiguous resident %q, supply a weights path or explicit model spec", input)
 	}
 	return match, nil
 }
@@ -724,7 +733,7 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 	if input == "" {
 		return models.ModelSpec{}, fmt.Errorf("model spec or weights path is required")
 	}
-	if err := models.CheckNativeWeights("", "", input); err != nil {
+	if err := models.CheckModelInputPath(input); err != nil {
 		return models.ModelSpec{}, err
 	}
 
@@ -748,6 +757,11 @@ func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelS
 				}
 			}
 		}
+	}
+	// A spec can live in a parent directory. Only the fallback weights
+	// argument is forwarded to another machine.
+	if err := models.CheckNativeWeights("", "", input); err != nil {
+		return models.ModelSpec{}, err
 	}
 	if snap != nil {
 		w := lookupModelWeight(input, snap.Nodes, local)

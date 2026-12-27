@@ -520,14 +520,15 @@ func TestNativeResidentBeforeNameFallbacks(t *testing.T) {
 }
 
 func TestNativeAmbiguousResidentName(t *testing.T) {
-	const name = "sample:latest"
-	a := nativeTestNode("one", "/weights")
-	b := nativeTestNode("two", "/weights")
-	a.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineOllama}}
-	b.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineLlamaCpp}}
-	for _, nodes := range [][]models.NodeFacts{{a, b}, {b, a}} {
-		if s, err := resolveModelSpec(name, &models.ClusterSnapshot{Nodes: nodes}); err == nil || !strings.Contains(err.Error(), "ambiguous resident") {
-			t.Errorf("expected explicit input requirement, got %+v, %v", s, err)
+	for _, name := range []string{"sample:latest", "team/sample:latest"} {
+		a := nativeTestNode("one", "/weights")
+		b := nativeTestNode("two", "/weights")
+		a.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineOllama}}
+		b.ResidentModels = []models.ResidentModel{{Name: name, Runtime: models.EngineLlamaCpp}}
+		for _, nodes := range [][]models.NodeFacts{{a, b}, {b, a}} {
+			if s, err := resolveModelSpec(name, &models.ClusterSnapshot{Nodes: nodes}); err == nil || !strings.Contains(err.Error(), "ambiguous resident") {
+				t.Errorf("expected explicit input requirement, got %+v, %v", s, err)
+			}
 		}
 	}
 }
@@ -541,6 +542,7 @@ func TestNativeEngineRestrictions(t *testing.T) {
 		allowed bool
 	}{
 		{"exclusive", []string{models.EngineOllama}, false},
+		{"empty", []string{}, false},
 		{"mixed", []string{models.EngineOllama, models.EngineLlamaCpp}, true},
 		{"omitted", nil, true},
 	} {
@@ -557,6 +559,10 @@ func TestNativeEngineRestrictions(t *testing.T) {
 			data, err := json.Marshal(spec)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// The model's omitempty tag would drop an explicit empty list.
+			if tc.engines != nil && len(tc.engines) == 0 {
+				data = append(data[:len(data)-1], []byte(`,"supported_engines":[]}`)...)
 			}
 			dir := t.TempDir()
 			input, out := filepath.Join(dir, "spec.json"), filepath.Join(dir, "profile.json")
@@ -587,5 +593,44 @@ func TestNativeEngineRestrictions(t *testing.T) {
 				t.Fatalf("saved profile argv %q, error %v", start.Argv, err)
 			}
 		})
+	}
+}
+
+func TestNativeSpecPathSeparateFromWeights(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(dir, "child"))
+	stubModelSnapshot(t, testSnap())
+	for _, tc := range []struct {
+		weights, engines string
+		allowed          bool
+	}{
+		{"/mnt/models/sample.gguf", "[llama.cpp]", true},
+		{"/mnt/models/alias/../sample.gguf", "[llama.cpp]", false},
+		{"/mnt/models/sample.gguf", "[]", false},
+	} {
+		const file = "../model.yaml"
+		spec := "schema: axis.model-spec/v1\nid: example\nname: sample\nformat: gguf\nmemory:\n  weight_size_mb: 128\nweights_path: " + tc.weights + "\nsupported_engines: " + tc.engines + "\n"
+		if err := os.WriteFile(file, []byte(spec), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := modelPlanCmd()
+		var buf bytes.Buffer
+		c.SetOut(&buf)
+		c.SetErr(&buf)
+		output := filepath.Join(t.TempDir(), "profile.json")
+		c.SetArgs([]string{file, "--port", "12345", "--write-profile", output})
+		err := c.Execute()
+		data, readErr := os.ReadFile(output)
+		if tc.allowed {
+			profile, parseErr := models.LoadModelRunProfile(data)
+			if err != nil || readErr != nil || parseErr != nil || profile.WeightsPath != tc.weights {
+				t.Fatalf("lost spec under parent directory: %v %v %v, %s", err, readErr, parseErr, buf.String())
+			}
+		} else if err == nil || !os.IsNotExist(readErr) {
+			t.Errorf("saved invalid profile for %+v: %v %v", tc, err, readErr)
+		}
 	}
 }

@@ -310,6 +310,15 @@ func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
 	return profile, nil
 }
 
+// CheckModelInputPath rejects a known manifest before opening the input
+// as a local spec. Weights path restrictions apply after spec resolution.
+func CheckModelInputPath(input string) error {
+	if isOllamaArtifact("", "", input) {
+		return fmt.Errorf("archived Ollama manifests cannot be used by llama-server")
+	}
+	return nil
+}
+
 // CheckNativeWeights checks the original spelling before a planner can
 // normalize a path. A parent after a symlink may select another file.
 func CheckNativeWeights(format ModelFormat, source, weights string) error {
@@ -348,7 +357,7 @@ func (s ModelSpec) CheckNativeWeights() error {
 	if err := CheckNativeWeights(s.Format, s.Source, s.WeightsPath); err != nil {
 		return err
 	}
-	if len(s.SupportedEngines) != 0 && !slices.Contains(s.SupportedEngines, EngineLlamaCpp) {
+	if s.SupportedEngines != nil && !slices.Contains(s.SupportedEngines, EngineLlamaCpp) {
 		return fmt.Errorf("model spec does not support %s", EngineLlamaCpp)
 	}
 	return nil
