@@ -729,3 +729,32 @@ Verdict: revise
    before typed binding, including nested mappings.
 
 Note: Replayed both probes, the non-text fixture and the YAML key and path round trips. Added a merged engine restriction alongside an unrelated complex key.
+
+Kind: diff
+Reviewer: fresh-context subagent (archive encoding review)
+Model: OpenAI
+Base: f9891775e
+Head: 31525f614
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. A tar archive containing JSON could be valid UTF-8 but
+   include NUL padding. Fixed in 2d8442d33 by checking the binary
+   prefix independently of the encoding of later bytes.
+
+Note: Replayed the tar, ZIP, loose JSON and nine YAML engine declaration controls.
+
+Kind: diff
+Reviewer: fresh-context subagent (wide text review)
+Model: OpenAI
+Base: f9891775e
+Head: 31525f614
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Damaged UTF-16 specs could produce native arguments while a
+   binary archive could hide an exact match. Fixed in 2d8442d33 by
+   recognizing both byte order marks and keeping syntax failures
+   distinct from non-text data. Added both encodings and a USTAR case.
+
+Note: Reproduced all four truncated declarations and the archive cases, then replayed them successfully. The weight header check remains bounded.
