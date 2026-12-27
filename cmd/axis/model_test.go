@@ -811,6 +811,9 @@ func TestNativeTargetInput(t *testing.T) {
 	}{
 		{"json", `{"schemaVersion":2}`, false},
 		{"symlink", "{}", false},
+		{"native link", "GGUF", true},
+		{"archive link", "GGUF", false},
+		{"archive directory link", "GGUF", false},
 		{"short", "GGU", false},
 		{"directory", "", false},
 		{"missing", "", false},
@@ -827,7 +830,29 @@ func TestNativeTargetInput(t *testing.T) {
 			case "missing":
 			case "directory":
 				w = filepath.Dir(w)
-			case "symlink":
+			case "archive link", "archive directory link":
+				archive := filepath.Join(dir, ".ollama", "models", "manifests", "registry.example", "library", "item")
+				if err := os.MkdirAll(archive, 0700); err != nil {
+					t.Fatal(err)
+				}
+				actual := filepath.Join(dir, "native.gguf")
+				if err := os.WriteFile(actual, []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(actual, filepath.Join(archive, "latest")); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "archive link" {
+					if err := os.Symlink(filepath.Join(archive, "latest"), w); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := os.Symlink(archive, w); err != nil {
+						t.Fatal(err)
+					}
+					w = filepath.Join(w, "latest")
+				}
+			case "native link", "symlink":
 				if err := os.WriteFile(w+".json", []byte(tc.content), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -1057,8 +1082,26 @@ func checkNativeLocalManifest(t *testing.T, logical bool) {
 	if err := os.WriteFile(full, data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	profile.WeightsPath = alias
+	saved := writeProfile(t, profile)
+	for _, tc := range []struct{ plan, weights string }{{"", alias}, {saved, ""}, {filepath.Join(root, "missing"), alias}} {
+		c := modelStartCmd()
+		c.SetOut(&bytes.Buffer{})
+		for flag, value := range map[string]string{"from-plan": tc.plan, "weights": tc.weights} {
+			if value != "" {
+				if err := c.Flags().Set(flag, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r := &fakeModelRunner{startErr: os.ErrInvalid}
+		err := runModelStart(t.Context(), c, profile.Node, tc.weights, 12345, r)
+		if err == nil || !strings.Contains(err.Error(), "Ollama") || calls != 0 || len(r.started) != 0 {
+			t.Errorf("alias should fail before inventory: %v calls=%d starts=%d", err, calls, len(r.started))
+		}
+	}
 	specFile := filepath.Join(root, "spec.json")
-	data, err = json.Marshal(models.ModelSpecFromPath(full, 1<<30))
+	data, err = json.Marshal(models.ModelSpecFromPath(alias, 1<<30))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1218,6 +1261,22 @@ func TestNativePathSurvivesJSON(t *testing.T) {
 		}
 		if _, err := inspectModelInput(f); err == nil {
 			t.Errorf("lossy spec: %q", invalid)
+		}
+	}
+}
+
+func TestNativeAmbiguousSpecFields(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "spec.json")
+	data := []byte(`{"schema":"axis.model-spec/v1","id":"item","name":"item","format":"gguf","weights_path":"/weights/item.gguf","memory":{"weight_size_mb":1},"supported_engines":["ollama"],"SUPPORTED_ENGINES":["llama.cpp"]}`)
+	for _, raw := range [][]byte{data,
+		bytes.ReplaceAll(data, []byte("SUPPORTED_ENGINES"), []byte("supported_engines")),
+		bytes.ReplaceAll(data, []byte(`["ollama"],"SUPPORTED_ENGINES":["llama.cpp"]`), []byte(`["llama.cpp"],"SUPPORTED_ENGINES":[]`)),
+	} {
+		if err := os.WriteFile(f, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inspectModelInput(f); err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Errorf("accepted conflicting engine lists: %v", err)
 		}
 	}
 }

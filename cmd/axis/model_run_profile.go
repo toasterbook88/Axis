@@ -99,7 +99,7 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 	if cmd.Flags().Changed("weights") && weights == "" {
 		return profile, fmt.Errorf("weights path is required")
 	}
-	if err := models.CheckNativeWeights("", "", weights); err != nil {
+	if err := checkSuppliedWeights("", "", weights); err != nil {
 		return profile, err
 	}
 	if strings.TrimSpace(fromPlan) != "" {
@@ -120,6 +120,10 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		if cmd.Flags().Changed("weights") {
 			profile.WeightsPath = weights
 			profile.Volume = ""
+		} else if profile.Engine == "" || profile.Engine == models.EngineLlamaCpp {
+			if err := checkSuppliedWeights("", "", profile.WeightsPath); err != nil {
+				return models.ModelRunProfile{}, err
+			}
 		}
 		if cmd.Flags().Changed("port") {
 			profile.Port = port

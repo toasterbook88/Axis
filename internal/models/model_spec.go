@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ModelFormat identifies the artifact format of a model.
@@ -87,6 +88,9 @@ type ModelSpec struct {
 
 // Validate ensures required fields are set and memory values are coherent.
 func (s ModelSpec) Validate() error {
+	if !utf8.ValidString(s.WeightsPath) {
+		return fmt.Errorf("weights path must be valid UTF-8")
+	}
 	if strings.TrimSpace(s.ID) == "" {
 		return fmt.Errorf("model spec ID is required")
 	}

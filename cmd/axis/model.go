@@ -1646,13 +1646,48 @@ func shellQuery(port int, req modellife.QueryRequest) (string, error) {
 	), nil
 }
 
+// Resolve target-only links in a subshell. The path passed to the launcher
+// remains the original quoted argument. readlink is needed only for links.
+// Keep a sentinel after its newline so trailing newlines in the filename
+// survive shell command substitution.
+const targetWeightPathCheck = `axis_native_path() (
+    case "$1" in
+        /*) rest=$1 ;;
+        *) here=$(pwd -P) || exit 1; rest=$here/$1 ;;
+    esac
+    dir= links=0
+    while [ -n "$rest" ]; do
+        case "$dir/$rest" in */.ollama/models/manifests/*) exit 1 ;; esac
+        part=${rest%%/*}
+        if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+        case "$part" in
+            ''|.) continue ;;
+            ..) dir=${dir%/*}; continue ;;
+        esac
+        file=$dir/$part
+        if [ -L "$file" ]; then
+            links=$((links + 1))
+            [ "$links" -le 255 ] || exit 1
+            link=$(readlink "$file" && printf .) || exit 1
+            link=${link%??}
+            case "$link" in /*) dir= ;; esac
+            rest=$link${rest:+/$rest}
+        else
+            dir=$file
+        fi
+    done
+    case "$dir" in */.ollama/models/manifests/*) exit 1 ;; esac
+    exit 0
+)
+`
+
 func shellStart(argv []string, port int) string {
 	// ArgvFromProfile emits a fixed "-m path" prefix. Inspect that exact
 	// argument on the target, including renamed JSON and symlink aliases.
 	if len(argv) < 3 || argv[1] != "-m" {
 		return "echo 'missing llama-server weights argument' >&2; exit 1"
 	}
-	check := "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
+	check := targetWeightPathCheck + "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! axis_native_path "$w" || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
     echo 'axis-start-result:weights'
     echo 'refusing llama-server input: expected a readable regular file with GGUF magic' >&2
     exit 1

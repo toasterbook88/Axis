@@ -691,3 +691,21 @@ func TestNativeInvalidOverrideBeforeProfileRead(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeInventoryDoesNotExportLossyPath(t *testing.T) {
+	snap := testSnap()
+	snap.Nodes[0].DiskWeights = []models.DiskWeight{{Name: "fixture", Path: "/weights/bad-\xff/a.gguf", Bytes: 1 << 30, Format: "gguf"}}
+	wire, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cache models.ClusterSnapshot
+	if err := json.Unmarshal(wire, &cache); err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range []*models.ClusterSnapshot{snap, &cache} {
+		if s, err := resolveModelSpec("fixture", current); err == nil {
+			t.Errorf("exported invalid path %q", s.WeightsPath)
+		}
+	}
+}

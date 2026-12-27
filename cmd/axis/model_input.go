@@ -163,6 +163,12 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 		if !persist.ValidJSONUnicode(content) {
 			return nil, fmt.Errorf("invalid Unicode in model spec")
 		}
+		// Reject case-folded duplicates before a later value can replace
+		// an explicit engine restriction. Keep extension fields readable.
+		var raw json.RawMessage
+		if err := persist.DecodeStrictJSON(content, &raw); err != nil {
+			return nil, err
+		}
 		var spec models.ModelSpec
 		if json.Unmarshal(content, &spec) == nil && spec.Validate() == nil {
 			return &spec, nil
@@ -173,6 +179,18 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 		return &spec, nil
 	}
 	return nil, nil
+}
+
+// Command-supplied paths can be spelled directly or nested in a local
+// document. Apply the same checks before inventory in either case.
+func checkSuppliedWeights(format models.ModelFormat, source, weights string) error {
+	if err := models.CheckNativeWeights(format, source, weights); err != nil {
+		return err
+	}
+	if weights != "" {
+		return checkLocalModelPath(weights)
+	}
+	return nil
 }
 
 // Inspect each local symlink target with its remaining suffix. Checking
@@ -254,7 +272,7 @@ func inspectModelInput(input string) (modelPlanInput, error) {
 		}
 		if spec != nil {
 			m.spec = spec
-			return m, models.CheckNativeWeights(spec.Format, spec.Source, spec.WeightsPath)
+			return m, checkSuppliedWeights(spec.Format, spec.Source, spec.WeightsPath)
 		}
 	}
 	return m, models.CheckNativeWeights("", "", input)
@@ -279,8 +297,13 @@ func (m modelPlanInput) resolve(snap *models.ClusterSnapshot) (models.ModelSpec,
 			}
 		}
 		if w != nil {
-			if models.CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) == nil && conflictingNativeWeight(*w, snap.Nodes) {
-				return models.ModelSpec{}, fmt.Errorf("conflicting native inventory at %q, supply an explicit model spec", w.Path)
+			if models.CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) == nil {
+				if err := checkLocalModelPath(w.Path); err != nil {
+					return models.ModelSpec{}, err
+				}
+				if conflictingNativeWeight(*w, snap.Nodes) {
+					return models.ModelSpec{}, fmt.Errorf("conflicting native inventory at %q, supply an explicit model spec", w.Path)
+				}
 			}
 			return models.ModelSpecFromDiskWeight(*w), nil
 		}

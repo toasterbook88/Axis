@@ -1,11 +1,31 @@
 package models
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestRunnableDiskWeightsDropsUnknownBundles(t *testing.T) {
 	ws := []DiskWeight{{Name: "a", Format: "gguf", Kind: "model"}, {Name: "b", Format: "coreml", Kind: "unknown"}, {Name: "c", Format: "safetensors"}}
 	got := RunnableDiskWeights(ws)
 	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestNativeInventoryPreservesDistinctPaths(t *testing.T) {
+	bad := DiskWeight{Name: "item", Path: "/weights/store-\xff/item.gguf", Format: "gguf", Kind: "model", Bytes: 233}
+	good := bad
+	good.Path = "/weights/store-\ufffd/item.gguf"
+	raw, err := json.Marshal([]DiskWeight{bad, good})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []DiskWeight
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || bad.Runnable() || got[0].Runnable() || got[0].Path == good.Path || got[0].Bytes != bad.Bytes || !got[1].Runnable() || got[1] != good {
+		t.Fatalf("lossy inventory: %s", raw)
 	}
 }
