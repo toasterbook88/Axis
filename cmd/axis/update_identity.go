@@ -183,6 +183,8 @@ func (tags releaseTags) daemonReason(id daemonIdentity) string {
 	version := strings.TrimPrefix(id.Version, "v")
 	tag := tags[version]
 	switch {
+	case !id.consistent():
+		return "conflicting daemon health"
 	case !validReleaseTag("v"+version) || tag == "" || id.Commit == "":
 		return "unverified daemon revision"
 	case !id.BuildClean || strings.HasSuffix(id.Commit, "-dirty"):
@@ -283,7 +285,7 @@ func (u installedUpdate) replaced(path string) bool {
 		return false
 	}
 	file, err := os.Lstat(resolved)
-	return err == nil && sameInstallation(file, u.files[resolved])
+	return err == nil && file.Mode().Perm()&0111 != 0 && sameInstallation(file, u.files[resolved])
 }
 
 func (u installedUpdate) allowRestart(ctx context.Context, addr, want string, out io.Writer) (daemonIdentity, bool) {

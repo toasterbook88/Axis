@@ -829,3 +829,76 @@ func TestUpdateDaemonHealthRequiresFullRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateRechecksEverySelectedAlias(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		t.Run(fmt.Sprintf("moved=%v", change), func(t *testing.T) {
+			root := t.TempDir()
+			target, other := writeOldBinary(t, root, "axis"), writeOldBinary(t, root, "other")
+			link := filepath.Join(root, "link")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			original, write := inspectBinary, installReplaceExecutable
+			t.Cleanup(func() { inspectBinary, installReplaceExecutable = original, write })
+			aliases, writes := 0, 0
+			inspectBinary = func(path string) (installInfo, error) {
+				if path == link {
+					aliases++
+				}
+				resolved, err := filepath.EvalSymlinks(path)
+				return installInfo{Path: path, Resolved: resolved, IsAxis: true, IsSymlink: path != resolved, Version: "1.0.0", Build: fixtureBuild("1.0.0")}, err
+			}
+			installReplaceExecutable = func(path string, _ []byte) error {
+				if path != target {
+					t.Fatal("incorrect replacement destination")
+				}
+				writes++
+				return nil
+			}
+			tags := fixtureTags(t, "1.0.0", "2.0.0")
+			archiveUpdateBuild = func([]byte) updateBuild {
+				if change {
+					if err := os.Rename(link, link+".saved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(other, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return fixtureBuild("2.0.0")
+			}
+			withReleaseServer(t, "2.0.0", []byte("fixture"), func() {
+				rel, err := fetchLatestRelease()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := updateCmd()
+				cmd.SetOut(io.Discard)
+				err = installRelease(cmd, rel, "2.0.0", []string{target, link}, "", tags, true, io.Discard, io.Discard)
+				if aliases != 2 || change && (writes != 0 || err == nil) || !change && (writes != 1 || err != nil) {
+					t.Fatalf("alias checks=%d writes=%d err=%v", aliases, writes, err)
+				}
+			})
+		})
+	}
+}
+
+func TestUpdateManagedFileWithoutBuildMetadata(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Cellar")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := writeOldBinary(t, dir, "axis")
+	(&updateRestartHarness{}).install(t)
+	for _, explicit := range []string{"", target} {
+		var out bytes.Buffer
+		cmd := updateCmd()
+		cmd.SetContext(t.Context())
+		cmd.SetOut(&out)
+		reportCheck(cmd, fixtureTags(t, current(), current()), resolveSelfPath(), []string{target}, explicit, current(), 0)
+		if !strings.Contains(out.String(), "managed/homebrew") || !strings.Contains(out.String(), "unverified AXIS file") {
+			t.Errorf("missing package information: %s", out.String())
+		}
+	}
+}

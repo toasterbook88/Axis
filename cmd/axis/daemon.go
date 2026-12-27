@@ -170,6 +170,16 @@ func daemonCmd() *cobra.Command {
 	return cmd
 }
 
+// Keep this check side-effect free. Update inspection must reject
+// a loaded start command that the daemon itself would refuse to run.
+func validateDaemonStart(cmd *cobra.Command, args []string) error {
+	interval, err := cmd.Flags().GetDuration("refresh")
+	if err != nil {
+		return err
+	}
+	return validatePositiveDuration("refresh", &interval)(cmd, args)
+}
+
 func daemonStartCmd() *cobra.Command {
 	var addr string
 	var refreshInterval time.Duration
@@ -178,7 +188,7 @@ func daemonStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "start",
 		Short:   "Start the local AXIS daemon HTTP API with background snapshot refresh",
-		PreRunE: validatePositiveDuration("refresh", &refreshInterval),
+		PreRunE: validateDaemonStart,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runServeCommand(cmd.OutOrStdout(), addr, refreshInterval, pprof)
 		},

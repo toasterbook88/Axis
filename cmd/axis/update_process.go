@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -59,37 +60,27 @@ func updateListenerPID(ctx context.Context, addr string) (int, error) {
 	if !(supervisedService{addr: addr}).literalAddress() {
 		return 0, fmt.Errorf("unverified daemon address")
 	}
-	var args []string
-	network := "tcp"
 	if filepath.IsAbs(addr) {
-		network = "unix"
-		if info, err := os.Lstat(addr); os.IsNotExist(err) {
-			return 0, nil
-		} else if err != nil || info.Mode()&os.ModeSocket == 0 {
-			return 0, fmt.Errorf("unverified socket")
-		}
-		if out, err := procutil.CommandContext(ctx, "fuser", addr).Output(); err == nil {
-			if pid := uniqueListenerPID(string(out)); pid > 0 {
-				return pid, nil
-			}
-			return 0, fmt.Errorf("ambiguous socket owner")
-		}
-		args = []string{"-nP", "-Fp", "--", addr}
-	} else {
-		_, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return 0, err
-		}
-		args = []string{"-nP", "-iTCP:" + port, "-sTCP:LISTEN", "-Fp"}
+		return unixUpdateListener(ctx, addr)
 	}
-	out, err := procutil.CommandContext(ctx, "lsof", args...).CombinedOutput()
+	endpoint, err := netip.ParseAddrPort(addr)
+	if err != nil || endpoint.Addr().Zone() != "" || endpoint.Addr().Is4In6() {
+		return 0, fmt.Errorf("unverified loopback endpoint")
+	}
+	family := "4"
+	if endpoint.Addr().Is6() {
+		family = "6"
+	}
+	// Select the exact host as well as the port. Require lsof to
+	// corroborate the endpoint, excluding wildcard listeners.
+	out, err := procutil.CommandContext(ctx, "lsof", "-nP", "-a", "-i"+family+"TCP@"+endpoint.String(), "-sTCP:LISTEN", "-Fpn").CombinedOutput()
 	if err == nil {
-		if pid := uniqueListenerPID(string(out)); pid > 0 {
+		if pid := tcpOwner(string(out), endpoint); pid > 0 {
 			return pid, nil
 		}
-		return 0, fmt.Errorf("ambiguous daemon listener")
+		return 0, fmt.Errorf("ambiguous TCP listener")
 	}
-	conn, dialErr := (&net.Dialer{}).DialContext(ctx, network, addr)
+	conn, dialErr := (&net.Dialer{}).DialContext(ctx, "tcp"+family, endpoint.String())
 	if conn != nil {
 		conn.Close()
 	}
@@ -97,6 +88,52 @@ func updateListenerPID(ctx context.Context, addr string) (int, error) {
 		return 0, nil
 	}
 	return 0, fmt.Errorf("cannot establish daemon listener")
+}
+
+func tcpOwner(output string, endpoint netip.AddrPort) int {
+	fields := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+	if len(fields) != 2 || !strings.HasPrefix(fields[0], "p") || !strings.HasPrefix(fields[1], "n") {
+		return 0
+	}
+	reported, err := netip.ParseAddrPort(fields[1][1:])
+	if err != nil || reported != endpoint {
+		return 0
+	}
+	return servicePID(fields[0][1:])
+}
+
+func unixUpdateListener(ctx context.Context, addr string) (int, error) {
+	info, err := os.Lstat(addr)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return 0, fmt.Errorf("unverified socket")
+	}
+	// A socket holder alone could own a datagram socket or a stale
+	// path. Require a stream connection with the same kernel peer PID.
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", addr)
+	if err != nil {
+		return 0, fmt.Errorf("cannot verify daemon stream listener")
+	}
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	var peer int
+	if err == nil {
+		err = raw.Control(func(fd uintptr) { peer = updatePeerPID(int(fd)) })
+	}
+	conn.Close()
+	if err != nil || peer <= 1 {
+		return 0, fmt.Errorf("unverified stream owner")
+	}
+	out, err := procutil.CommandContext(ctx, "fuser", addr).Output()
+	if err != nil {
+		out, err = procutil.CommandContext(ctx, "lsof", "-nP", "-Fp", "--", addr).CombinedOutput()
+	}
+	after, statErr := os.Lstat(addr)
+	if err != nil || statErr != nil || ctx.Err() != nil || !os.SameFile(info, after) || uniqueListenerPID(string(out)) != peer {
+		return 0, fmt.Errorf("ambiguous socket owner")
+	}
+	return peer, nil
 }
 
 // The absence of the managed user unit does not rule out another

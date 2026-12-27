@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,4 +95,30 @@ func writeFixtureUpdateUnit(platform, home, path, exe string) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0600)
+}
+
+func TestUpdateExactStreamEndpoint(t *testing.T) {
+	want := netip.MustParseAddrPort("127.0.0.1:12345")
+	for reply, expected := range map[string]int{
+		"p111\nn127.0.0.1:12345\n":                         111,
+		"p111\nn127.0.0.1:12346\n":                         0,
+		"p111\nn192.0.2.1:12345\n":                         0,
+		"p111\nn[::1]:12345\n":                             0,
+		"p111\nn*:12345\n":                                 0,
+		"p111\nn127.0.0.1:12345\np222\nn127.0.0.1:12345\n": 0,
+		"p111\n": 0,
+	} {
+		if got := tcpOwner(reply, want); got != expected {
+			t.Errorf("listener %q: %d, want %d", reply, got, expected)
+		}
+	}
+	socket := filepath.Join(t.TempDir(), "test.sock")
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: socket, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if pid, err := updateListenerPID(t.Context(), socket); err == nil || pid != 0 {
+		t.Errorf("datagram presented as daemon stream: %d, %v", pid, err)
+	}
 }

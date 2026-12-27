@@ -105,7 +105,7 @@ func serviceFromArgs(args []string) supervisedService {
 	if err != nil {
 		return supervisedService{}
 	}
-	if err := cmd.ParseFlags(args[3:]); err != nil || cmd.Flags().NArg() != 0 {
+	if err := cmd.ParseFlags(args[3:]); err != nil || cmd.Flags().NArg() != 0 || validateDaemonStart(cmd, nil) != nil {
 		return supervisedService{}
 	}
 	svc := supervisedService{execPath: args[0]}
@@ -304,6 +304,16 @@ type daemonIdentity struct {
 	Commit       string `json:"commit"`
 	BuildClean   bool   `json:"build_clean"`
 	RestartReady bool   `json:"restart_ready"`
+	CacheReady   bool   `json:"cache_ready"`
+	CacheStale   bool   `json:"cache_stale"`
+	CacheError   string `json:"cache_last_error"`
+	Status       string `json:"status"`
+	Name         string `json:"name"`
+}
+
+func (id daemonIdentity) consistent() bool {
+	return (id.Name == "" || id.Name == "axis") && (id.Status == "" || id.Status == "ok") &&
+		(!id.RestartReady || id.CacheReady && !id.CacheStale && id.CacheError == "")
 }
 
 // versionQueryDaemon queries the daemon's /health endpoint and returns its

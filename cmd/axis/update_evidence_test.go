@@ -17,7 +17,7 @@ import (
 )
 
 func fixtureDaemon(version string) daemonIdentity {
-	return daemonIdentity{Version: version, Commit: fixtureRevision(version), BuildClean: true, RestartReady: true}
+	return daemonIdentity{Version: version, Commit: fixtureRevision(version), BuildClean: true, RestartReady: true, CacheReady: true}
 }
 
 func fixtureMetadata(version string, pid int, exe string) daemon.Metadata {
@@ -204,7 +204,7 @@ func TestUpdateStandaloneAfterStop(t *testing.T) {
 }
 
 func TestUpdateStandaloneResult(t *testing.T) {
-	for _, change := range []string{"new listener", "wrong PID", "wrong revision", "dirty", "pending", "metadata stale", "wrong executable", "lost file"} {
+	for _, change := range []string{"new listener", "different scope", "ownership lost during metadata", "wrong PID", "wrong revision", "dirty", "pending", "metadata stale", "wrong executable", "lost file"} {
 		t.Run(change, func(t *testing.T) {
 			target := writeOldBinary(t, t.TempDir(), "axis")
 			(&updateRestartHarness{}).install(t)
@@ -213,6 +213,10 @@ func TestUpdateStandaloneResult(t *testing.T) {
 				switch change {
 				case "new listener":
 					s.owner++
+				case "different scope":
+					s.standalone = false
+				case "ownership lost during metadata":
+					s.onRead = func() { s.standalone = false }
 				case "wrong PID":
 					s.metadata.PID++
 				case "wrong revision":
@@ -327,7 +331,7 @@ func TestUpdateManagedProcessContinuity(t *testing.T) {
 }
 
 func TestUpdateSudoNeedsVerifiedResult(t *testing.T) {
-	for _, change := range []string{"unready", "unverified", "different listener", "different build"} {
+	for _, change := range []string{"unready", "unverified", "different listener", "different build", "unready cache", "stale cache", "cache error"} {
 		t.Run(change, func(t *testing.T) {
 			target := writeOldBinary(t, t.TempDir(), "axis")
 			home := t.TempDir()
@@ -341,6 +345,12 @@ func TestUpdateSudoNeedsVerifiedResult(t *testing.T) {
 				switch change {
 				case "unready":
 					id.RestartReady = false
+				case "unready cache":
+					id.CacheReady = false
+				case "stale cache":
+					id.CacheStale = true
+				case "cache error":
+					id.CacheError = "refresh failed"
 				case "unverified":
 					id.BuildClean = false
 				case "different build":

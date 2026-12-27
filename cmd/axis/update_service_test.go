@@ -147,3 +147,38 @@ func TestUpdateAgentRequiresRunningJobAndPlist(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateRequiresUsableStartCommand(t *testing.T) {
+	base := []string{"/opt/axis", "daemon", "start", "--addr", "/service.sock"}
+	for _, duration := range []string{"0s", "-1m", "invalid", "1m"} {
+		args := append(base, "--refresh", duration)
+		svc := serviceFromArgs(args)
+		if (svc.execPath != "") != (duration == "1m") {
+			t.Errorf("validation of %q produced %+v", duration, svc)
+		}
+	}
+	prefix := "{ path=" + base[0] + " ; argv[]=" + strings.Join(base, " ") + " ;"
+	for suffix, want := range map[string]bool{
+		" ignore_errors=no ; }": true,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=111 ; code=(null) ; status=0/0 }": true,
+		"": false, " }": false, " ignore_errors=no": false, " ignore_errors=no ; } trailing": false,
+		" ignore_errors=yes ; }": false, " ignore_errors=no ; pid=1 ; pid=2 ; }": false,
+	} {
+		if got := matchesLoadedCommand(prefix+suffix, base); got != want {
+			t.Errorf("result for %q: %v", suffix, got)
+		}
+	}
+}
+
+func TestUpdateDoesNotRestartFromNonExecutableFile(t *testing.T) {
+	file := writeOldBinary(t, t.TempDir(), "axis")
+	if err := os.Chmod(file, 0644); err != nil {
+		t.Fatal(err)
+	}
+	h := &updateRestartHarness{supervisor: supervisorSystemd, service: supervisedService{execPath: file, addr: "/service.sock"}}
+	h.install(t)
+	u := fixtureUpdate(t, file)
+	if err := restartAfterUpdate(t.Context(), "/default.sock", u, current(), io.Discard); err != nil || len(h.calls()) != 0 {
+		t.Fatalf("restart from non-executable: %v calls=%v", err, h.calls())
+	}
+}

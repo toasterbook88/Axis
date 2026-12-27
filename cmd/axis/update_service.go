@@ -162,7 +162,45 @@ func matchesLoadedCommand(line string, args []string) bool {
 		}
 	}
 	want := "{ path=" + args[0] + " ; argv[]=" + strings.Join(args, " ") + " ;"
-	return strings.HasPrefix(line, want) && strings.Count(line, "argv[]=") == 1
+	rest, ok := strings.CutPrefix(line, want+" ")
+	if !ok {
+		return false
+	}
+	rest, ok = strings.CutSuffix(rest, " }")
+	if !ok || strings.ContainsAny(rest, "{}\n\r") {
+		return false
+	}
+	// The short form ends after ignore_errors. Other releases also
+	// include the last process's timestamps and exit status.
+	fields := strings.Split(strings.TrimSuffix(rest, " ;"), " ; ")
+	if fields[0] != "ignore_errors=no" {
+		return false
+	}
+	seen := make(map[string]bool)
+	for _, field := range fields[1:] {
+		name, value, ok := strings.Cut(field, "=")
+		if !ok || value == "" || seen[name] || strings.ContainsAny(value, ";=") {
+			return false
+		}
+		seen[name] = true
+		switch name {
+		case "start_time", "stop_time":
+			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+				return false
+			}
+		case "pid":
+			if _, err := strconv.ParseUint(value, 10, 31); err != nil {
+				return false
+			}
+		case "code", "status":
+			if strings.ContainsAny(value, " \t") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return len(seen) == 0 || len(seen) == 5
 }
 
 // launchctl print is diagnostic text. Require one exact program and

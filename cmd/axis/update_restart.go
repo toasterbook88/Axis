@@ -38,7 +38,8 @@ func (r updateRestart) owner(ctx context.Context, pid int) bool {
 	if sup != supervisorNone && (svc.pid != pid || !r.svc.sameUnit(svc)) {
 		return false
 	}
-	return r.deps.process.owns(ctx, r.svc.addr, pid) && r.installed(r.svc.execPath)
+	p := r.deps.process
+	return p.owns(ctx, r.svc.addr, pid) && (sup != supervisorNone || p.standalone != nil && p.standalone(pid)) && r.installed(r.svc.execPath)
 }
 
 func (u installedUpdate) restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, want string, out io.Writer) error {
@@ -85,7 +86,7 @@ func (r updateRestart) matches(meta daemon.Metadata, id daemonIdentity, pid int)
 func (r updateRestart) standaloneEvidence(ctx context.Context, out io.Writer) (daemon.Metadata, bool) {
 	svc, p := r.svc, r.deps.process
 	id, ok := r.allowRestart(ctx, svc.addr, r.want, out)
-	if !ok || !r.owner(ctx, svc.pid) || !p.standalone(svc.pid) {
+	if !ok || !r.owner(ctx, svc.pid) {
 		return daemon.Metadata{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -140,7 +141,7 @@ func (u installedUpdate) restartStandalone(ctx context.Context, deps daemonServi
 		}
 		next, ok := r.standaloneEvidence(ctx, out)
 		if !ok || !initial.StartedAt.Equal(next.StartedAt) || next.Commit != initial.Commit || next.Version != initial.Version ||
-			next.Executable != initial.Executable || !r.owner(ctx, svc.pid) || !p.standalone(svc.pid) || ctx.Err() != nil {
+			next.Executable != initial.Executable || !r.owner(ctx, svc.pid) || ctx.Err() != nil {
 			fmt.Fprintln(out, "Standalone daemon changed, skipping automatic restart.")
 			return nil
 		}
@@ -180,7 +181,8 @@ func (r updateRestart) ready(ctx context.Context, spawned int) bool {
 		pid = svc.pid
 	}
 	p := r.deps.process
-	if pid <= 1 || pid == r.svc.pid || !p.owns(ctx, r.svc.addr, pid) {
+	if pid <= 1 || pid == r.svc.pid || !p.owns(ctx, r.svc.addr, pid) ||
+		(r.sup == supervisorNone && (p.standalone == nil || !p.standalone(pid))) {
 		return false
 	}
 	id, err := restartFetchHealth(ctx, r.svc.addr)

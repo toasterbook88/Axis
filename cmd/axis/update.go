@@ -287,7 +287,11 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 		}
 		info, err := inspectBinary(path)
 		if err != nil || !info.IsAxis {
-			fmt.Fprintf(out, "%s (unverified AXIS file): %s\n", label, path)
+			status := "unverified AXIS file"
+			if info.ManagedBy != "" {
+				status += ", managed/" + updateField(info.ManagedBy) + ", skipped"
+			}
+			fmt.Fprintf(out, "%s (%s): %s\n", label, status, updateField(path))
 			continue
 		}
 		why := tags.checkFile(info, self)
@@ -685,10 +689,13 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		return fmt.Errorf("cannot verify latest release tag, refusing to update")
 	}
 	// Validate every target before downloading.
-	type planned struct {
-		original installInfo
-		file     os.FileInfo
+	type selectedPath struct {
 		target   string
+		original installInfo
+	}
+	type planned struct {
+		paths []selectedPath
+		file  os.FileInfo
 		// replacePath is the regular file written by replaceExecutable.
 		replacePath string
 		// label is the user-facing path (symlink path when applicable).
@@ -699,7 +706,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	// blocked holds targets that are valid AXIS installs but not writable by the
 	// current user; they drive the elevation hint instead of a silent skip.
 	var blocked []string
-	seenReplace := map[string]bool{}
+	seenReplace := map[string]int{}
 
 	for _, target := range targets {
 		info, err := inspectBinary(target)
@@ -754,8 +761,11 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			fmt.Fprintf(out, "Symlink install: will update target %s (keeping link %s)\n", replacePath, info.Path)
 		}
 
-		// Deduplicate aliases that resolve to the same file.
-		if seenReplace[replacePath] {
+		// Deduplicate only writes. Every selected alias can be
+		// redirected independently during the download.
+		selected := selectedPath{target: target, original: info}
+		if index, ok := seenReplace[replacePath]; ok {
+			plan[index].paths = append(plan[index].paths, selected)
 			fmt.Fprintf(out, "Already planned (alias): %s\n", label)
 			continue
 		}
@@ -772,8 +782,8 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		if err != nil || !file.Mode().IsRegular() {
 			return fmt.Errorf("refusing update: destination unavailable at %s", replacePath)
 		}
-		seenReplace[replacePath] = true
-		plan = append(plan, planned{file: file, replacePath: replacePath, label: label, version: info.Version, original: info, target: target})
+		seenReplace[replacePath] = len(plan)
+		plan = append(plan, planned{file: file, replacePath: replacePath, label: label, version: info.Version, paths: []selectedPath{selected}})
 	}
 
 	if len(plan) == 0 {
@@ -796,11 +806,15 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	// Reinspect every original path before the first write. A moved link
 	// or a replacement during the download invalidates the batch.
 	for _, p := range plan {
-		now, err := inspectBinary(p.target)
+		for _, path := range p.paths {
+			now, err := inspectBinary(path.target)
+			if err != nil || now != path.original || tags.checkFile(now, selfPath) != "" {
+				return fmt.Errorf("refusing update: installation changed at %s", path.target)
+			}
+		}
 		file, statErr := os.Lstat(p.replacePath)
-		if err != nil || now != p.original || tags.checkFile(now, selfPath) != "" ||
-			statErr != nil || !sameInstallation(file, p.file) {
-			return fmt.Errorf("refusing update: installation changed at %s", p.target)
+		if statErr != nil || !sameInstallation(file, p.file) {
+			return fmt.Errorf("refusing update: installation changed at %s", p.replacePath)
 		}
 	}
 
