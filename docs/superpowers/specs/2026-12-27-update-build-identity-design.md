@@ -104,3 +104,26 @@ Exercise the CLI and existing digest, supervisor, doctor and installer gates.
 Use isolated test homes and no live services for mutation tests.
 
 ## Review
+
+Kind: spec
+Reviewer: fresh-context subagent
+Model: OpenAI
+Base: f9891775e
+Head: c75b1c88f
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A short display commit can hide local edits. Fixed in 52f95d7a4
+   by requiring affirmative clean VCS evidence for automatic restart.
+2. Major. An empty path selected the running install. Fixed in 52f95d7a4
+   by rejecting empty paths and conflicting flags before network access.
+3. Major. Missing service executable information bypassed the path guard.
+   Fixed in 52f95d7a4 by requiring a known replacement for the service.
+4. Major. A valid foreign build could receive the wrong platform binary.
+   Fixed in 52f95d7a4 by checking the platform of selected files.
+
+Questions:
+1. Does unobserved daemon health also block a verified file update?
+   Verified: 52f95d7a4 specifies that only automatic restart is suppressed.
+
+Note: Reproduced the input, build stamp and supervisor cases with isolated probes.
