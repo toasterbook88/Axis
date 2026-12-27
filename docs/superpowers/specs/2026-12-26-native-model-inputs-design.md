@@ -17,7 +17,8 @@ change to single-node file planning and the llama-server start path.
    ambiguous resident names. Collectors label canonical manifests
    with the short model and tag. Also recognize their namespace and
    registry-qualified forms from the path, including the implicit
-   latest tag. Preserve catalog labels and exact native file precedence.
+   latest tag. Apply the same default tag to Ollama residents. Preserve
+   catalog labels and exact native file precedence.
    Enforce any explicit engine list before
    ranking or constructing a native profile. Keep an explicit empty
    list distinct from omission when reusing JSON or YAML output.
@@ -47,8 +48,12 @@ change to single-node file planning and the llama-server start path.
    which can describe an unrelated archive. Retain model name and basename
    lookup for bare names. If equally ranked native matches identify
    distinct paths, require an explicit path or spec. If native rows
-   disagree about file size or format at one path, require an explicit
-   spec. Reject directory suffixes (`/` or `/.`), boundary whitespace
+   disagree about format at one path, require an explicit spec and
+   exclude targets with incompatible observed formats. If files of
+   that format at the same path differ in byte size, refuse automatic
+   placement even with an explicit spec. Use a distinct path or an
+   explicit target. Memory requirements cannot identify disk bytes.
+   Reject directory suffixes (`/` or `/.`), boundary whitespace
    and parent components (`..`) in native paths
    before normalization, including saved profiles and overrides. Trimming
    a filename or cleaning a symlink followed by a parent component can
@@ -113,6 +118,9 @@ and stubbed launch and probe outcomes.
 Exercise collected short and qualified archive labels, both orders of
 native name and basename ties, directory suffixes, a saved-profile pipe,
 unrelated typed metadata and nested aliases into a relocated store.
+Check truncated declarations, source-only and format-only Ollama evidence,
+implicit latest residents, and both inventory orders for an explicit
+spec with conflicting targets.
 Exercise explicit engines and the existing review and CI gates. Do not
 run inference.
 
