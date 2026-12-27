@@ -372,12 +372,12 @@ func restartDaemonExpecting(ctx context.Context, addr, wantVersion string, out i
 		return restartSupervisedDaemon(ctx, deps, addr, installedUpdate{}, wantVersion, out)
 	}
 
-	return restartStandaloneDaemon(ctx, addr, wantVersion, out)
+	return restartStandaloneDaemon(ctx, addr, wantVersion, out, installedUpdate{}, deps)
 }
 
 // The caller has resolved the supervisor. Do not restart through a
 // different service here without the update's path and identity guards.
-func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer) error {
+func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer, update installedUpdate, deps daemonServiceDependencies) error {
 	listenAddr, err := daemonListenAddr(addr)
 	if err != nil {
 		return err
@@ -416,6 +416,15 @@ func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out 
 		return err
 	}
 
+	if update.files != nil {
+		// A grace window or health call may outlive the original check.
+		again, _, svcErr := detectSupervisor(ctx, deps)
+		exe, exeErr := restartSpawnExecutable()
+		if svcErr != nil || again != supervisorNone || exeErr != nil || !update.replaced(exe) {
+			fmt.Fprintln(out, "Service or executable changed, skipping standalone daemon restart.")
+			return nil
+		}
+	}
 	switch {
 	case metaErr == nil && pid > 0:
 		fmt.Fprintf(out, "Sending SIGTERM to AXIS daemon PID %d on %s\n", pid, listenAddr)

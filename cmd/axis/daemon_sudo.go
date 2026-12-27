@@ -63,9 +63,11 @@ func (d daemonServiceDependencies) forSudoInvoker(inv sudoInvoker) daemonService
 // unsupervised daemon contending with the user's for the mesh port.
 func restartSudoInvokerDaemon(ctx context.Context, deps daemonServiceDependencies, inv sudoInvoker, update installedUpdate, wantVersion string, out io.Writer) error {
 	deps = deps.forSudoInvoker(inv)
+	deps.verifyLoaded = true
 	sup, svc, err := detectSupervisor(ctx, deps)
 	if err != nil {
-		return err
+		fmt.Fprintln(out, "Cannot verify the invoking user's service, skipping automatic restart.")
+		return nil
 	}
 	if sup == supervisorNone {
 		fmt.Fprintf(out, "Running under sudo and %s has no active AXIS user service; not starting a daemon as root.\nRestart it as %s: axis daemon restart\n", inv.name, inv.name)

@@ -601,7 +601,7 @@ func fetchLatestRelease() (*ghRelease, error) {
 	if err := readIdentityJSON(resp.Body, &rel); err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(rel.TagName, "v") {
+	if _, err := compareReleaseVersions(axisbuildinfo.Version, strings.TrimPrefix(rel.TagName, "v")); err != nil || !strings.HasPrefix(rel.TagName, "v") || strings.HasPrefix(rel.TagName, "vv") {
 		return nil, fmt.Errorf("invalid latest release tag")
 	}
 	return &rel, nil
@@ -793,8 +793,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		now, err := inspectBinary(p.target)
 		file, statErr := os.Lstat(p.replacePath)
 		if err != nil || now != p.original || tags.checkFile(now, selfPath) != "" ||
-			statErr != nil || !os.SameFile(file, p.file) || file.Mode() != p.file.Mode() ||
-			file.Size() != p.file.Size() || !file.ModTime().Equal(p.file.ModTime()) {
+			statErr != nil || !sameInstallation(file, p.file) {
 			return fmt.Errorf("refusing update: installation changed at %s", p.target)
 		}
 	}
@@ -802,7 +801,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	fmt.Fprintf(out, "Updating %d install(s)...\n", len(plan))
 	updated := 0
 	failed := 0
-	var replacedPaths []string
+	installed := installedUpdate{files: make(map[string]os.FileInfo), tags: tags}
 	for _, p := range plan {
 		if err := installReplaceExecutable(p.replacePath, binary); err != nil {
 			failed++
@@ -810,7 +809,9 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			continue
 		}
 		updated++
-		replacedPaths = append(replacedPaths, p.replacePath)
+		if !noRestart && !installed.record(p.replacePath) {
+			fmt.Fprintln(errOut, "Replacement identity unavailable, excluding this file from automatic restart.")
+		}
 		from := p.version
 		if from == "" {
 			from = "unknown"
@@ -836,7 +837,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 		fmt.Fprintf(out, "Restarting daemon...\n")
 		// Only paths that were actually replaced: a failed service binary
 		// must not be restarted as if it were new.
-		if err := restartAfterUpdate(cmd.Context(), api.DefaultAddr(), installedUpdate{paths: replacedPaths, tags: tags}, latest, out); err != nil {
+		if err := restartAfterUpdate(cmd.Context(), api.DefaultAddr(), installed, latest, out); err != nil {
 			return fmt.Errorf("update succeeded but daemon restart failed: %w", err)
 		}
 	}

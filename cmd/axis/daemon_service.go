@@ -27,12 +27,13 @@ const (
 )
 
 type daemonServiceDependencies struct {
-	goos       string
-	homeDir    func() (string, error)
-	executable func() (string, error)
-	uid        func() int
-	userName   func() (string, error)
-	run        func(context.Context, string, ...string) ([]byte, error)
+	verifyLoaded bool // automatic updates require live supervisor evidence
+	goos         string
+	homeDir      func() (string, error)
+	executable   func() (string, error)
+	uid          func() int
+	userName     func() (string, error)
+	run          func(context.Context, string, ...string) ([]byte, error)
 }
 
 func defaultDaemonServiceDependencies() daemonServiceDependencies {

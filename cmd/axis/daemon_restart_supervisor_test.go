@@ -353,7 +353,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 
 	// Call with a path that doesn't match the service exec.
 	var out bytes.Buffer
-	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, "/other/path/axis"), daemon.Version, &out)
+	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "other")), daemon.Version, &out)
 	if err != nil {
 		t.Fatalf("restartSupervisedDaemon: %v", err)
 	}
@@ -369,6 +369,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 // restartSupervisedDaemon proceeds when the service exec path is among
 // the replaced paths.
 func TestRestartSupervisedDaemonProceedsWhenServiceExecUpdated(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
 	unitDir := filepath.Join(home, ".config", "systemd", "user")
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
@@ -376,7 +377,7 @@ func TestRestartSupervisedDaemonProceedsWhenServiceExecUpdated(t *testing.T) {
 	}
 	unitContent := `# Managed by AXIS.
 [Service]
-ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
+ExecStart=` + target + ` daemon start --addr /tmp/axis.sock --refresh 1m
 `
 	if err := os.WriteFile(filepath.Join(unitDir, "axis.service"), []byte(unitContent), 0o644); err != nil {
 		t.Fatal(err)
@@ -388,6 +389,9 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 		homeDir: func() (string, error) { return home, nil },
 		uid:     func() int { return 1000 },
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if len(args) > 1 && args[1] == "show" {
+				return fixtureLoadedService(t, "linux", home), nil
+			}
 			if name == "systemctl" && len(args) > 0 && args[0] == "--user" && len(args) > 1 && args[1] == "restart" {
 				restartCalled = true
 			}
@@ -406,7 +410,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 
 	// Call with the matching path.
 	var out bytes.Buffer
-	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, "/usr/local/bin/axis"), daemon.Version, &out)
+	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, target), daemon.Version, &out)
 	if err != nil {
 		t.Fatalf("restartSupervisedDaemon: %v", err)
 	}

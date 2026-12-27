@@ -100,7 +100,11 @@ func runInstallRelease(t *testing.T, targets []string, installed, latest string,
 	t.Cleanup(func() { inspectBinary, updateGetFunc = prevInspect, prevGet })
 	inspectBinary = func(path string) (installInfo, error) {
 		abs := mustAbs(path)
-		return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: installed, Build: fixtureBuild(installed)}, nil
+		dest, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return installInfo{}, err
+		}
+		return installInfo{Path: abs, Resolved: dest, IsAxis: true, Version: installed, Build: fixtureBuild(installed)}, nil
 	}
 	archive := buildTestArchive(t, []byte("NEW-BINARY-"+latest))
 	name := fmt.Sprintf("axis_%s_%s_%s.tar.gz", latest, runtime.GOOS, runtime.GOARCH)
@@ -179,14 +183,15 @@ func TestUpdateRestartsActiveSystemdUserUnitAfterReplace(t *testing.T) {
 // TestUpdateKickstartsLoadedLaunchdAgentAfterReplace runs the real restart
 // path for a loaded launchd agent.
 func TestUpdateKickstartsLoadedLaunchdAgentAfterReplace(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{
 		supervisor: supervisorLaunchd,
-		service:    supervisedService{execPath: "/opt/homebrew/bin/axis"},
+		service:    supervisedService{execPath: target},
 	}
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:7777", fixtureUpdate(t, "/opt/homebrew/bin/axis"), daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "127.0.0.1:7777", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v", err)
 	}
 	want := "launchctl kickstart -k gui/501/" + daemonLaunchdLabel
@@ -201,13 +206,16 @@ func TestUpdateKickstartsLoadedLaunchdAgentAfterReplace(t *testing.T) {
 // TestUpdateRestartsStandaloneDaemonAfterReplace: with no supervisor the real
 // standalone restart (terminate + spawn) runs.
 func TestUpdateRestartsStandaloneDaemonAfterReplace(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{supervisor: supervisorNone}
 	h.install(t)
+	stubSpawnExecutable(t, target)
 	rh := &restartHarness{metas: []daemon.Metadata{{Version: "0.0.0-old", Ready: true}, serving()}, pid: 111}
 	rh.install(t)
+	stubSpawnExecutable(t, target)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, "/usr/local/bin/axis"), daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	if rh.terminates != 1 || rh.spawns != 1 {
@@ -328,7 +336,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 
 	// Call restartSupervisedDaemon with a path that doesn't match the service exec.
 	var out bytes.Buffer
-	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, "/other/path/axis"), daemon.Version, &out)
+	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "other")), daemon.Version, &out)
 	if err != nil {
 		t.Fatalf("restartSupervisedDaemon: %v", err)
 	}
@@ -343,15 +351,16 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 // TestUpdateFailsWhenDaemonVersionMismatchAfterRestart verifies that a
 // version mismatch after restart is reported as an error.
 func TestUpdateFailsWhenDaemonVersionMismatchAfterRestart(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{
 		supervisor:    supervisorSystemd,
-		service:       supervisedService{execPath: "/usr/local/bin/axis"},
+		service:       supervisedService{execPath: target},
 		daemonVersion: "0.0.0-old",
 	}
 	h.install(t)
 
 	var out bytes.Buffer
-	err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, "/usr/local/bin/axis"), daemon.Version, &out)
+	err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, target), daemon.Version, &out)
 	if err == nil {
 		t.Fatal("expected error when daemon version mismatch after restart")
 	}
@@ -363,12 +372,15 @@ func TestUpdateFailsWhenDaemonVersionMismatchAfterRestart(t *testing.T) {
 // TestUpdateNoDaemonRunningIsNotAnError verifies that no daemon running
 // is not treated as an error.
 func TestUpdateNoDaemonRunningIsNotAnError(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{supervisor: supervisorNone}
 	h.install(t)
+	stubSpawnExecutable(t, target)
 	// No confirmed health means no automatic start or restart.
 	rh := &restartHarness{}
 	rh.install(t)
-	update := fixtureUpdate(t, "/usr/local/bin/axis")
+	stubSpawnExecutable(t, target)
+	update := fixtureUpdate(t, target)
 	probeUpdateHealth = func(context.Context, string) (daemonIdentity, error) {
 		return daemonIdentity{}, fmt.Errorf("not responding")
 	}
@@ -720,17 +732,20 @@ func TestUpdateRestartExpectsInstalledReleaseVersion(t *testing.T) {
 // supervisor, a ready daemon on the updater's own version is the OLD daemon
 // after an update. It must be replaced, not reported "already fresh".
 func TestUpdateRestartsStandaloneDaemonThatMatchesTheUpdater(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	const installed = "99.0.0"
 	h := &updateRestartHarness{supervisor: supervisorNone}
 	h.install(t)
+	stubSpawnExecutable(t, target)
 	rh := &restartHarness{metas: []daemon.Metadata{
 		{Version: daemon.Version, Ready: true},
 		{Version: installed, Ready: true},
 	}, pid: 111}
 	rh.install(t)
+	stubSpawnExecutable(t, target)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, "/usr/local/bin/axis"), installed, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, target), installed, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	if strings.Contains(out.String(), "already fresh") {
@@ -777,7 +792,7 @@ func TestUpdateSkipsStandaloneRestartWhenThisBinaryWasNotReplaced(t *testing.T) 
 	stubSpawnExecutable(t, "/opt/old/axis")
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, "/usr/local/bin/axis"), installed, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "updated")), installed, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	if rh.terminates != 0 || rh.spawns != 0 {

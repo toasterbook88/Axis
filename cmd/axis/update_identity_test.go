@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	axisbuildinfo "github.com/toasterbook88/axis/internal/buildinfo"
+	"github.com/toasterbook88/axis/internal/daemon"
 )
 
 func TestUpdateRejectsUnselectedTargets(t *testing.T) {
@@ -61,7 +62,7 @@ func TestUpdateUnknownServicePath(t *testing.T) {
 	h := &updateRestartHarness{supervisor: supervisorSystemd}
 	h.install(t)
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/example.sock", fixtureUpdate(t, "/unrelated/axis"), current(), &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/example.sock", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "other")), current(), &out); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.calls()) != 0 || !strings.Contains(out.String(), "skipping") {
@@ -70,8 +71,10 @@ func TestUpdateUnknownServicePath(t *testing.T) {
 }
 
 func TestUpdateLostSupervisorRestriction(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{}
 	h.install(t)
+	stubSpawnExecutable(t, target)
 	calls := 0
 	detectSupervisor = func(context.Context, daemonServiceDependencies) (supervisorType, supervisedService, error) {
 		calls++
@@ -80,7 +83,7 @@ func TestUpdateLostSupervisorRestriction(t *testing.T) {
 		}
 		return supervisorSystemd, supervisedService{execPath: "/unreplaced/axis", addr: "/other.sock"}, nil
 	}
-	if err := restartAfterUpdate(context.Background(), "/original.sock", fixtureUpdate(t, "/usr/local/bin/axis"), current(), io.Discard); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/original.sock", fixtureUpdate(t, target), current(), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.calls()) != 0 || len(h.addrs()) != 0 {
@@ -144,7 +147,12 @@ func fixtureHealth(t *testing.T) {
 func fixtureUpdate(t *testing.T, path string) installedUpdate {
 	t.Helper()
 	fixtureHealth(t)
-	return installedUpdate{paths: []string{path}, tags: releaseTags{current(): fixtureRevision(current())}}
+	u := installedUpdate{files: make(map[string]os.FileInfo), tags: releaseTags{current(): fixtureRevision(current())}}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil || !u.record(canonical) {
+		t.Fatalf("record test replacement %q: %v", path, err)
+	}
+	return u
 }
 
 func fixtureCheck(t *testing.T) {
@@ -498,13 +506,14 @@ func TestUpdateHealthStaysAtService(t *testing.T) {
 }
 
 func TestUpdateUnderSudoChecksServiceDuringInspectionAndRestart(t *testing.T) {
-	for _, execPath := range []string{"", "relative", "/sample/axis"} {
+	target := writeOldBinary(t, t.TempDir(), "axis")
+	for _, execPath := range []string{"", "relative", target} {
 		t.Run("exec-"+filepath.Base(execPath), func(t *testing.T) {
 			home := t.TempDir()
 			writeManagedUnit(t, home, execPath+" daemon start --addr /custom.sock")
 			h := &sudoRestartHarness{goos: "linux", inv: sudoInvoker{name: "op", uid: 1000, home: home}}
 			h.install(t)
-			u := fixtureUpdate(t, "/sample/axis")
+			u := fixtureUpdate(t, target)
 			base := probeUpdateHealth
 			count := 0
 			probeUpdateHealth = func(ctx context.Context, addr string) (daemonIdentity, error) {
@@ -516,7 +525,7 @@ func TestUpdateUnderSudoChecksServiceDuringInspectionAndRestart(t *testing.T) {
 			}
 			var out bytes.Buffer
 			reportUpdateDaemon(t.Context(), &out, u.tags, fixtureBuild(current()))
-			if !strings.Contains(out.String(), "Daemon: v"+current()) || count != 1 {
+			if execPath != "" && (!strings.Contains(out.String(), "Daemon: v"+current()) || count != 1) {
 				t.Fatalf("inspection: %s", out.String())
 			}
 			if err := restartAfterUpdate(t.Context(), "/default.sock", u, current(), &out); err != nil {
@@ -616,5 +625,142 @@ func TestUpdateDisplayStampNeverAuthorizesWrite(t *testing.T) {
 	}
 	if strings.Contains(updateField("status\nextra"), "\n") {
 		t.Fatal("displayed raw terminal control")
+	}
+}
+
+func TestUpdateServiceAddressMatchesDaemonFlags(t *testing.T) {
+	for _, flags := range [][]string{{"--addr=/custom.sock"}, {"--addr", "/first.sock", "--addr", "/custom.sock"}} {
+		svc := serviceFromArgs(append([]string{"/opt/axis", "daemon", "start"}, flags...))
+		if svc.addr != "/custom.sock" {
+			t.Errorf("address for %q = %q", flags, svc.addr)
+		}
+	}
+	for _, flags := range [][]string{{"--addr"}, {"--addr="}, {"--bogus", "/example.sock"}} {
+		svc := serviceFromArgs(append([]string{"/opt/axis", "daemon", "start"}, flags...))
+		if svc.execPath != "" {
+			t.Errorf("malformed service accepted: %q", flags)
+		}
+	}
+}
+
+func TestUpdateMissingSupervisorEvidence(t *testing.T) {
+	dir := t.TempDir()
+	target := writeOldBinary(t, dir, "axis")
+	stubSpawnExecutable(t, target)
+	writeManagedUnit(t, dir, target+" daemon start --addr /service.sock")
+	rh := &restartHarness{metas: []daemon.Metadata{{Version: "0.1.0", Ready: true}, serving()}, pid: 111}
+	rh.install(t)
+	deps := daemonServiceDependencies{goos: "linux", homeDir: func() (string, error) { return dir, nil }, run: func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("manager unavailable")
+	}}
+	var out bytes.Buffer
+	err := restartSupervisedDaemon(t.Context(), deps, "/service.sock", fixtureUpdate(t, target), current(), &out)
+	if err != nil || rh.terminates != 0 || rh.spawns != 0 || !strings.Contains(out.String(), "skipping") {
+		t.Fatalf("err=%v terminated=%d spawned=%d output=%s", err, rh.terminates, rh.spawns, out.String())
+	}
+}
+
+func TestUpdateReplacedFileMovesDuringHealth(t *testing.T) {
+	for _, supervisor := range []supervisorType{supervisorSystemd, supervisorNone} {
+		for _, kind := range []string{"link", "other file"} {
+			t.Run(fmt.Sprintf("%d/%s", supervisor, kind), func(t *testing.T) {
+				dir := t.TempDir()
+				target := writeOldBinary(t, dir, "axis")
+				other := writeOldBinary(t, dir, "other")
+				h := &updateRestartHarness{supervisor: supervisor, service: supervisedService{execPath: target}, daemonVersion: "2.0.0"}
+				h.install(t)
+				stubSpawnExecutable(t, target)
+				rh := &restartHarness{metas: []daemon.Metadata{{Version: "1.0.0", Ready: true}, {Version: "2.0.0", Ready: true}}, pid: 111}
+				rh.install(t)
+				healthy := probeUpdateHealth
+				moved := false
+				probeUpdateHealth = func(ctx context.Context, addr string) (daemonIdentity, error) {
+					if !moved {
+						if err := os.Rename(target, target+".saved"); err != nil {
+							t.Fatal(err)
+						}
+						move := os.Rename
+						if kind == "link" {
+							move = os.Symlink
+						}
+						if err := move(other, target); err != nil {
+							t.Fatal(err)
+						}
+						moved = true
+					}
+					return healthy(ctx, addr)
+				}
+				out, _, err := runInstallRelease(t, []string{target}, "1.0.0", "2.0.0", false)
+				if err != nil || !moved || len(h.calls()) != 0 || rh.terminates != 0 || rh.spawns != 0 || !strings.Contains(out, "skipping") {
+					t.Fatalf("err=%v moved=%t calls=%v terminations=%d spawns=%d output=%s", err, moved, h.calls(), rh.terminates, rh.spawns, out)
+				}
+			})
+		}
+	}
+}
+
+func TestUpdateBadReleaseStillReportsLocalEvidence(t *testing.T) {
+	fixtureCheck(t)
+	before := updateGetFunc
+	t.Cleanup(func() { updateGetFunc = before })
+	updateGetFunc = func(string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"vbroken"}`))}, nil
+	}
+	cmd := updateCmd()
+	other := filepath.Join(t.TempDir(), "other")
+	var out bytes.Buffer
+	cmd.SetArgs([]string{"--check", "--path", other})
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(out.String(), fixtureRevision(current())) || !strings.Contains(out.String(), "Daemon:") || !strings.Contains(out.String(), other) {
+		t.Errorf("local evidence missing: %v %s", err, out.String())
+	}
+}
+
+func fixtureLoadedService(t *testing.T, goos, home string) []byte {
+	t.Helper()
+	path, err := daemonServicePath(goos, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return []byte("LoadState=not-found\nActiveState=inactive\n")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goos == "darwin" {
+		args := launchdProgramArguments(string(b))
+		return fmt.Appendf(nil, "program = %s\narguments = {\n%s\n}\n", args[0], strings.Join(args, "\n"))
+	}
+	args := systemdExecStartArgs(string(b))
+	return fmt.Appendf(nil, "LoadState=loaded\nActiveState=active\nNeedDaemonReload=no\nFragmentPath=%s\nDropInPaths=\nExecStart={ path=%s ; argv[]=%s ; ignore_errors=no ; }\n", path, args[0], strings.Join(args, " "))
+}
+
+func TestUpdateRequiresLoadedCommand(t *testing.T) {
+	home := t.TempDir()
+	exe := writeOldBinary(t, home, "axis")
+	writeManagedUnit(t, home, exe+" daemon start --addr=/custom.sock")
+	status := string(fixtureLoadedService(t, "linux", home))
+	for _, sub := range [][2]string{{"NeedDaemonReload=no", "NeedDaemonReload=yes"}, {"DropInPaths=", "DropInPaths=/override.conf"}, {"FragmentPath=", "FragmentPath=/wrong"}, {"/custom.sock", "/wrong.sock"}, {"ActiveState=active", "ActiveState=inactive"}} {
+		deps := daemonServiceDependencies{goos: "linux", homeDir: func() (string, error) { return home, nil }, run: func(context.Context, string, ...string) ([]byte, error) {
+			return []byte(strings.ReplaceAll(status, sub[0], sub[1])), nil
+		}}
+		u := fixtureUpdate(t, exe)
+		probeUpdateHealth = func(context.Context, string) (daemonIdentity, error) {
+			t.Fatal("used health for a different service")
+			return daemonIdentity{}, nil
+		}
+		var out bytes.Buffer
+		if err := restartSupervisedDaemon(t.Context(), deps, "/default.sock", u, current(), &out); err != nil || !strings.Contains(out.String(), "skipping") {
+			t.Fatalf("could not prove loaded command for %v: %s %v", sub, out.String(), err)
+		}
+	}
+	args := []string{exe, "daemon", "start", "--addr", "/custom.sock"}
+	text := "program = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
+	if !matchesLoadedAgent(text, args) || matchesLoadedAgent(strings.Replace(text, "custom", "different", 1), args) || matchesLoadedAgent(text+text, args) || matchesLoadedAgent("", args) {
+		t.Fatal("loaded agent identity mismatch")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -188,6 +189,7 @@ func reportUpdateDaemon(ctx context.Context, out io.Writer, tags releaseTags, pr
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	deps := restartServiceDeps()
+	deps.verifyLoaded = true
 	addr := api.DefaultAddr()
 	inv, sudo, err := lookupSudoInvoker()
 	if err != nil {
@@ -238,8 +240,40 @@ func (b updateBuild) differs(rev string) bool {
 // Only successful replacements participate in the restart decision.
 // Manual daemon restarts use the zero value and retain their own behavior.
 type installedUpdate struct {
-	paths []string
+	files map[string]os.FileInfo
 	tags  releaseTags
+}
+
+// Store a regular file at its physical path just after the successful
+// replacement. Re-resolving two equal strings later is not identity proof.
+func (u installedUpdate) record(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !filepath.IsAbs(resolved) || resolved != path {
+		return false
+	}
+	file, err := os.Lstat(resolved)
+	if err != nil || !file.Mode().IsRegular() {
+		return false
+	}
+	u.files[resolved] = file
+	return true
+}
+
+func sameInstallation(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() &&
+		a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func (u installedUpdate) replaced(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	file, err := os.Lstat(resolved)
+	return err == nil && sameInstallation(file, u.files[resolved])
 }
 
 func (u installedUpdate) allowRestart(ctx context.Context, addr string, out io.Writer) bool {

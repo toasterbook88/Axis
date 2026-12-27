@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +51,9 @@ var detectSupervisor = func(ctx context.Context, deps daemonServiceDependencies)
 		return supervisorNone, supervisedService{}, err
 	}
 
+	if deps.verifyLoaded {
+		return inspectUpdateService(ctx, deps, path)
+	}
 	switch deps.goos {
 	case "linux":
 		// Check that the unit file exists and is AXIS-managed.
@@ -90,15 +92,23 @@ var detectSupervisor = func(ctx context.Context, deps daemonServiceDependencies)
 // serviceFromArgs reads the binary and the --addr value from a service's
 // argv as written by renderDaemonService.
 func serviceFromArgs(args []string) supervisedService {
-	var svc supervisedService
-	if len(args) > 0 {
-		svc.execPath = args[0]
+	if len(args) < 3 || args[1] != "daemon" || args[2] != "start" {
+		return supervisedService{}
 	}
-	for i := 1; i+1 < len(args); i++ {
-		if args[i] == "--addr" {
-			svc.addr = args[i+1]
-			break
+	cmd := daemonStartCmd()
+	if err := cmd.ParseFlags(args[3:]); err != nil || cmd.Flags().NArg() != 0 {
+		return supervisedService{}
+	}
+	svc := supervisedService{execPath: args[0]}
+	if cmd.Flags().Changed("addr") {
+		addr, err := cmd.Flags().GetString("addr")
+		if err != nil || strings.TrimSpace(addr) == "" {
+			return supervisedService{}
 		}
+		if _, err := daemonListenAddr(addr); err != nil {
+			return supervisedService{}
+		}
+		svc.addr = addr
 	}
 	return svc
 }
@@ -201,7 +211,7 @@ func restartViaSupervisor(ctx context.Context, deps daemonServiceDependencies, s
 // It detects the active supervisor and restarts through it. If no supervisor
 // is active, it falls back to the standalone restart path.
 //
-// update.paths are the paths just updated (for update); if non-empty, the
+// update.files records the successful replacements. On update the
 // service ExecStart must be among them or the restart is skipped with a
 // warning. This prevents restarting a daemon that would bring back an old
 // binary.
@@ -209,32 +219,31 @@ func restartViaSupervisor(ctx context.Context, deps daemonServiceDependencies, s
 // wantVersion is the version the restarted daemon must report: the installed
 // release after an update, or this binary's own version for a plain restart.
 func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies, addr string, update installedUpdate, wantVersion string, out io.Writer) error {
+	deps.verifyLoaded = update.files != nil
 	sup, svc, err := detectSupervisor(ctx, deps)
 	if err != nil {
+		if deps.verifyLoaded {
+			fmt.Fprintln(out, "Cannot verify the active service, skipping automatic restart.")
+			return nil
+		}
 		return err
 	}
 	if sup == supervisorNone {
-		// The standalone path respawns this binary. After an update that
-		// did not replace it (--path, or --all with this install skipped),
-		// the respawned daemon would still be the old version: skip the
-		// restart rather than kill a working daemon and time out.
-		if len(update.paths) > 0 {
+		if update.files != nil {
 			exe, exeErr := restartSpawnExecutable()
-			if exeErr != nil || !pathAmong(exe, update.paths) {
+			if exeErr != nil || !update.replaced(exe) {
 				fmt.Fprintf(out, "Warning: this binary (%s) was not updated; skipping standalone daemon restart. Restart the daemon from an updated install.\n", orDefault(exe, "unknown path"))
 				return nil
 			}
 			if !update.allowRestart(ctx, addr, out) {
 				return nil
 			}
-			// Do not shed update restrictions on a transition to a
-			// supervised service between detection and the health check.
-			if again, _, err := detectSupervisor(ctx, deps); err != nil || again != supervisorNone {
-				fmt.Fprintln(out, "Service changed, skipping standalone daemon restart.")
+			if again, _, err := detectSupervisor(ctx, deps); err != nil || again != supervisorNone || !update.replaced(exe) {
+				fmt.Fprintln(out, "Service or executable changed, skipping standalone daemon restart.")
 				return nil
 			}
 		}
-		return restartStandaloneDaemon(ctx, addr, wantVersion, out)
+		return restartStandaloneDaemon(ctx, addr, wantVersion, out, update, deps)
 	}
 	return restartThroughSupervisor(ctx, deps, sup, svc, addr, update, wantVersion, pollDaemonVersion, out)
 }
@@ -244,8 +253,8 @@ func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies
 func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, addr string, update installedUpdate, wantVersion string, poll func(context.Context, string, string, io.Writer) error, out io.Writer) error {
 	// Probe and poll the actual service address, including under sudo.
 	addr = orDefault(svc.addr, addr)
-	if len(update.paths) > 0 {
-		if !filepath.IsAbs(svc.execPath) || !pathAmong(svc.execPath, update.paths) {
+	if update.files != nil {
+		if !update.replaced(svc.execPath) {
 			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", orDefault(svc.execPath, "unknown"))
 			return nil
 		}
@@ -253,7 +262,7 @@ func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencie
 			return nil
 		}
 		again, current, err := detectSupervisor(ctx, deps)
-		if err != nil || again != sup || current != svc || !pathAmong(current.execPath, update.paths) {
+		if err != nil || again != sup || current != svc || !update.replaced(current.execPath) {
 			fmt.Fprintln(out, "Service changed, skipping automatic restart.")
 			return nil
 		}
@@ -350,14 +359,4 @@ func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error
 		return daemonIdentity{}, err
 	}
 	return id, nil
-}
-
-// pathAmong reports whether path names the same file as any of paths.
-func pathAmong(path string, paths []string) bool {
-	for _, p := range paths {
-		if sameFile(p, path) {
-			return true
-		}
-	}
-	return false
 }
