@@ -557,3 +557,41 @@ Verdict: revise
    checking the effective profile after applying the flags.
 
 Note: Replayed both engine overrides and prefixed JSON dispatch. Repository truth requires a separate connected gate.
+
+Kind: spec
+Reviewer: fresh-context subagent (expanded input contract)
+Model: OpenAI
+Base: f9891775e
+Head: b9928513f
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. The collector records only a short model label. Fixed in
+   5120b1b35 by defining qualified archive aliases from the retained path.
+2. Major. Tied names could select different paths by observation order.
+   Fixed in 5120b1b35 by requiring a path or spec for distinct native files.
+3. Minor. A terminal directory suffix could change the file argument.
+   Fixed in 5120b1b35 by requiring rejection before path normalization.
+4. Minor. Reading a saved profile could block on a pipe. Fixed in
+   5120b1b35 by applying the regular file rule to saved profiles.
+5. Minor. Unrelated archive fields could prevent inventory lookup.
+   Fixed in 5120b1b35 by defining which documents declare a model spec.
+
+Note: Reproduced all five gaps with temporary files including a real collector fixture and a pipe.
+
+Kind: spec
+Reviewer: fresh-context subagent (inventory resolution contract)
+Model: OpenAI
+Base: f9891775e
+Head: 5120b1b35
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. A spec could favor an incompatible target. Fixed in 0d91568f8
+   by specifying format exclusions and refusing ambiguous byte sizes.
+2. Major. Untagged resident names could miss the default tag. Fixed in
+   0d91568f8 by including Ollama residents in implicit latest matching.
+3. Minor. Missing malformed and partial document tests. Fixed in
+   0d91568f8 by adding truncated documents and partial archive evidence.
+
+Note: Replayed all three cases. The size probe assumed RAM equals disk bytes, so the design requires abstaining where two files remain possible.
