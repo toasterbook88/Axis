@@ -254,3 +254,56 @@ Verdict: revise
    including a check of an explicit path outside discovery.
 
 Note: All four probes passed on replay. Manager output and restart behavior were simulated.
+
+Kind: spec
+Reviewer: fresh-context subagent (listener checks)
+Model: OpenAI
+Base: f9891775e
+Head: 9e8d757d8
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. The manager can name one process while another responds.
+   Fixed in 59dedf0ed by requiring a unique matching listener before
+   and after health, including for supervised daemons.
+2. Major. Missing standalone and grace-period tests. Fixed in
+   59dedf0ed with positive and negative identity requirements.
+3. Major. A replacement could change during termination. Fixed in
+   59dedf0ed by requiring a final check and a verified spawn path.
+
+Note: Replayed all four simulated process and replacement scenarios.
+
+Kind: spec
+Reviewer: fresh-context subagent (termination and result identity)
+Model: OpenAI
+Base: f9891775e
+Head: 59dedf0ed
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A delayed second signal could target a reused PID. Fixed
+   in b12f4c105 by allowing only one termination signal during updates.
+2. Major. Polling only the version could accept a dirty daemon. Fixed
+   in b12f4c105 by requiring the clean revision and new listener.
+3. Major. Two revisions can share an abbreviation. Fixed in b12f4c105
+   with a full health revision and explicit ambiguity checks.
+4. Major. Updating an older file could downgrade a newer running daemon.
+   Fixed in b12f4c105 by including the running daemon in version checks.
+
+Note: Reproduced all four failures using stubs, including the signal simulation of the earlier helper.
+
+Kind: spec
+Reviewer: fresh-context subagent (ownership and readiness predicate)
+Model: OpenAI
+Base: f9891775e
+Head: b12f4c105
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. An unrelated unit can own a clean listener. Fixed in
+   bb614f4f1 by requiring affirmative standalone ownership evidence.
+2. Major. A ready cache can still need a mesh restart. Fixed in
+   bb614f4f1 with a shared readiness predicate and affirmative health
+   flag, including when authenticated metadata is unavailable under sudo.
+
+Note: Reproduced both gaps with simulated ownership and health payloads.
