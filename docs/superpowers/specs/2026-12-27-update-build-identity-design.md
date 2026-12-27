@@ -38,12 +38,16 @@ An unsupported positional argument can also fall through to a normal update.
   invoking user under sudo. Show unobserved health separately. Add an
   optional `build_clean` boolean to the existing health payload. Emit true
   only for a full Git revision with an explicit unmodified setting and a
-  matching display commit. Never expose a process path or PID in health.
+  matching display commit. In that case use the full source revision in
+  the existing health commit field. Keep the display commit on older or
+  unverified builds. Never expose a process path or PID in health.
   A display commit alone cannot establish cleanliness. The standard local
   build can stamp a clean-looking abbreviation without VCS evidence.
 - Automatic restart requires affirmative cleanliness and a daemon commit
-  matching its version's tag. Support release abbreviations for comparison
-  only. With missing cleanliness evidence (including older daemons), no
+  matching its version's tag in full. Support release abbreviations in
+  metadata and for display comparisons only. Reject a prefix shared by
+  distinct observed revisions. Never restart a newer daemon onto an
+  older installed release, including prereleases. With missing cleanliness evidence (including older daemons), no
   response, or a mismatch, explain and skip automatic restart. This alone
   does not block replacing a separately verified file. Require a known
   absolute service executable resolving to a successfully replaced path
@@ -67,10 +71,18 @@ An unsupported positional argument can also fall through to a normal update.
   or disappears. Verify the daemon's recorded executable is a replaced
   path and its process identity stays stable. Retain each replaced
   file's physical path and identity and check again after the health
-  call. After standalone termination, recheck supervisor absence,
+  call. Send at most one termination signal for a standalone update.
+  Do not escalate to a second signal or spawn on timeout. The manual
+  command retains its own policy. After termination, recheck supervisor absence,
   listener absence and the original replacement immediately before
   spawning from that verified path. If the evidence changed, report
   that the old daemon stopped and manual recovery may be needed.
+  After any update restart, require a new process matching the supervisor
+  or spawned PID and a single matching listener at the same address.
+  Check the installed file, version, full revision and affirmative clean
+  health before reporting success. Preserve readiness checks and report
+  failure for unresolved or conflicting observations, including under
+  sudo. Do not try another restart.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
@@ -90,7 +102,9 @@ No migration, release, service configuration, fleet operations, rollback,
 new dependency or force switch. This guard protects local changes through
 source identity. It does not attest reproducibility, detect forged build
 metadata, guarantee features across two official releases, or make multiple
-renames transactional against concurrent writers. Existing binaries need
+renames transactional against concurrent writers. Process checks
+narrow races but do not promise atomicity against concurrent changes
+between the final observation and a manager, signal or spawn call. Existing binaries need
 to acquire this code before it protects their own updater.
 
 ## Research
@@ -139,7 +153,11 @@ For a standalone daemon, test matching health, authenticated metadata,
 process identity and executable. Assert no signals or spawns when
 those observations change, conflict or disappear during a grace window.
 Swap a file during simulated termination and verify that no process is
-spawned. Include the stable replacement and normal readiness paths.
+spawned. Simulate PID reuse on timeout and count every signal. Include
+the stable replacement and normal readiness paths. Test a shared commit
+prefix, a newer running prerelease and an older installed release.
+Reject same-version dirty or missing post-restart identity and a wrong
+responding process on the standalone and supervised paths, including sudo.
 Exercise the CLI and existing digest, supervisor, doctor and installer gates.
 Use isolated test homes and no live services for mutation tests.
 
