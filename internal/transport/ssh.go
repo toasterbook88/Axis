@@ -274,10 +274,10 @@ func (e *SSHExecutor) Connect(ctx context.Context) error {
 				return nil, nil, nil, 0, ctxErr
 			}
 			if handshakeDeadlineExceeded(ctx, err) || errors.Is(err, os.ErrDeadlineExceeded) {
-				return nil, nil, nil, 0, context.DeadlineExceeded
+				return nil, nil, nil, 0, fmt.Errorf("ssh handshake %s: %w", dialAddr, context.DeadlineExceeded)
 			}
-			if hint := handshakeRemediation(err, hkName, hkPort); hint != "" {
-				return nil, nil, nil, 0, fmt.Errorf("ssh handshake %s: %w; remediation: %s", dialAddr, err, hint)
+			if cause, hint := classifyHandshakeError(err, hkName, hkPort); cause != "" {
+				return nil, nil, nil, 0, fmt.Errorf("%s (%s): %w; remediation: %s", cause, dialAddr, err, hint)
 			}
 			return nil, nil, nil, 0, fmt.Errorf("ssh dial %s: %w", dialAddr, err)
 		}
@@ -331,7 +331,8 @@ func (e *SSHExecutor) Connect(ctx context.Context) error {
 	if sshConn == nil {
 		candidates := []string{e.Host}
 		candidates = append(candidates, e.DialFallbacks...)
-		var lastErr, lastDialErr, refusal error
+		var dialErrs []error
+		var refusal error
 		for i, hostCand := range candidates {
 			hostCand = strings.TrimSpace(hostCand)
 			if hostCand == "" {
@@ -348,7 +349,6 @@ func (e *SSHExecutor) Connect(ctx context.Context) error {
 				if refusal == nil {
 					refusal = err
 				}
-				lastErr = err
 				continue
 			}
 			dialHost := resolvedDialHost(candResolved, hostCand)
@@ -361,22 +361,23 @@ func (e *SSHExecutor) Connect(ctx context.Context) error {
 				e.mu.Lock()
 				e.Host = hostCand
 				e.mu.Unlock()
-				lastErr = nil
+				dialErrs = nil
 				break
 			}
-			lastErr = err
-			lastDialErr = err
+			dialErrs = append(dialErrs, err)
 			sshConn = nil
 		}
 		if sshConn == nil {
-			if refusal != nil && lastDialErr != nil {
-				return fmt.Errorf("%w; %w", lastDialErr, refusal)
-			}
+			allErrs := make([]error, 0, len(dialErrs)+1)
+			allErrs = append(allErrs, dialErrs...)
 			if refusal != nil {
-				return refusal
+				allErrs = append(allErrs, refusal)
 			}
-			if lastErr != nil {
-				return lastErr
+			if len(allErrs) == 1 {
+				return allErrs[0]
+			}
+			if len(allErrs) > 1 {
+				return multiDialError{errs: allErrs}
 			}
 			return fmt.Errorf("ssh dial: no dial targets")
 		}
@@ -760,22 +761,49 @@ func handshakeDeadlineExceeded(ctx context.Context, err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-func handshakeRemediation(err error, host string, port int) string {
+type multiDialError struct {
+	errs []error
+}
+
+func (m multiDialError) Error() string {
+	parts := make([]string, 0, len(m.errs))
+	for _, err := range m.errs {
+		if err != nil {
+			parts = append(parts, err.Error())
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (m multiDialError) Unwrap() []error {
+	return m.errs
+}
+
+func classifyHandshakeError(err error, host string, port int) (string, string) {
 	if err == nil || host == "" || port <= 0 {
-		return ""
+		return "", ""
 	}
 
 	var keyErr *knownhosts.KeyError
-	isMismatch := errors.As(err, &keyErr) && len(keyErr.Want) > 0
-	if !isMismatch {
-		isMismatch = strings.Contains(strings.ToLower(err.Error()), "knownhosts: key mismatch")
+	if errors.As(err, &keyErr) {
+		if len(keyErr.Want) > 0 {
+			return "host key mismatch", fmt.Sprintf("known_hosts key mismatch for [%s]:%d; verify host identity and refresh the known_hosts entry (for example: ssh-keygen -R '[%s]:%d')", host, port, host, port)
+		}
+		return "unknown host key", fmt.Sprintf("add the verified host key for [%s]:%d to known_hosts (for example: ssh-keyscan -p %d %s >> ~/.ssh/known_hosts)", host, port, port, host)
 	}
 
-	if isMismatch {
-		return fmt.Sprintf("known_hosts key mismatch for [%s]:%d; verify host identity and refresh the known_hosts entry (for example: ssh-keygen -R '[%s]:%d')", host, port, host, port)
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "knownhosts: key mismatch") {
+		return "host key mismatch", fmt.Sprintf("known_hosts key mismatch for [%s]:%d; verify host identity and refresh the known_hosts entry (for example: ssh-keygen -R '[%s]:%d')", host, port, host, port)
+	}
+	if strings.Contains(lower, "knownhosts: key is unknown") {
+		return "unknown host key", fmt.Sprintf("add the verified host key for [%s]:%d to known_hosts (for example: ssh-keyscan -p %d %s >> ~/.ssh/known_hosts)", host, port, port, host)
+	}
+	if strings.Contains(lower, "unable to authenticate") {
+		return "auth rejected", fmt.Sprintf("verify ssh_user and install this host's public key in authorized_keys on %s", host)
 	}
 
-	return ""
+	return "", ""
 }
 
 func (e *SSHExecutor) sshConfig(resolved resolvedSSHConfig, hostKeyAddr string) (*sshConfigLease, error) {
