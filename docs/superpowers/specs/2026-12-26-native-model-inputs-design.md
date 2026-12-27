@@ -913,3 +913,36 @@ Verdict: revise
    by requiring literal merge keys in declared mappings.
 
 Note: Replayed the fake launch with implicit and explicit merge tags. Neither produces a runnable profile. A literal merge retains its engine restrictions.
+
+Kind: diff
+Reviewer: fresh-context subagent (inventory decoding review)
+Model: OpenAI
+Base: f9891775e
+Head: 4b3aad756
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A printable ar prefix could hide a valid YAML engine
+   restriction. Fixed in 98d5d697d by deferring printable headers to
+   document decoding and checking the member fields.
+2. Major. Duplicate or case-equivalent inventory keys could overwrite
+   the source, format or path. Fixed in 98d5d697d by rejecting repeated
+   inventory identity fields before binding.
+
+Note: Reproduced the fake dispatch and inventory collisions, including escaped keys and reversed input order. Unrelated extensions remain accepted.
+
+Kind: diff
+Reviewer: fresh-context subagent (archive precedence review)
+Model: OpenAI
+Base: f9891775e
+Head: 4b3aad756
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Both printable archive tags could conceal a declared
+   document. Fixed in 98d5d697d with text precedence as above.
+2. Minor. A long cpio member name could extend beyond the peek and
+   interfere with lookup. Fixed in 98d5d697d by checking just the
+   declared terminator, without allocating from the header.
+
+Note: Replayed both tags with a fake launcher and real short and long newc, crc and odc fixtures with exact native inventory.
