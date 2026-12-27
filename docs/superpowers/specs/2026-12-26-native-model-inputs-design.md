@@ -882,3 +882,34 @@ Verdict: revise
    requiring escapes for these characters in YAML flow mappings.
 
 Note: Replayed both planning and fake dispatch. JSON preserves the requested name, ambiguous wrapped inputs refuse, and the YAML emitter's own output round trips.
+
+Kind: diff
+Reviewer: fresh-context subagent (archive name review)
+Model: OpenAI
+Base: f9891775e
+Head: 3754da94c
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. An untagged model outside the library namespace could
+   become an estimated GGUF candidate despite its archived manifest.
+   Fixed in b718745b5 by matching the qualified name and implicit tag
+   without changing the catalog label.
+2. Minor. Member names in ar and cpio archives could interfere with
+   inventory lookup. Fixed in b718745b5 with bounded header checks.
+
+Note: Replayed collector, planning and real archive fixtures. Added exact native path and printable document controls.
+
+Kind: diff
+Reviewer: fresh-context subagent (merge-key review)
+Model: OpenAI
+Base: f9891775e
+Head: 3754da94c
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. An alias for a YAML merge key could be followed during
+   classification but ignored by typed decoding. Fixed in b718745b5
+   by requiring literal merge keys in declared mappings.
+
+Note: Replayed the fake launch with implicit and explicit merge tags. Neither produces a runnable profile. A literal merge retains its engine restrictions.
