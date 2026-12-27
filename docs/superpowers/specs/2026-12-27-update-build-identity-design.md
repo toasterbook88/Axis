@@ -132,3 +132,18 @@ Questions:
   Verified: 52f95d7a4 specifies that only automatic restart is suppressed.
 
 Note: Reproduced the input, build stamp and supervisor cases with isolated probes.
+
+Kind: spec
+Reviewer: fresh-context subagent (second design review)
+Model: OpenAI
+Base: f9891775e
+Head: 4451595b2
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. Re-detecting a supervisor could shed the update restrictions.
+   Fixed in 7bad8f145 with a transition case and checks on the actual service.
+2. Major. A parent symlink could hide package ownership. Fixed in 7bad8f145
+   by requiring full-path resolution and a directory-alias test.
+
+Note: Both isolated probes failed at the reviewed head, confirming the gaps.
