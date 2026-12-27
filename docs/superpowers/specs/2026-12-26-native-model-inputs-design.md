@@ -13,6 +13,9 @@ change to single-node file planning and the llama-server start path.
 
 1. Preserve the format, engine and corresponding ID for Ollama residents,
    including exact names with a namespace, after exact file lookup.
+   Prefer a resident Ollama name to a disk name or basename. Refuse
+   ambiguous resident names. Enforce any explicit engine list before
+   ranking or constructing a native profile.
    Recognize Ollama format, manifest source, Ollama model-name profiles and
    paths in the canonical `.ollama/models/manifests` directory. An unrelated
    directory named `manifests` alone is insufficient evidence. A native
@@ -40,7 +43,8 @@ change to single-node file planning and the llama-server start path.
    GGUF magic bytes on the exact quoted argument. This covers JSON under an
    arbitrary alias or a symlink. Confirm that the server and `nohup` are
    executable before backgrounding. For a failed start, skip readiness
-   probing. Distinguish a failed start from a failed probe after dispatch
+   probing. Give distinct reasons for invalid weights and missing
+   executables. Distinguish a failed start from a failed probe after dispatch
    in both the returned error and the structured receipt. Dispatch alone
    cannot establish that the process started or is ready.
 
@@ -245,5 +249,4 @@ Verdict: revise
 2. Minor. Snapshot order selected the runtime for ambiguous resident
    names. Fixed in bf7ee51a2 by requiring an explicit input in either order.
 
-Note: Reproduced the saved-profile dispatch using a fake runner and the
-order-dependent results. The new regression tests passed after the fix.
+Note: A fake runner confirmed dispatch. Both regression tests now pass.
