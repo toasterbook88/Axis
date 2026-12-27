@@ -50,6 +50,10 @@ An unsupported positional argument can also fall through to a normal update.
   the executable path from a matching commit. Check the actual service
   being restarted. A change of supervisor or address during restart must
   never drop the replacement set or reuse health from another address.
+  Match the loaded service command to the managed file. Decline
+  indeterminate manager replies, changed units, drop-ins and ambiguous
+  arguments. Retain each replaced file's physical path and file identity
+  and check again after the health call.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
@@ -84,6 +88,13 @@ and [updater transport](../../../cmd/axis/update.go).
 One bounded page avoids a request per path and disclosing local versions.
 This is a safety change. Tests count requests and side effects, with no
 throughput claim.
+
+The [systemd unit interface](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html)
+reports the active fragment, drop-ins and pending reload state. Compare
+the loaded command with the installed arguments. The
+[launchctl manual](https://keith.github.io/xcode-man-pages/launchctl.1.html)
+does not guarantee the format of diagnostic output. Require a recognized
+program and argument vector and skip automatic restart otherwise.
 
 ## Alternatives
 
@@ -147,3 +158,46 @@ Verdict: approve-with-changes
    by requiring full-path resolution and a directory-alias test.
 
 Note: Both isolated probes failed at the reviewed head, confirming the gaps.
+
+Kind: diff
+Reviewer: fresh-context subagent (first service review)
+Model: OpenAI
+Base: f9891775e
+Head: 9dfd7c512
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Alternate address flag syntax checked another daemon. Fixed in
+   e205af43e by parsing flags with the daemon command.
+2. Major. A failed service lookup led to standalone termination. Fixed
+   in e205af43e by requiring evidence of the loaded service or absence.
+3. Major. A path redirected after replacement could still authorize
+   restart. Fixed in e205af43e with a final physical file identity check.
+4. Minor. A malformed release suppressed local inspection. Fixed in
+   e205af43e by validating the latest tag at the metadata boundary.
+
+Questions:
+- Can the loaded service differ from the file on disk?
+  Verified: the manager reports separate loaded state. The mismatched
+  argument, drop-in and pending reload fixtures in e205af43e all skip.
+
+Note: Independently reproduced each probe and reran all four with temporary files and stubbed services.
+
+Kind: diff
+Reviewer: fresh-context subagent (second service review)
+Model: OpenAI
+Base: f9891775e
+Head: 9dfd7c512
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Supervisor failure could cause a standalone restart. Fixed in
+   e205af43e with an explicit unknown state for update checks.
+2. Major. A custom address could be ignored. Fixed in e205af43e with
+   equals syntax and repeated flag tests.
+3. Major. A new symlink could redirect the service. Fixed in e205af43e
+   by retaining the regular file identity and rechecking it after health.
+4. Minor. Invalid latest tags hid local evidence. Fixed in e205af43e
+   including a check of an explicit path outside discovery.
+
+Note: All four probes passed on replay. Manager output and restart behavior were simulated.
