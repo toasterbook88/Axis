@@ -632,7 +632,8 @@ func TestUpdateDisplayStampNeverAuthorizesWrite(t *testing.T) {
 }
 
 func TestUpdateServiceAddressMatchesDaemonFlags(t *testing.T) {
-	for _, flags := range [][]string{{"--addr=/custom.sock"}, {"--addr", "/first.sock", "--addr", "/custom.sock"}} {
+	for _, flags := range [][]string{{"--addr=/custom.sock"}, {"--addr", "/first.sock", "--addr", "/custom.sock"},
+		{"--addr", "/custom.sock", "--cache-addr", "/cache.sock"}} {
 		svc := serviceFromArgs(append([]string{"/opt/axis", "daemon", "start"}, flags...))
 		if svc.addr != "/custom.sock" {
 			t.Errorf("address for %q = %q", flags, svc.addr)
@@ -670,7 +671,7 @@ func TestUpdateReplacedFileMovesDuringHealth(t *testing.T) {
 				dir := t.TempDir()
 				target := writeOldBinary(t, dir, "axis")
 				other := writeOldBinary(t, dir, "other")
-				h := &updateRestartHarness{supervisor: supervisor, service: supervisedService{execPath: target}, daemonVersion: "2.0.0"}
+				h := &updateRestartHarness{supervisor: supervisor, service: supervisedService{execPath: target, addr: "/service.sock"}, daemonVersion: "2.0.0"}
 				h.install(t)
 				stubSpawnExecutable(t, target)
 				rh := &restartHarness{metas: []daemon.Metadata{{Version: "1.0.0", Ready: true}, {Version: "2.0.0", Ready: true}}, pid: 111}
@@ -729,14 +730,14 @@ func fixtureLoadedService(t *testing.T, goos, home string) []byte {
 	}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return []byte("LoadState=not-found\nActiveState=inactive\n")
+		return []byte("LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\nDropInPaths=\nExecStart=\nFragmentPath=\n")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	if goos == "darwin" {
 		args := launchdProgramArguments(string(b))
-		return fmt.Appendf(nil, "program = %s\narguments = {\n%s\n}\n", args[0], strings.Join(args, "\n"))
+		return fmt.Appendf(nil, "state = running\npath = %s\nprogram = %s\narguments = {\n%s\n}\n", path, args[0], strings.Join(args, "\n"))
 	}
 	args := systemdExecStartArgs(string(b))
 	return fmt.Appendf(nil, "LoadState=loaded\nActiveState=active\nNeedDaemonReload=no\nFragmentPath=%s\nDropInPaths=\nExecStart={ path=%s ; argv[]=%s ; ignore_errors=no ; }\n", path, args[0], strings.Join(args, " "))
@@ -762,8 +763,9 @@ func TestUpdateRequiresLoadedCommand(t *testing.T) {
 		}
 	}
 	args := []string{exe, "daemon", "start", "--addr", "/custom.sock"}
-	text := "program = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
-	if !matchesLoadedAgent(text, args) || matchesLoadedAgent(strings.Replace(text, "custom", "different", 1), args) || matchesLoadedAgent(text+text, args) || matchesLoadedAgent("", args) {
+	path := "/example.plist"
+	text := "state = running\npath = " + path + "\nprogram = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
+	if !matchesLoadedAgent(text, path, args) || matchesLoadedAgent(strings.Replace(text, "custom", "different", 1), path, args) || matchesLoadedAgent(text+text, path, args) || matchesLoadedAgent("", path, args) {
 		t.Fatal("loaded agent identity mismatch")
 	}
 }

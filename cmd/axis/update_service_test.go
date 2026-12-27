@@ -1,0 +1,149 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestUpdateServiceMustStayLoaded(t *testing.T) {
+	for _, change := range []string{"flags", "file", "environment"} {
+		t.Run(change, func(t *testing.T) {
+			home := t.TempDir()
+			exe := writeOldBinary(t, home, "axis")
+			original := exe + " daemon start --addr /custom.sock --refresh 1m"
+			writeManagedUnit(t, home, original)
+			path, _ := daemonServicePath("linux", home)
+			h := &sudoRestartHarness{goos: "linux", inv: sudoInvoker{name: "op", uid: 1000, home: home}}
+			h.install(t)
+			u := fixtureUpdate(t, exe)
+			before := probeUpdateHealth
+			called := false
+			probeUpdateHealth = func(ctx context.Context, addr string) (daemonIdentity, error) {
+				if !called {
+					called = true
+					switch change {
+					case "flags":
+						writeManagedUnit(t, home, exe+" daemon start --addr /custom.sock --refresh 2m --pprof")
+					case "file":
+						if err := os.Rename(path, path+".prior"); err != nil {
+							t.Fatal(err)
+						}
+						writeManagedUnit(t, home, original)
+					case "environment":
+						writeManagedUnit(t, home, original+"\nEnvironment=EXAMPLE=updated")
+					}
+				}
+				return before(ctx, addr)
+			}
+			var out bytes.Buffer
+			err := restartAfterUpdate(t.Context(), "/default.sock", u, current(), &out)
+			if err != nil || !called || strings.Contains(strings.Join(h.calls, "\n"), " restart ") || !strings.Contains(out.String(), "skipping") {
+				t.Fatalf("changed unit: %v %v %s", err, h.calls, out.String())
+			}
+		})
+	}
+}
+
+func TestUpdateServiceNeedsLiteralAddress(t *testing.T) {
+	for _, flags := range []string{"", "\nEnvironment=AXIS_HOME=/example", " --addr=unix:///example.sock", " --addr=http://127.0.0.1:8080", " --addr=./example.sock"} {
+		home := t.TempDir()
+		exe := writeOldBinary(t, home, "axis")
+		writeManagedUnit(t, home, exe+" daemon start"+flags)
+		h := &sudoRestartHarness{goos: "linux", inv: sudoInvoker{name: "op", uid: 1000, home: home}}
+		h.install(t)
+		u := fixtureUpdate(t, exe)
+		probeUpdateHealth = func(context.Context, string) (daemonIdentity, error) {
+			t.Errorf("probed uncertain service address: %q", flags)
+			return daemonIdentity{}, errors.New("unexpected probe")
+		}
+		reportUpdateDaemon(t.Context(), io.Discard, u.tags, fixtureBuild(current()))
+		if err := restartAfterUpdate(t.Context(), "/default.sock", u, current(), io.Discard); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestUpdateServiceAbsenceRequiresConsistentEvidence(t *testing.T) {
+	home := t.TempDir()
+	path, _ := daemonServicePath("linux", home)
+	const absent = "LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\nDropInPaths=\nExecStart=\nFragmentPath=\n"
+	for _, tc := range []struct {
+		reply string
+		err   error
+		valid bool
+	}{
+		{absent, nil, true},
+		{absent, context.DeadlineExceeded, false},
+		{absent, errors.New("manager error"), false},
+		{"LoadState=not-found\nActiveState=inactive\n", nil, false},
+		{strings.Replace(absent, "Reload=no", "Reload=yes", 1), nil, false},
+		{strings.Replace(absent, "DropInPaths=", "DropInPaths=/other", 1), nil, false},
+		{strings.Replace(absent, "ExecStart=", "ExecStart=/other", 1), nil, false},
+		{strings.Replace(absent, "FragmentPath=", "FragmentPath=/other", 1), nil, false},
+	} {
+		deps := daemonServiceDependencies{goos: "linux", run: func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.reply), tc.err }}
+		sup, _, err := inspectUpdateService(t.Context(), deps, path)
+		if sup != supervisorNone || (err == nil) != tc.valid {
+			t.Errorf("uncertain manager reply accepted: %q %v => %v", tc.reply, tc.err, err)
+		}
+	}
+}
+
+func TestUpdateServiceSpecialFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example.service")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := inspectUpdateService(ctx, daemonServiceDependencies{goos: "linux"}, path)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("FIFO counted as missing service")
+		}
+	case <-ctx.Done():
+		if f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0600); err == nil {
+			f.Close()
+		}
+		t.Error("opening service file blocked on FIFO")
+	}
+}
+
+func TestUpdateAgentRequiresRunningJobAndPlist(t *testing.T) {
+	home := t.TempDir()
+	exe := writeOldBinary(t, home, "axis")
+	plist, err := renderDaemonService("darwin", exe, "/custom.sock", "1m", home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := daemonServicePath("darwin", home)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, plist, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := launchdProgramArguments(string(plist))
+	argv := "program = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
+	valid := "path = " + path + "\nstate = running\n" + argv
+	for _, reply := range []string{valid, argv, strings.Replace(valid, "running", "waiting", 1), strings.Replace(valid, path, path+".other", 1), valid + "state = waiting\n"} {
+		deps := daemonServiceDependencies{goos: "darwin", uid: func() int { return 501 }, run: func(context.Context, string, ...string) ([]byte, error) { return []byte(reply), nil }}
+		sup, _, err := inspectUpdateService(t.Context(), deps, path)
+		if (err == nil && sup == supervisorLaunchd) != (reply == valid) {
+			t.Errorf("inconclusive launch agent accepted or valid agent lost: %v %q", err, reply)
+		}
+	}
+}

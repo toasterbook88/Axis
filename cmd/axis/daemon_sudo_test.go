@@ -128,9 +128,8 @@ func TestUpdateUnderSudoRestartsInvokerUserUnit(t *testing.T) {
 	}
 }
 
-// A managed unit without --addr is polled on the invoker's default socket,
-// never on root's.
-func TestUpdateUnderSudoPollsInvokerDefaultSocket(t *testing.T) {
+// An absent --addr cannot prove which socket the manager inherited.
+func TestUpdateUnderSudoDeclinesImplicitSocket(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
 	writeManagedUnit(t, home, target+" daemon start")
@@ -141,8 +140,8 @@ func TestUpdateUnderSudoPollsInvokerDefaultSocket(t *testing.T) {
 	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
-	if want := filepath.Join(home, ".axis", "axis.sock"); len(h.healthAddrs) == 0 || h.healthAddrs[0] != want {
-		t.Fatalf("expected poll on %s, got %q", want, h.healthAddrs)
+	if len(h.healthAddrs) != 0 || strings.Contains(strings.Join(h.calls, "\n"), " restart ") || !strings.Contains(out.String(), "skipping") {
+		t.Fatalf("uncertain address: calls=%v polls=%v output=%s", h.calls, h.healthAddrs, out.String())
 	}
 }
 

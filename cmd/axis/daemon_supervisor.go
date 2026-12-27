@@ -31,6 +31,9 @@ type supervisedService struct {
 	execPath string
 	// addr is the --addr the service passes to "daemon start" ("" if absent).
 	addr string
+	// Automatic restarts pin the complete managed file, including flags.
+	unit     os.FileInfo
+	contents [32]byte
 }
 
 // restartServiceDeps supplies the service-manager seams used by the restart
@@ -95,7 +98,12 @@ func serviceFromArgs(args []string) supervisedService {
 	if len(args) < 3 || args[1] != "daemon" || args[2] != "start" {
 		return supervisedService{}
 	}
-	cmd := daemonStartCmd()
+	// Include persistent daemon flags in exactly the same way as the CLI.
+	var cacheAddr string
+	cmd, _, err := daemonStartGroup(&cacheAddr).Find(args[2:3])
+	if err != nil {
+		return supervisedService{}
+	}
 	if err := cmd.ParseFlags(args[3:]); err != nil || cmd.Flags().NArg() != 0 {
 		return supervisedService{}
 	}
@@ -258,11 +266,15 @@ func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencie
 			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", orDefault(svc.execPath, "unknown"))
 			return nil
 		}
+		if !svc.literalAddress() || svc.unit == nil {
+			fmt.Fprintln(out, "Cannot verify the service address or unit, skipping automatic restart.")
+			return nil
+		}
 		if !update.allowRestart(ctx, addr, out) {
 			return nil
 		}
 		again, current, err := detectSupervisor(ctx, deps)
-		if err != nil || again != sup || current != svc || !update.replaced(current.execPath) {
+		if err != nil || again != sup || !svc.sameUnit(current) || !update.replaced(current.execPath) || ctx.Err() != nil {
 			fmt.Fprintln(out, "Service changed, skipping automatic restart.")
 			return nil
 		}

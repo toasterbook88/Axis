@@ -25,15 +25,20 @@ import (
 	"github.com/toasterbook88/axis/internal/ui"
 )
 
-func daemonCmd() *cobra.Command {
-	var cacheAddr string
-
+// Share the start command and its inherited flags with service inspection.
+func daemonStartGroup(cacheAddr *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Manage the local AXIS daemon lifecycle and cache",
 	}
-	cmd.PersistentFlags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
+	cmd.PersistentFlags().StringVar(cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
 	cmd.AddCommand(daemonStartCmd())
+	return cmd
+}
+
+func daemonCmd() *cobra.Command {
+	var cacheAddr string
+	cmd := daemonStartGroup(&cacheAddr)
 	cmd.AddCommand(daemonServiceCmd())
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",

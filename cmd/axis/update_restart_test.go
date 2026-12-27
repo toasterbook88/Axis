@@ -35,6 +35,13 @@ type updateRestartHarness struct {
 func (h *updateRestartHarness) install(t *testing.T) {
 	t.Helper()
 	fixtureHealth(t)
+	if h.supervisor != supervisorNone {
+		unit, err := os.Stat(writeOldBinary(t, t.TempDir(), "fixture.service"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.service.unit = unit
+	}
 	prevDetect, prevDeps, prevFetch := detectSupervisor, restartServiceDeps, restartFetchMeta
 	prevPoll, prevDeadline := restartPollInterval, restartReadyDeadline
 	prevLookup := lookupSudoInvoker
@@ -186,7 +193,7 @@ func TestUpdateKickstartsLoadedLaunchdAgentAfterReplace(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{
 		supervisor: supervisorLaunchd,
-		service:    supervisedService{execPath: target},
+		service:    supervisedService{execPath: target, addr: "127.0.0.1:7777"},
 	}
 	h.install(t)
 
@@ -199,7 +206,7 @@ func TestUpdateKickstartsLoadedLaunchdAgentAfterReplace(t *testing.T) {
 		t.Fatalf("expected %q, got %q", want, calls)
 	}
 	if addrs := h.addrs(); len(addrs) == 0 || addrs[0] != "127.0.0.1:7777" {
-		t.Fatalf("with no --addr in the plist, the caller address must be polled; got %q", addrs)
+		t.Fatalf("the loaded address must be polled; got %q", addrs)
 	}
 }
 
@@ -229,7 +236,7 @@ func TestUpdateRestartsStandaloneDaemonAfterReplace(t *testing.T) {
 // TestUpdateNoRestartFlagSkipsRestart drives installRelease with --no-restart.
 func TestUpdateNoRestartFlagSkipsRestart(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
-	h := &updateRestartHarness{supervisor: supervisorSystemd, service: supervisedService{execPath: target}}
+	h := &updateRestartHarness{supervisor: supervisorSystemd, service: supervisedService{execPath: target, addr: "/service.sock"}}
 	h.install(t)
 
 	out, errOut, err := runInstallRelease(t, []string{target}, "0.1.0", "1.0.0", true)
@@ -248,7 +255,7 @@ func TestUpdateNoRestartFlagSkipsRestart(t *testing.T) {
 // install is already current.
 func TestUpdateDoesNotRestartWhenNothingUpdated(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
-	h := &updateRestartHarness{supervisor: supervisorSystemd, service: supervisedService{execPath: target}}
+	h := &updateRestartHarness{supervisor: supervisorSystemd, service: supervisedService{execPath: target, addr: "/service.sock"}}
 	h.install(t)
 
 	out, errOut, err := runInstallRelease(t, []string{target}, "1.0.0", "1.0.0", false)
@@ -354,7 +361,7 @@ func TestUpdateFailsWhenDaemonVersionMismatchAfterRestart(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{
 		supervisor:    supervisorSystemd,
-		service:       supervisedService{execPath: target},
+		service:       supervisedService{execPath: target, addr: "/service.sock"},
 		daemonVersion: "0.0.0-old",
 	}
 	h.install(t)
@@ -707,7 +714,7 @@ func TestUpdateRestartExpectsInstalledReleaseVersion(t *testing.T) {
 			target := writeOldBinary(t, t.TempDir(), "axis")
 			h := &updateRestartHarness{
 				supervisor:    supervisorSystemd,
-				service:       supervisedService{execPath: target},
+				service:       supervisedService{execPath: target, addr: "/service.sock"},
 				daemonVersion: tc.daemonVersion,
 			}
 			h.install(t)

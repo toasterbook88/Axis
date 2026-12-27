@@ -3,12 +3,60 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
+	"net/netip"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// A FIFO must not block the updater, even if the file changes between
+// discovery and open. Read at most one small, regular managed file.
+func readUpdateUnit(path string) ([]byte, os.FileInfo, error) {
+	const limit = 1 << 20
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, nil, fmt.Errorf("invalid service file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	after, statErr := os.Lstat(path)
+	if err != nil || statErr != nil || int64(len(data)) != info.Size() || !sameInstallation(info, after) ||
+		!bytes.Contains(data, []byte(daemonServiceMarker)) {
+		return nil, nil, fmt.Errorf("unverified service file")
+	}
+	return data, info, nil
+}
+
+// Only use addresses the daemon binds literally. An inherited AXIS_HOME
+// can change an implicit socket, and the client strips unix://.
+func (svc supervisedService) literalAddress() bool {
+	if filepath.IsAbs(svc.addr) {
+		return true
+	}
+	addr, err := netip.ParseAddrPort(svc.addr)
+	return err == nil && addr.Addr().IsLoopback() && addr.Port() != 0
+}
+
+func (svc supervisedService) sameUnit(other supervisedService) bool {
+	return svc.execPath == other.execPath && svc.addr == other.addr && svc.contents == other.contents &&
+		sameInstallation(svc.unit, other.unit)
+}
+
+func managerExit(err error, code int) bool {
+	e, ok := err.(*exec.ExitError)
+	return ok && e.ExitCode() == code
+}
 
 // An inactive or unavailable manager is not evidence that a previously
 // supervised process can be terminated as a standalone daemon. Check the
@@ -18,11 +66,11 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	unknown := fmt.Errorf("cannot establish the loaded daemon command")
-	data, readErr := os.ReadFile(path)
+	data, unit, readErr := readUpdateUnit(path)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return supervisorNone, supervisedService{}, unknown
 	}
-	if readErr == nil && !bytes.Contains(data, []byte(daemonServiceMarker)) {
+	if ctx.Err() != nil {
 		return supervisorNone, supervisedService{}, unknown
 	}
 	switch deps.goos {
@@ -36,26 +84,36 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 			}
 			props[key] = value
 		}
-		if os.IsNotExist(readErr) && props["LoadState"] == "not-found" && props["ActiveState"] == "inactive" {
+		for _, key := range strings.Split(strings.TrimPrefix(updateServiceProperties, "--property="), ",") {
+			if _, ok := props[key]; !ok {
+				return supervisorNone, supervisedService{}, unknown
+			}
+		}
+		if ctx.Err() != nil || props["NeedDaemonReload"] != "no" || props["DropInPaths"] != "" {
+			return supervisorNone, supervisedService{}, unknown
+		}
+		if os.IsNotExist(readErr) && (err == nil || managerExit(err, 4)) && props["LoadState"] == "not-found" &&
+			props["ActiveState"] == "inactive" && props["ExecStart"] == "" && props["FragmentPath"] == "" {
 			return supervisorNone, supervisedService{}, nil
 		}
 		if err != nil || readErr != nil || props["ActiveState"] != "active" || props["LoadState"] != "loaded" ||
-			props["FragmentPath"] != path || props["NeedDaemonReload"] != "no" {
-			return supervisorNone, supervisedService{}, unknown
-		}
-		if drops, ok := props["DropInPaths"]; !ok || drops != "" {
+			props["FragmentPath"] != path {
 			return supervisorNone, supervisedService{}, unknown
 		}
 		args := systemdExecStartArgs(string(data))
 		svc := serviceFromArgs(args)
-		if svc.execPath == "" || !matchesLoadedCommand(props["ExecStart"], args) {
+		if svc.execPath == "" || !svc.literalAddress() || !matchesLoadedCommand(props["ExecStart"], args) {
 			return supervisorNone, supervisedService{}, unknown
 		}
+		svc.unit, svc.contents = unit, sha256.Sum256(data)
 		return supervisorSystemd, svc, nil
 	case "darwin":
 		label := fmt.Sprintf("gui/%d/%s", deps.uid(), daemonLaunchdLabel)
 		out, err := deps.run(ctx, "launchctl", "print", label)
-		if os.IsNotExist(readErr) && err != nil && strings.Contains(string(out), "Could not find service \""+daemonLaunchdLabel+"\"") {
+		if ctx.Err() != nil {
+			return supervisorNone, supervisedService{}, unknown
+		}
+		if os.IsNotExist(readErr) && managerExit(err, 113) && strings.Contains(string(out), "Could not find service \""+daemonLaunchdLabel+"\"") {
 			return supervisorNone, supervisedService{}, nil
 		}
 		if err != nil || readErr != nil {
@@ -63,9 +121,10 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 		}
 		args := launchdProgramArguments(string(data))
 		svc := serviceFromArgs(args)
-		if svc.execPath == "" || !matchesLoadedAgent(string(out), args) {
+		if svc.execPath == "" || !svc.literalAddress() || !matchesLoadedAgent(string(out), path, args) {
 			return supervisorNone, supervisedService{}, unknown
 		}
+		svc.unit, svc.contents = unit, sha256.Sum256(data)
 		return supervisorLaunchd, svc, nil
 	}
 	return supervisorNone, supervisedService{}, unknown
@@ -90,8 +149,9 @@ func matchesLoadedCommand(line string, args []string) bool {
 
 // launchctl print is diagnostic text. Require one exact program and
 // argument vector. Unknown output formats disable automatic restart.
-func matchesLoadedAgent(text string, args []string) bool {
+func matchesLoadedAgent(text, path string, args []string) bool {
 	var program string
+	var active, matchedPath bool
 	var loaded []string
 	inArgs, seen := false, false
 	for line := range strings.Lines(text) {
@@ -103,6 +163,16 @@ func matchesLoadedAgent(text string, args []string) bool {
 			} else {
 				loaded = append(loaded, line)
 			}
+		case strings.HasPrefix(line, "state = "):
+			if active || line != "state = running" {
+				return false
+			}
+			active = true
+		case strings.HasPrefix(line, "path = "):
+			if matchedPath || line != "path = "+path {
+				return false
+			}
+			matchedPath = true
 		case strings.HasPrefix(line, "program = "):
 			if program != "" {
 				return false
@@ -115,5 +185,5 @@ func matchesLoadedAgent(text string, args []string) bool {
 			inArgs, seen = true, true
 		}
 	}
-	return !inArgs && len(args) > 0 && program == args[0] && slices.Equal(loaded, args)
+	return active && matchedPath && !inArgs && len(args) > 0 && program == args[0] && slices.Equal(loaded, args)
 }
