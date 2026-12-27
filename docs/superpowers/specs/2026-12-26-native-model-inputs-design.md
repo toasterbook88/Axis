@@ -668,3 +668,32 @@ Verdict: revise
    Fixed in 4abe1c4f7 in the operator guidance.
 
 Note: The original truncated, archive, sequence and engine controls passed on replay.
+
+Kind: diff
+Reviewer: fresh-context subagent (first input evidence review)
+Model: OpenAI
+Base: f9891775e
+Head: e578e3701
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A tagless library archive lost its qualified names during
+   lookup. Fixed in c7466d5b4 using the same convention as the two
+   collectors and retaining exact native file precedence.
+
+Note: Replayed collector, placement and CLI tests for tagged and untagged aliases. No inference was attempted.
+
+Kind: diff
+Reviewer: fresh-context subagent (second input evidence review)
+Model: OpenAI
+Base: f9891775e
+Head: e578e3701
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. An unreadable spec could become a native file request.
+   Fixed in c7466d5b4 by returning inspection, open and read errors.
+2. Minor. Null entries in engine lists silently changed during decoding.
+   Fixed in c7466d5b4 by requiring string entries, including YAML aliases.
+
+Note: Replayed the unreadable spec with and without an inventory match and both malformed list encodings. Also checked a short read error and encoded YAML declarations.
