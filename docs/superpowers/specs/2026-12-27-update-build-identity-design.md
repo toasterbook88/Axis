@@ -123,7 +123,7 @@ Verdict: revise
    Fixed in 52f95d7a4 by checking the platform of selected files.
 
 Questions:
-1. Does unobserved daemon health also block a verified file update?
-   Verified: 52f95d7a4 specifies that only automatic restart is suppressed.
+- Does unobserved daemon health also block a verified file update?
+  Verified: 52f95d7a4 specifies that only automatic restart is suppressed.
 
 Note: Reproduced the input, build stamp and supervisor cases with isolated probes.
