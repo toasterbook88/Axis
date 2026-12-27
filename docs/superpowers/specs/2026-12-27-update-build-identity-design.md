@@ -401,3 +401,45 @@ Verdict: revise
    and staleness, including under sudo.
 
 Note: Replayed all four failures. The unchanged alias control gets one write and a retargeted alias stops the batch before any write.
+
+Kind: diff
+Reviewer: fresh-context subagent (process identity review)
+Model: OpenAI
+Base: f9891775e
+Head: 8511e3c7f
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. TCP health could be served by the old process after
+   listener handoff. Fixed in 41de3fcba with a fresh connection.
+2. Major. ExecStart could disagree with MainPID. Fixed in 41de3fcba
+   by checking the reported process ID when present.
+3. Major. Standalone metadata could contradict the health start
+   time. Fixed in 41de3fcba with a comparison at second precision.
+4. Major. An in-place rewrite could preserve file attributes.
+   Fixed in 41de3fcba by checking the original file contents through
+   download and the extracted binary contents through restart.
+5. Minor. Unverified running paths could omit their package manager.
+   Fixed in 41de3fcba by reporting ownership independently.
+
+Note: Reproduced all five outcomes with local listeners, temporary files and simulated process operations. All probes pass after the corrections.
+
+Kind: diff
+Reviewer: fresh-context subagent (service address review)
+Model: OpenAI
+Base: f9891775e
+Head: 8511e3c7f
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A reused connection could mask an unverified new build.
+   Fixed in 41de3fcba with a new TCP connection for each observation.
+2. Major. Conflicting process start times did not block termination.
+   Fixed in 41de3fcba by checking health against metadata.
+3. Major. Conflicting manager process IDs allowed dispatch. Fixed in
+   41de3fcba by matching the full command record to the main PID.
+4. Major. A root flag could divert manual polling to the default
+   address. Fixed in 41de3fcba with shared CLI flag registration and
+   refusal before restart on undetermined managed arguments.
+
+Note: Replayed the two-listener test, control, command inspection and restart probes. Added regression coverage for valid and invalid inherited command flags.
