@@ -1,3 +1,22 @@
+## v0.37.0 (2026-12-27)
+
+### Features
+
+* Verify local CLI and daemon build identities during `axis update --check` even when GitHub release checks are unavailable, harden `--all` batch path and symlink ownership checks before deduplicated writes, and verify daemon listener/PID ownership and post-restart metadata before restarting services (#788).
+* Find saved role and binding references before retiring a model with `axis model` dependency checks (#785).
+
+### Fixes
+
+* Harden native model input resolution, YAML/UTF-8/UTF-16 document decoding, archive-header precedence, duplicate JSON inventory key rejection, and engine compatibility checks across planning and launch (#789).
+* Give background and queued daemon refreshes the full collection budget instead of cutting them off at 30 seconds (#783).
+* Restore `axis agent` shell execution without a running daemon, support parallel file edit locking, and restore three cluster tools (#781).
+* Reject stale checks, changed revisions, and draft pull requests in the PR review workflow (#786).
+* Keep reservation filters and summaries consistent after node renames (#776).
+
+### Maintenance
+
+* Fix operator steps in documentation for `v0.36.0` and publish updated guides (#782); make AXIS pull requests reproducible from the tested commit (#784); point the README footer at `axismcp.net` (#787); add GitHub wiki generation tooling (#779); pin `v0.36.0` release docs (#775); bump Go modules and GitHub Actions dependencies (#777, #780).
+
 ## v0.36.0 (2026-12-20)
 
 ### Read before upgrading
