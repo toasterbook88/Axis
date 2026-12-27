@@ -357,3 +357,47 @@ Verdict: revise
    Fixed in ae43cd2d9 by counting physical destinations.
 
 Note: Replayed all six probes. Commits 056ece9e4 and 344f94dea also cover shared readiness, full revision evidence, downgrade prevention, one signal and verification of the new listener.
+
+Kind: diff
+Reviewer: fresh-context subagent (first listener review)
+Model: OpenAI
+Base: f9891775e
+Head: e028fe11d
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A different TCP address on the same port or a Unix
+   datagram socket could satisfy ownership. Fixed in bcc3cd5ea
+   by requiring the exact numeric endpoint or an actual stream
+   connection with a matching kernel peer and socket owner.
+2. Major. Invalid refresh durations passed inspection. Fixed in
+   bcc3cd5ea by sharing the daemon's start validation.
+3. Major. The new standalone listener could have changed ownership.
+   Fixed in bcc3cd5ea by checking the session before and after
+   result verification.
+4. Minor. A file with unreadable metadata hid its known package
+   manager. Fixed in bcc3cd5ea for explicit and shadow paths.
+
+Note: Replayed seven failing probes including a non-executable file. Verified the actual owner and closure of two temporary Linux listeners. Cross-compiled for Darwin arm64 without running a service there.
+
+Kind: diff
+Reviewer: fresh-context subagent (second listener review)
+Model: OpenAI
+Base: f9891775e
+Head: e028fe11d
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A port-only lookup could report an unrelated listener.
+   Fixed in bcc3cd5ea with address family, address and port checks.
+2. Major. A second path to one selected installation escaped the
+   final check. Fixed in bcc3cd5ea by rechecking each original path
+   before deduplicated writes.
+3. Major. An incomplete service command was accepted. Fixed in
+   bcc3cd5ea by requiring a complete command record with recognized
+   fields, including its closing delimiter.
+4. Major. A positive readiness flag could contradict explicit cache
+   state. Fixed in bcc3cd5ea by checking cache readiness, errors
+   and staleness, including under sudo.
+
+Note: Replayed all four failures. The unchanged alias control gets one write and a retargeted alias stops the batch before any write.
