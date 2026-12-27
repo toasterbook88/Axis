@@ -25,15 +25,20 @@ import (
 	"github.com/toasterbook88/axis/internal/ui"
 )
 
-func daemonCmd() *cobra.Command {
-	var cacheAddr string
-
+// Share the start command and its inherited flags with service inspection.
+func daemonStartGroup(cacheAddr *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Manage the local AXIS daemon lifecycle and cache",
 	}
-	cmd.PersistentFlags().StringVar(&cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
+	cmd.PersistentFlags().StringVar(cacheAddr, "cache-addr", api.DefaultAddr(), "Address of the local AXIS API daemon cache (Unix socket or TCP host:port)")
 	cmd.AddCommand(daemonStartCmd())
+	return cmd
+}
+
+func daemonCmd() *cobra.Command {
+	var cacheAddr string
+	cmd := daemonStartGroup(&cacheAddr)
 	cmd.AddCommand(daemonServiceCmd())
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
@@ -165,6 +170,16 @@ func daemonCmd() *cobra.Command {
 	return cmd
 }
 
+// Keep this check side-effect free. Update inspection must reject
+// a loaded start command that the daemon itself would refuse to run.
+func validateDaemonStart(cmd *cobra.Command, args []string) error {
+	interval, err := cmd.Flags().GetDuration("refresh")
+	if err != nil {
+		return err
+	}
+	return validatePositiveDuration("refresh", &interval)(cmd, args)
+}
+
 func daemonStartCmd() *cobra.Command {
 	var addr string
 	var refreshInterval time.Duration
@@ -173,7 +188,7 @@ func daemonStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "start",
 		Short:   "Start the local AXIS daemon HTTP API with background snapshot refresh",
-		PreRunE: validatePositiveDuration("refresh", &refreshInterval),
+		PreRunE: validateDaemonStart,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runServeCommand(cmd.OutOrStdout(), addr, refreshInterval, pprof)
 		},
@@ -369,9 +384,15 @@ func restartDaemonExpecting(ctx context.Context, addr, wantVersion string, out i
 		return err
 	}
 	if sup != supervisorNone {
-		return restartSupervisedDaemon(ctx, deps, addr, nil, wantVersion, out)
+		return restartSupervisedDaemon(ctx, deps, addr, installedUpdate{}, wantVersion, out)
 	}
 
+	return restartStandaloneDaemon(ctx, addr, wantVersion, out)
+}
+
+// Manual standalone restart has its own recovery policy. An update can
+// only replace a verified running process and must never start from idle.
+func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer) error {
 	listenAddr, err := daemonListenAddr(addr)
 	if err != nil {
 		return err
@@ -579,6 +600,10 @@ func spawnFreshDaemon(listenAddr string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot resolve current binary: %w", err)
 	}
+	return spawnDaemonFrom(exe, listenAddr)
+}
+
+func spawnDaemonFrom(exe, listenAddr string) (int, error) {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		return 0, fmt.Errorf("open %s: %w", os.DevNull, err)
@@ -610,7 +635,7 @@ func spawnFreshDaemon(listenAddr string) (int, error) {
 // A daemon waiting for a restart to apply nodes.yaml mesh settings is never
 // "current": axis daemon restart is the fix those warnings print.
 func daemonIsServing(meta daemon.Metadata, wantVersion string) bool {
-	return meta.Version == wantVersion && meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
+	return meta.Serving(wantVersion)
 }
 
 // daemonIsStartingUp reports whether metadata describes wantVersion in a

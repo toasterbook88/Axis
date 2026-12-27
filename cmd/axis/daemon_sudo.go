@@ -6,10 +6,7 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"path/filepath"
 	"strconv"
-
-	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // sudoInvoker is the non-root account behind a `sudo axis ...` invocation.
@@ -45,6 +42,7 @@ var lookupSudoInvoker = func() (inv sudoInvoker, ok bool, err error) {
 // unit or plist is read from inv's home, launchd is addressed in inv's GUI
 // domain, and `systemctl --user` talks to inv's user manager.
 func (d daemonServiceDependencies) forSudoInvoker(inv sudoInvoker) daemonServiceDependencies {
+	d.asInvoker = true
 	d.homeDir = func() (string, error) { return inv.home, nil }
 	d.uid = func() int { return inv.uid }
 	run := d.run
@@ -61,18 +59,17 @@ func (d daemonServiceDependencies) forSudoInvoker(inv sudoInvoker) daemonService
 // after `sudo axis update`. It never falls back to the standalone path: that
 // would spawn `axis serve` as root on root's socket, leaving a second,
 // unsupervised daemon contending with the user's for the mesh port.
-func restartSudoInvokerDaemon(ctx context.Context, deps daemonServiceDependencies, inv sudoInvoker, replacedPaths []string, wantVersion string, out io.Writer) error {
+func restartSudoInvokerDaemon(ctx context.Context, deps daemonServiceDependencies, inv sudoInvoker, update installedUpdate, wantVersion string, out io.Writer) error {
 	deps = deps.forSudoInvoker(inv)
+	deps.verifyLoaded = true
 	sup, svc, err := detectSupervisor(ctx, deps)
 	if err != nil {
-		return err
+		fmt.Fprintln(out, "Cannot verify the invoking user's service, skipping automatic restart.")
+		return nil
 	}
 	if sup == supervisorNone {
 		fmt.Fprintf(out, "Running under sudo and %s has no active AXIS user service; not starting a daemon as root.\nRestart it as %s: axis daemon restart\n", inv.name, inv.name)
 		return nil
 	}
-	// The poll runs as root, which holds root's API token rather than the
-	// owner's, so readiness is read from the unauthenticated /health.
-	addr := filepath.Join(persist.AxisDirIn(inv.home), "axis.sock")
-	return restartThroughSupervisor(ctx, deps, sup, svc, addr, replacedPaths, wantVersion, pollDaemonHealthVersion, out)
+	return update.restartThroughSupervisor(ctx, deps, sup, svc, wantVersion, out)
 }

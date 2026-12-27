@@ -48,9 +48,13 @@ func checksumLine(data []byte, name string) string {
 }
 
 func TestUpdateAlreadyUpToDate(t *testing.T) {
+	fixtureCheck(t)
 	// Use --check so the command reports status without attempting any
 	// binary downloads or PATH mutations, keeping the test hermetic.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureTags(w, r) {
+			return
+		}
 		json.NewEncoder(w).Encode(ghRelease{TagName: "v" + axisbuildinfo.Version})
 	}))
 	defer srv.Close()
@@ -75,7 +79,11 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 }
 
 func TestUpdateCheckFlag(t *testing.T) {
+	fixtureCheck(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureTags(w, r) {
+			return
+		}
 		json.NewEncoder(w).Encode(ghRelease{TagName: "v99.0.0"})
 	}))
 	defer srv.Close()
@@ -104,6 +112,7 @@ func TestUpdateCheckFlag(t *testing.T) {
 }
 
 func TestUpdateCheckReportsStaleShadows(t *testing.T) {
+	fixtureCheck(t)
 	// Running binary matches latest, but a shadow is older — --check must not
 	// claim the whole machine is current without mentioning the shadow.
 	home := t.TempDir()
@@ -126,13 +135,16 @@ func TestUpdateCheckReportsStaleShadows(t *testing.T) {
 			return installInfo{
 				Path:    abs,
 				IsAxis:  true,
-				Version: "0.8.0",
+				Version: "0.8.0", Build: fixtureBuild("0.8.0"),
 			}, nil
 		}
 		return prevInspect(path)
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureTags(w, r) {
+			return
+		}
 		json.NewEncoder(w).Encode(ghRelease{TagName: "v" + axisbuildinfo.Version})
 	}))
 	defer srv.Close()
@@ -163,7 +175,11 @@ func TestUpdateCheckReportsStaleShadows(t *testing.T) {
 }
 
 func TestUpdateCheckCurrentBuildNewerThanLatestPublishedRelease(t *testing.T) {
+	fixtureCheck(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureTags(w, r) {
+			return
+		}
 		json.NewEncoder(w).Encode(ghRelease{TagName: "v0.4.0"})
 	}))
 	defer srv.Close()
@@ -479,7 +495,7 @@ func TestInstallReleaseSkipsNonAxisManagedNewerAndUpdatesStale(t *testing.T) {
 		case mustAbs(newer):
 			return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "99.0.0"}, nil
 		case mustAbs(stale):
-			return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0"}, nil
+			return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0", Build: fixtureBuild("0.1.0")}, nil
 		default:
 			return installInfo{Path: abs, IsAxis: false, Reason: "unknown"}, nil
 		}
@@ -506,7 +522,7 @@ func TestInstallReleaseSkipsNonAxisManagedNewerAndUpdatesStale(t *testing.T) {
 
 		err = installRelease(cmd, rel, "1.0.0",
 			[]string{nonAxis, managed, newer, stale},
-			"", modeAll, true, &errOut, &out)
+			"", fixtureTags(t, "0.1.0", "1.0.0"), true, &errOut, &out)
 		if err != nil {
 			t.Fatalf("installRelease: %v\nout=%s\nerr=%s", err, out.String(), errOut.String())
 		}
@@ -534,9 +550,8 @@ func TestInstallReleaseSkipsNonAxisManagedNewerAndUpdatesStale(t *testing.T) {
 	})
 }
 
-func TestInstallReleaseExplicitPathAllowsUnknownVersion(t *testing.T) {
-	// Devin P1: --path with identity-validated AXIS binary but unknown version
-	// must not print "Nothing to update."
+func TestInstallReleaseUnknownVersionProtected(t *testing.T) {
+	// An explicit target selects a path. It cannot establish provenance.
 	tmp := t.TempDir()
 	target := filepath.Join(tmp, "axis-dev")
 	if err := os.WriteFile(target, []byte("OLD"), 0o755); err != nil {
@@ -573,31 +588,12 @@ func TestInstallReleaseExplicitPathAllowsUnknownVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// modeAll would refuse; modePath must accept.
-		if err := installRelease(cmd, rel, "1.2.3", []string{target}, "", modeAll, true, &errOut, &out); err != nil {
-			t.Fatalf("modeAll: %v", err)
+		err = installRelease(cmd, rel, "1.2.3", []string{target}, "", fixtureTags(t, "0.1.0", "1.2.3"), true, &errOut, &out)
+		if err == nil || !strings.Contains(err.Error(), "unverified version") {
+			t.Fatalf("expected refusal, got %v", err)
 		}
-		if got, _ := os.ReadFile(target); string(got) != "OLD" {
-			t.Fatalf("modeAll must not replace unknown-version secondary, got %q", got)
-		}
-		if !strings.Contains(errOut.String(), "refusing implicit --all") {
-			t.Fatalf("expected --all refuse message, err=%s", errOut.String())
-		}
-
-		out.Reset()
-		errOut.Reset()
-		if err := installRelease(cmd, rel, "1.2.3", []string{target}, "", modePath, true, &errOut, &out); err != nil {
-			t.Fatalf("modePath: %v\nout=%s\nerr=%s", err, out.String(), errOut.String())
-		}
-		got, err := os.ReadFile(target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, newBytes) {
-			t.Fatalf("modePath did not update: got %q want %q\nout=%s", got, newBytes, out.String())
-		}
-		if strings.Contains(out.String(), "Nothing to update") {
-			t.Fatalf("explicit --path must not report nothing to update: %s", out.String())
+		if got, err := os.ReadFile(target); err != nil || string(got) != "OLD" {
+			t.Fatalf("changed unverified target: %q %v", got, err)
 		}
 	})
 }
@@ -622,7 +618,7 @@ func TestInstallReleaseUpdatesSymlinkTargetNotLink(t *testing.T) {
 			Resolved:  mustAbs(realBin),
 			IsSymlink: true,
 			IsAxis:    true,
-			Version:   "0.1.0",
+			Version:   "0.1.0", Build: fixtureBuild("0.1.0"),
 		}, nil
 	}
 
@@ -641,7 +637,7 @@ func TestInstallReleaseUpdatesSymlinkTargetNotLink(t *testing.T) {
 		defer resp.Body.Close()
 		_ = json.NewDecoder(resp.Body).Decode(rel)
 
-		if err := installRelease(cmd, rel, "2.0.0", []string{linkBin}, "", modePath, true, &errOut, &out); err != nil {
+		if err := installRelease(cmd, rel, "2.0.0", []string{linkBin}, "", fixtureTags(t, "0.1.0", "2.0.0"), true, &errOut, &out); err != nil {
 			t.Fatalf("installRelease: %v\nout=%s\nerr=%s", err, out.String(), errOut.String())
 		}
 

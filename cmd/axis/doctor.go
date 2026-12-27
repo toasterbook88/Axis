@@ -333,7 +333,7 @@ func installCheckFor(self string, shadows []string) DoctorCheck {
 			Status: "warn",
 			Message: fmt.Sprintf("%d axis binaries on this host; running %s, also present: %s",
 				len(shadows)+1, self, strings.Join(shadows, ", ")),
-			Fix: "axis update --all, then remove the copies you do not want (one install should remain)",
+			Fix: "run axis update --check to compare CLI, daemon and other builds before updating. Preserve unverified copies",
 		}
 	}
 

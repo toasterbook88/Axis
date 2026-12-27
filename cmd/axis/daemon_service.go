@@ -27,16 +27,23 @@ const (
 )
 
 type daemonServiceDependencies struct {
-	goos       string
-	homeDir    func() (string, error)
-	executable func() (string, error)
-	uid        func() int
-	userName   func() (string, error)
-	run        func(context.Context, string, ...string) ([]byte, error)
+	process      updateProcesses
+	asInvoker    bool
+	verifyLoaded bool // automatic updates require live supervisor evidence
+	goos         string
+	homeDir      func() (string, error)
+	executable   func() (string, error)
+	uid          func() int
+	userName     func() (string, error)
+	run          func(context.Context, string, ...string) ([]byte, error)
 }
 
 func defaultDaemonServiceDependencies() daemonServiceDependencies {
 	return daemonServiceDependencies{
+		process: updateProcesses{
+			listener: updateListenerPID, standalone: standaloneOwner, metadata: updateMetadata,
+			prepareStop: prepareUpdateStop, spawn: spawnDaemonFrom,
+		},
 		goos:       runtime.GOOS,
 		homeDir:    os.UserHomeDir,
 		executable: os.Executable,
