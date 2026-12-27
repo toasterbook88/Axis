@@ -181,11 +181,35 @@ func TestHealthPayloadRequiresCleanSource(t *testing.T) {
 		t.Fatal("display stamp alone asserted cleanliness")
 	}
 	healthSource.Clean = true
-	if HealthPayload(meta)["build_clean"] != true {
+	if HealthPayload(meta)["build_clean"] != true || HealthPayload(meta)["commit"] != healthSource.Revision {
 		t.Fatal("clean source with matching short commit omitted")
 	}
 	meta.Commit = "abcdef1"
 	if _, ok := HealthPayload(meta)["build_clean"]; ok {
 		t.Fatal("unrelated display stamp marked clean")
+	}
+}
+
+func TestHealthPayloadRestartReady(t *testing.T) {
+	for _, state := range []string{"ready", "starting", "stale", "ledger", "error", "pending mesh", "version"} {
+		meta := Metadata{Version: Version, Ready: true, PID: 14, Executable: "/bin/example"}
+		switch state {
+		case "starting":
+			meta.Ready = false
+		case "stale":
+			meta.Stale = true
+		case "ledger":
+			meta.LedgerUnavailable = true
+		case "error":
+			meta.LastError = "failure"
+		case "pending mesh":
+			meta.MeshRestartRequired = true
+		case "version":
+			meta.Version = "0.0.0-test"
+		}
+		data := HealthPayload(&meta)
+		if (data["restart_ready"] == true) != (state == "ready") || data["pid"] != nil || data["executable"] != nil {
+			t.Errorf("%s: %+v", state, data)
+		}
 	}
 }

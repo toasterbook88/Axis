@@ -342,9 +342,10 @@ func restartAfterUpdate(ctx context.Context, addr string, update installedUpdate
 
 // daemonIdentity is the build identity a running daemon reports on /health.
 type daemonIdentity struct {
-	Version    string `json:"version"`
-	Commit     string `json:"commit"`
-	BuildClean bool   `json:"build_clean"`
+	Version      string `json:"version"`
+	Commit       string `json:"commit"`
+	BuildClean   bool   `json:"build_clean"`
+	RestartReady bool   `json:"restart_ready"`
 }
 
 // versionQueryDaemon queries the daemon's /health endpoint and returns its

@@ -630,7 +630,7 @@ func spawnFreshDaemon(listenAddr string) (int, error) {
 // A daemon waiting for a restart to apply nodes.yaml mesh settings is never
 // "current": axis daemon restart is the fix those warnings print.
 func daemonIsServing(meta daemon.Metadata, wantVersion string) bool {
-	return meta.Version == wantVersion && meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
+	return meta.Serving(wantVersion)
 }
 
 // daemonIsStartingUp reports whether metadata describes wantVersion in a

@@ -141,7 +141,7 @@ func fixtureHealth(t *testing.T) {
 	before := probeUpdateHealth
 	t.Cleanup(func() { probeUpdateHealth = before })
 	probeUpdateHealth = func(context.Context, string) (daemonIdentity, error) {
-		return daemonIdentity{Version: current(), Commit: fixtureRevision(current())[:7], BuildClean: true}, nil
+		return daemonIdentity{Version: current(), Commit: fixtureRevision(current()), BuildClean: true}, nil
 	}
 }
 
@@ -469,7 +469,7 @@ func TestUpdateDaemonProofRequiredForRestart(t *testing.T) {
 				if _, ok := ctx.Deadline(); !ok || addr != "/service.sock" {
 					t.Fatalf("bad probe: %s", addr)
 				}
-				id := daemonIdentity{Version: current(), Commit: fixtureRevision(current())[:7], BuildClean: true}
+				id := daemonIdentity{Version: current(), Commit: fixtureRevision(current()), BuildClean: true}
 				switch reason {
 				case "older daemon":
 					id.BuildClean = false
@@ -814,6 +814,18 @@ func TestUpdateShadowCountIgnoresDirectoryAliases(t *testing.T) {
 	for _, want := range []string{"refresh 1 stale", file, alias} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %s: %s", want, out.String())
+		}
+	}
+}
+
+func TestUpdateDaemonHealthRequiresFullRelease(t *testing.T) {
+	prefix := "abcdef0"
+	one, two := prefix+strings.Repeat("a", 33), prefix+strings.Repeat("b", 33)
+	tags := releaseTags{"1.0.0": one, "1.1.0": two}
+	for _, commit := range []string{prefix, one[:10], two, one + "-dirty", one} {
+		id := daemonIdentity{Version: "1.0.0", Commit: commit, BuildClean: true}
+		if (tags.daemonReason(id) == "") != (commit == one) {
+			t.Errorf("wrong decision for %q", commit)
 		}
 	}
 }

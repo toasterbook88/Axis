@@ -23,6 +23,12 @@ var healthSource = func() buildinfo.Source {
 	return buildinfo.ReadSource(info)
 }()
 
+// Serving is the readiness predicate shared by manual and automatic
+// restarts. Cache readiness alone does not cover ledger or mesh changes.
+func (meta Metadata) Serving(wantVersion string) bool {
+	return meta.Version == wantVersion && meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
+}
+
 func HealthPayload(meta *Metadata) map[string]any {
 	payload := map[string]any{
 		"status":  "ok",
@@ -33,6 +39,9 @@ func HealthPayload(meta *Metadata) map[string]any {
 		return payload
 	}
 
+	if meta.Serving(Version) {
+		payload["restart_ready"] = true
+	}
 	payload["cache_ready"] = meta.Ready
 	if meta.PublicationID != "" {
 		payload["publication_id"] = meta.PublicationID
@@ -65,6 +74,7 @@ func HealthPayload(meta *Metadata) map[string]any {
 		payload["commit"] = meta.Commit
 		if healthSource.MatchesDisplay(meta.Commit) {
 			payload["build_clean"] = true
+			payload["commit"] = healthSource.Revision
 		}
 	}
 	if !meta.StartedAt.IsZero() {

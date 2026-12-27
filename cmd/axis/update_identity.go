@@ -187,7 +187,7 @@ func (tags releaseTags) daemonReason(id daemonIdentity) string {
 		return "unverified daemon revision"
 	case !id.BuildClean || strings.HasSuffix(id.Commit, "-dirty"):
 		return "unverified daemon cleanliness"
-	case len(id.Commit) < 7 || !strings.HasPrefix(tag, strings.ToLower(id.Commit)):
+	case len(tag) != 40 || tag != strings.ToLower(id.Commit):
 		return "daemon revision differs from release tag"
 	}
 	return ""
