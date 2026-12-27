@@ -794,6 +794,9 @@ func TestNativeSpecYAMLReferences(t *testing.T) {
 func TestNativeCollectedManifestNames(t *testing.T) {
 	row := models.DiskWeight{Path: "/archive/.ollama/models/manifests/registry.example/team/fixture/latest", Name: "fixture:latest", Bytes: 123, Format: "ollama", Source: "ollama-manifest", Kind: "model"}
 	checkCollectedNames(t, row, "team/fixture")
+	row.Path = "/archive/.ollama/models/manifests/registry.example/team/fixture"
+	row.Name = "team:fixture"
+	checkCollectedNames(t, row, "team/fixture")
 	row.Path = "/archive/.ollama/models/manifests/registry.example/library/fixture"
 	row.Name = "fixture"
 	checkCollectedNames(t, row, "library/fixture")

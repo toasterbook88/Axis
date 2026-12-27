@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -32,6 +33,43 @@ func TestNativeCompressedHeadersKeepInventory(t *testing.T) {
 		spec, err := resolveModelSpec(file, snap)
 		if err != nil || spec.Memory.WeightSizeMB != 1024 {
 			t.Errorf("archive %x: %v %v", prefix, spec.Memory.WeightSizeMB, err)
+		}
+	}
+}
+
+func TestNativeMemberHeaders(t *testing.T) {
+	ar := "!<arch>\n" + "config.json/    " + strings.Repeat(" ", 32) + "2         \x60\n{}"
+	cpio := "070701" + strings.Repeat("0", 88) + "0000000d00000000alpha:latest\x00"
+	for _, input := range []string{ar, cpio} {
+		if data, err := readSpecContent(strings.NewReader(input)); err != nil || data != nil {
+			t.Errorf("archive %q treated as a document: %v", input[:6], err)
+		}
+	}
+	for _, prefix := range []string{"!<arch>\n", "070701: extension\n"} {
+		input := prefix + "supported_engines: []\nweights_path: /weights/demo.gguf\nformat: gguf\n"
+		data, err := readSpecContent(strings.NewReader(input))
+		if err != nil || string(data) != input {
+			t.Fatalf("lost text beginning with %q: %v", prefix, err)
+		}
+		var spec models.ModelSpec
+		if ok, err := decodeModelDocument(data, &spec); err != nil || !ok || spec.CheckNativeWeights() == nil {
+			t.Errorf("lost restriction after %q: %v", prefix, err)
+		}
+	}
+}
+
+func TestNativeLiteralMergeKey(t *testing.T) {
+	for _, key := range []string{"<<", "*merge ", "*tagged ", "!!merge different"} {
+		doc := "label: &merge <<\ntagged: &tagged !!merge '<<'\n" +
+			"defaults: &defaults {supported_engines: []}\n" + key + ": *defaults\n" +
+			"id: x\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 4}\nweights_path: /weights/demo.gguf\n"
+		var spec models.ModelSpec
+		ok, err := decodeModelDocument([]byte(doc), &spec)
+		if key == "<<" && err != nil {
+			t.Fatalf("literal merge: %v", err)
+		}
+		if err == nil && (!ok || spec.CheckNativeWeights() == nil) {
+			t.Errorf("lost restriction under merge key %q", key)
 		}
 	}
 }

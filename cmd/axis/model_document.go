@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -94,6 +95,9 @@ func archiveHeader(header []byte) bool {
 		return block == "\x17\x72\x45\x38\x50\x90" ||
 			(block == "1AY&SY" && binarySample(header[10:]))
 	}
+	if unixArchiveHeader(header) {
+		return true
+	}
 	if len(header) != 512 || bytes.IndexByte(header, 0) < 0 {
 		return false
 	}
@@ -101,6 +105,42 @@ func archiveHeader(header []byte) bool {
 	// headers require a following block, which we do not read.
 	member, err := tar.NewReader(bytes.NewReader(header)).Next()
 	return member != nil || (errors.Is(err, io.ErrUnexpectedEOF) && string(header[257:262]) == "ustar")
+}
+
+// Both ar and cpio start with printable text. Verify the first member
+// header before ignoring punctuation in the member name or payload.
+func unixArchiveHeader(b []byte) bool {
+	if len(b) >= 68 && (string(b[:8]) == "!<arch>\n" || string(b[:8]) == "!<thin>\n") {
+		if b[66] != 0x60 || b[67] != '\n' || bytes.ContainsAny(b[8:66], "\r\n\x00") {
+			return false
+		}
+		_, err := strconv.ParseUint(strings.TrimSpace(string(b[56:66])), 10, 64)
+		return err == nil
+	}
+	if len(b) < 76 {
+		return false
+	}
+	var start, end, offset, base int
+	switch string(b[:6]) {
+	case "070701", "070702": // newc, crc
+		start, end, offset, base = 94, 102, 110, 16
+	case "070707": // odc
+		start, end, offset, base = 59, 65, 76, 8
+	default:
+		return false
+	}
+	if len(b) < offset {
+		return false
+	}
+	digits := "01234567"
+	if base == 16 {
+		digits += "89abcdefABCDEF"
+	}
+	if len(bytes.Trim(b[6:offset], digits)) != 0 {
+		return false
+	}
+	size, err := strconv.ParseUint(string(b[start:end]), base, 32)
+	return err == nil && size > 1 && size <= uint64(len(b)-offset) && b[offset+int(size)-1] == 0
 }
 
 // A partial rune at the end of a bounded peek is not binary evidence.
@@ -338,6 +378,12 @@ func scalarModelKeys(n *yaml.Node) bool {
 			if key.Kind != yaml.ScalarNode {
 				return false
 			}
+			// ShortTag follows aliases, but yaml.v3 only merges a
+			// literal key. Do not let the typed decoder silently drop
+			// fields the declaration pass obtained from a merge.
+			if key.ShortTag() == "!!merge" && (child.Kind != yaml.ScalarNode || key.Value != "<<") {
+				return false
+			}
 		}
 		// Visit each definition once. Alias targets are already in the tree.
 		if !scalarModelKeys(child) {
@@ -394,7 +440,7 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec, wide bool) 
 			return false, fmt.Errorf("escape line breaks in a YAML model document")
 		}
 		if !scalarModelKeys(&doc) {
-			return false, fmt.Errorf("expected scalar model spec keys")
+			return false, fmt.Errorf("expected scalar model spec keys and literal merge keys")
 		}
 		var entries map[string]yaml.Node
 		if err := doc.Decode(&entries); err != nil {

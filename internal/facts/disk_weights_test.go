@@ -307,6 +307,7 @@ func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
 
 func TestNativeQualifiedManifestLabels(t *testing.T) {
 	checkNativeCollectorLabels(t, "team/fixture/latest", "fixture:latest", "team/fixture")
+	checkNativeCollectorLabels(t, "team/fixture", "team:fixture", "team/fixture")
 	checkNativeCollectorLabels(t, "library/fixture", "fixture", "library/fixture")
 	checkNativeCollectorLabels(t, "team/library/latest", "latest", "team/library")
 }

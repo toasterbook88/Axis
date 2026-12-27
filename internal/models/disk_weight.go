@@ -99,15 +99,19 @@ func (w DiskWeight) MatchesManifestName(input string) bool {
 	if len(fields) < 2 {
 		return false
 	}
-	// In registry/library/model the tag is omitted. In a full
-	// registry/namespace/model/tag path even "library" can be a model.
-	name := rel
-	if len(fields) >= 4 || fields[len(fields)-2] != "library" {
-		name = strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1]
+	// A three-component path can name an untagged model in any
+	// namespace. The collector's short label alone cannot disambiguate
+	// this from a tagged model without a namespace.
+	matches := func(name string) bool {
+		_, short, ok := strings.Cut(name, "/")
+		return SameOllamaName(name, input) || SameOllamaName(path.Base(name), input) ||
+			(ok && SameOllamaName(short, input))
 	}
-	if SameOllamaName(name, input) || SameOllamaName(path.Base(name), input) {
+	if len(fields) == 3 && matches(rel) {
 		return true
 	}
-	_, short, ok := strings.Cut(name, "/")
-	return ok && SameOllamaName(short, input)
+	if len(fields) < 4 && fields[len(fields)-2] == "library" {
+		return matches(rel)
+	}
+	return matches(strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1])
 }
