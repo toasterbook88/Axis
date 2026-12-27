@@ -96,7 +96,10 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		fromPlan = ""
 	}
 	var profile models.ModelRunProfile
-	if err := models.CheckModelInputPath(weights); err != nil {
+	if cmd.Flags().Changed("weights") && weights == "" {
+		return profile, fmt.Errorf("weights path is required")
+	}
+	if err := models.CheckNativeWeights("", "", weights); err != nil {
 		return profile, err
 	}
 	if strings.TrimSpace(fromPlan) != "" {

@@ -411,12 +411,8 @@ func TestNativeParentAfterSymlink(t *testing.T) {
 	if err := c.Flags().Set("weights", raw); err != nil {
 		t.Fatal(err)
 	}
-	override, err := profileForModelStart(c, "", raw, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan, err := modellife.PlanStartProfile(n, override); err == nil || len(plan.Argv) > 0 {
-		t.Errorf("parent component in override yielded %v", plan.Argv)
+	if _, err := profileForModelStart(c, "", raw, 0); err == nil {
+		t.Error("parent component accepted in override")
 	}
 }
 
@@ -676,5 +672,20 @@ func TestNativeBinaryWeightsSkipSpecRead(t *testing.T) {
 	text := "GGUF: text field\nname: sample\n"
 	if data, err := readSpecContent(strings.NewReader(text)); err != nil || string(data) != text {
 		t.Fatalf("text spec lost: %q %v", data, err)
+	}
+}
+
+func TestNativeInvalidOverrideBeforeProfileRead(t *testing.T) {
+	for _, weights := range []string{"/weights/a/../b.gguf", "/weights/b.gguf ", ""} {
+		c := modelStartCmd()
+		if err := c.Flags().Set("from-plan", filepath.Join(t.TempDir(), "missing")); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Flags().Set("weights", weights); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := profileForModelStart(c, "", weights, 0); err == nil || !strings.Contains(err.Error(), "weights path") {
+			t.Errorf("%q should fail before reading the profile, got %v", weights, err)
+		}
 	}
 }

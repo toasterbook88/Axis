@@ -996,6 +996,11 @@ func TestNativeLocalStartDiagnostics(t *testing.T) {
 }
 
 func TestNativeLocalManifestBeforeDiscovery(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { checkNativeLocalManifest(t, false) })
+	t.Run("logical directory", func(t *testing.T) { checkNativeLocalManifest(t, true) })
+}
+
+func checkNativeLocalManifest(t *testing.T, logical bool) {
 	snap := testSnap()
 	stubModelSnapshot(t, snap)
 	calls := 0
@@ -1011,7 +1016,15 @@ func TestNativeLocalManifestBeforeDiscovery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if logical {
+		cwd := filepath.Join(root, "here")
+		if err := os.Symlink(filepath.Dir(full), cwd); err != nil {
+			t.Fatal(err)
+		}
+		dir, rel = cwd, filepath.Base(full)
+	}
 	t.Chdir(dir)
+	t.Setenv("PWD", dir)
 	alias := filepath.Join(root, "profile.json")
 	if err := os.Symlink(full, alias); err != nil {
 		t.Fatal(err)
@@ -1037,7 +1050,11 @@ func TestNativeLocalManifestBeforeDiscovery(t *testing.T) {
 			t.Errorf("saved input %q: %v starts=%d inventory=%d", name, err, len(r.started), calls)
 		}
 	}
-	if err := os.WriteFile(full, []byte(`{"schemaVersion":2}`), 0600); err != nil {
+	data, err = json.Marshal(models.ModelSpecFromPath("/mnt/models/sample.gguf", 1<<30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	specFile := filepath.Join(root, "spec.json")
@@ -1097,5 +1114,36 @@ func TestNativeSpecParsedOnceBeforeDiscovery(t *testing.T) {
 	profile, err := models.LoadModelRunProfile(data)
 	if err != nil || profile.WeightsPath != expected {
 		t.Fatalf("unexpected profile: %q %v", profile.WeightsPath, err)
+	}
+}
+
+func TestNativeManifestUnderLogicalWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".ollama", "models", "manifests", "registry.example", "library", "sample")
+	if err := os.MkdirAll(filepath.Join(dir, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "latest"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "latest"), filepath.Join(root, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "regular"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "regular"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(alias)
+	t.Setenv("PWD", alias)
+	for _, input := range []string{"latest", "child/../latest", alias + "/latest", "link", filepath.Join(root, "outside")} {
+		if err := checkLocalModelPath(input); err == nil || !strings.Contains(err.Error(), "Ollama") {
+			t.Errorf("missed canonical input %q: %v", input, err)
+		}
 	}
 }

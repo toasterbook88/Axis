@@ -772,19 +772,28 @@ func checkLocalModelPath(input string) error {
 	if err := models.CheckModelInputPath(input); err != nil {
 		return err
 	}
-	abs, err := filepath.Abs(input)
-	if err != nil {
-		return err
-	}
-	if err := models.CheckModelInputPath(abs); err != nil {
-		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(input); err == nil {
-		abs, err = filepath.Abs(resolved)
+	// EvalSymlinks on a relative path leaves a logical working
+	// directory unresolved. Keep parent components until resolution.
+	if !filepath.IsAbs(input) {
+		wd, err := os.Getwd()
 		if err != nil {
 			return err
 		}
-		return models.CheckModelInputPath(abs)
+		input = wd + string(os.PathSeparator) + input
+		if err := models.CheckModelInputPath(input); err != nil {
+			return err
+		}
+	}
+	// Check the containing directory even when the final symlink
+	// points out of the manifest tree.
+	dir, name := filepath.Split(input)
+	if parent, err := filepath.EvalSymlinks(dir); err == nil {
+		if err := models.CheckModelInputPath(filepath.Join(parent, name)); err != nil {
+			return err
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(input); err == nil {
+		return models.CheckModelInputPath(resolved)
 	}
 	return nil
 }
