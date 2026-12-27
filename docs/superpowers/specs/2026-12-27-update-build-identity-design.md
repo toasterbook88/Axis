@@ -57,12 +57,20 @@ An unsupported positional argument can also fall through to a normal update.
   explicit absolute socket or numeric loopback endpoint in the verified
   service command. AXIS renders an explicit address. Decline indeterminate
   manager replies, changed units, drop-ins and ambiguous arguments.
+  Require the same positive supervisor PID and a single matching
+  listener before and after health on both platforms, also under sudo.
+  Missing listener tools or ambiguous results disable automatic restart.
   For a standalone update, require the listener PID and authenticated
   metadata to agree with verified health. Recheck health, metadata,
   supervisor absence, listener PID and the replaced executable before
   signaling, including after a grace period. Skip when evidence changes
-  or disappears. Retain each replaced file's physical path and file
-  identity and check again after the health call.
+  or disappears. Verify the daemon's recorded executable is a replaced
+  path and its process identity stays stable. Retain each replaced
+  file's physical path and identity and check again after the health
+  call. After standalone termination, recheck supervisor absence,
+  listener absence and the original replacement immediately before
+  spawning from that verified path. If the evidence changed, report
+  that the old daemon stopped and manual recovery may be needed.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
@@ -125,6 +133,13 @@ supervisor and a symlinked package directory. A valid file can be
 updated with an unavailable daemon but no restart may be attempted. Assert
 no archive fetch or replacement on rejected input, no replacement on wrong
 asset identity or changed files, and a working positive update and restart.
+Use matching manager and listener PIDs on both systems, including sudo.
+Verify no restart for missing, ambiguous, mismatched or changed PIDs.
+For a standalone daemon, test matching health, authenticated metadata,
+process identity and executable. Assert no signals or spawns when
+those observations change, conflict or disappear during a grace window.
+Swap a file during simulated termination and verify that no process is
+spawned. Include the stable replacement and normal readiness paths.
 Exercise the CLI and existing digest, supervisor, doctor and installer gates.
 Use isolated test homes and no live services for mutation tests.
 
