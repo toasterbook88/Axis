@@ -170,3 +170,22 @@ func TestCloneSnapshotNilReturnsNil(t *testing.T) {
 		t.Fatal("expected nil")
 	}
 }
+
+func TestHealthPayloadRequiresCleanSource(t *testing.T) {
+	previous := healthSource
+	t.Cleanup(func() { healthSource = previous })
+	meta := &Metadata{Commit: "abcdef0"}
+	healthSource.Revision = "abcdef0" + strings.Repeat("a", 33)
+	healthSource.Clean = false
+	if _, ok := HealthPayload(meta)["build_clean"]; ok {
+		t.Fatal("display stamp alone asserted cleanliness")
+	}
+	healthSource.Clean = true
+	if HealthPayload(meta)["build_clean"] != true {
+		t.Fatal("clean source with matching short commit omitted")
+	}
+	meta.Commit = "abcdef1"
+	if _, ok := HealthPayload(meta)["build_clean"]; ok {
+		t.Fatal("unrelated display stamp marked clean")
+	}
+}

@@ -1,6 +1,11 @@
 package daemon
 
-import "time"
+import (
+	"runtime/debug"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/buildinfo"
+)
 
 type ToolDef struct {
 	Name        string         `json:"name"`
@@ -11,6 +16,12 @@ type ToolDef struct {
 type ToolsResponse struct {
 	Tools []ToolDef `json:"tools"`
 }
+
+// Cache the immutable toolchain settings once, not on every health poll.
+var healthSource = func() buildinfo.Source {
+	info, _ := debug.ReadBuildInfo()
+	return buildinfo.ReadSource(info)
+}()
 
 func HealthPayload(meta *Metadata) map[string]any {
 	payload := map[string]any{
@@ -52,6 +63,9 @@ func HealthPayload(meta *Metadata) map[string]any {
 	}
 	if meta.Commit != "" {
 		payload["commit"] = meta.Commit
+		if healthSource.MatchesDisplay(meta.Commit) {
+			payload["build_clean"] = true
+		}
 	}
 	if !meta.StartedAt.IsZero() {
 		payload["started_at"] = meta.StartedAt.Format(time.RFC3339)
