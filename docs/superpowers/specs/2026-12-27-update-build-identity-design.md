@@ -10,19 +10,21 @@ An unsupported positional argument can also fall through to a normal update.
 
 ## Design
 
-- Reject any positional argument, an explicitly empty or whitespace-only
-  path, and simultaneous `--path` and `--all` before making requests. Keep
+- Reject any positional argument, an empty, whitespace-only
+  or repeated path, and simultaneous `--path` and `--all` before making requests. Keep
   the existing command and flags. Change the multiple-install doctor hint
   to start with inspection and preserve unverified builds.
 - Read Go build metadata without executing a candidate. Report the CLI
   path, revision, the observed daemon version and commit, and each AXIS
-  shadow's path and identity in `update --check`. Include an explicit
+  shadow's path and identity in `update --check`. Count unique physical
+  destinations when reporting stale copies. Include an explicit
   `--path` outside discovery. Highlight differing revisions even at equal
   versions. Report missing evidence and keep package ownership visible.
   Distinguish the running process from a changed file at its path.
 - Fetch the first 100 repository tags once via the updater's existing
   restricted HTTPS client. Send no local paths, revisions or versions.
-  Bound the response. For a file, require the AXIS command, an exact
+  Bound the response. Require valid semantic version tags as received,
+  without normalizing whitespace. For a file, require the AXIS command, an exact
   version tag, a full matching Git revision, an explicitly clean tree and
   the updater's OS and architecture.
   Use the same checks for the executing build on self-update. A short
@@ -50,10 +52,17 @@ An unsupported positional argument can also fall through to a normal update.
   the executable path from a matching commit. Check the actual service
   being restarted. A change of supervisor or address during restart must
   never drop the replacement set or reuse health from another address.
-  Match the loaded service command to the managed file. Decline
-  indeterminate manager replies, changed units, drop-ins and ambiguous
-  arguments. Retain each replaced file's physical path and file identity
-  and check again after the health call.
+  Match the loaded service command to the managed file. Require a
+  bounded regular file, the same contents and file identity, and an
+  explicit absolute socket or numeric loopback endpoint in the verified
+  service command. AXIS renders an explicit address. Decline indeterminate
+  manager replies, changed units, drop-ins and ambiguous arguments.
+  For a standalone update, require the listener PID and authenticated
+  metadata to agree with verified health. Recheck health, metadata,
+  supervisor absence, listener PID and the replaced executable before
+  signaling, including after a grace period. Skip when evidence changes
+  or disappears. Retain each replaced file's physical path and file
+  identity and check again after the health call.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
