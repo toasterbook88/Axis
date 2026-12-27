@@ -788,3 +788,36 @@ Verdict: revise
    matches. Fixed in be44a71c6 with bounded tar recognition.
 
 Note: Replayed the CLI, fake dispatch and exact inventory probes. Both byte orders, empty and truncated lists and punctuated member names passed.
+
+Kind: diff
+Reviewer: fresh-context subagent (first binary prefix review)
+Model: OpenAI
+Base: f9891775e
+Head: bec9b3c3e
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Two zero bytes and an opening brace in a UTF-16 comment
+   could erase an engine restriction. Fixed in d9cba312f with a
+   bounded little-endian header length and a file size check for
+   binary lengths that start with an encoding marker.
+2. Minor. Punctuation in the timestamp of a gzip archive masked
+   exact inventory. Fixed in d9cba312f with container recognition
+   before text decoding.
+
+Note: Replayed the header, saved profile, timestamp and YAML key probes. The archive is never decompressed.
+
+Kind: diff
+Reviewer: fresh-context subagent (second binary prefix review)
+Model: OpenAI
+Base: f9891775e
+Head: bec9b3c3e
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A restricted UTF-16 spec could be mistaken for weights in
+   the CLI. Fixed in d9cba312f by requiring the high four bytes of
+   a binary length to be zero. Valid UTF-16 YAML cannot contain that
+   sequence. The binary marker collision control is retained.
+
+Note: Replayed both comment variants through the CLI and fake runner. Neither produced a usable native profile.
