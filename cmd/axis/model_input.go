@@ -13,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -137,17 +136,27 @@ func conflictingNativeWeight(best models.DiskWeight, nodes []models.NodeFacts) b
 	return false
 }
 
+func wideTextBOM(b []byte) bool {
+	return bytes.HasPrefix(b, []byte("\xff\xfe")) || bytes.HasPrefix(b, []byte("\xfe\xff"))
+}
+
 // A GGUF version or the high bytes of a SafeTensors header length
 // contain NUL. A text spec may have any filename, even a weights suffix.
 func readSpecContent(r io.Reader) ([]byte, error) {
 	reader := bufio.NewReader(r)
-	header, err := reader.Peek(8)
+	header, err := reader.Peek(9)
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
-	if len(header) == 8 && ((header[6] == 0 && header[7] == 0) ||
-		(bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header, 0) >= 0)) {
-		return nil, nil
+	if len(header) >= 8 {
+		// A binary length can coincide with a UTF-16 byte order mark.
+		// In that case also require the start of the SafeTensors JSON.
+		length := header[6] == 0 && header[7] == 0
+		safetensors := length && len(header) == 9 && header[8] == '{'
+		if safetensors || (!wideTextBOM(header) && (length ||
+			(bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header[:8], 0) >= 0))) {
+			return nil, nil
+		}
 	}
 	return io.ReadAll(reader)
 }
@@ -358,10 +367,13 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 			// especially with escaped names or a truncated last field.
 			// Punctuation in a non-text payload after a binary prefix
 			// does not declare a spec. Keep damaged text declarations.
-			if nul := bytes.IndexByte(content, 0); !declared && nul >= 0 && !utf8.Valid(content) && !bytes.ContainsAny(content[:nul], "{[:") {
+			// A tar header can consist entirely of UTF-8 and NUL padding.
+			// YAML also accepts UTF-16 text with a byte order mark.
+			wide := wideTextBOM(content)
+			if nul := bytes.IndexByte(content, 0); !declared && !wide && nul >= 0 && !bytes.ContainsAny(content[:nul], "{[:") {
 				return false, nil
 			}
-			if declared || bytes.ContainsAny(content, "{[:") {
+			if declared || wide || bytes.ContainsAny(content, "{[:") {
 				return false, fmt.Errorf("malformed model document")
 			}
 			return false, nil
