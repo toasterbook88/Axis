@@ -377,12 +377,12 @@ func restartDaemonExpecting(ctx context.Context, addr, wantVersion string, out i
 		return restartSupervisedDaemon(ctx, deps, addr, installedUpdate{}, wantVersion, out)
 	}
 
-	return restartStandaloneDaemon(ctx, addr, wantVersion, out, installedUpdate{}, deps)
+	return restartStandaloneDaemon(ctx, addr, wantVersion, out)
 }
 
-// The caller has resolved the supervisor. Do not restart through a
-// different service here without the update's path and identity guards.
-func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer, update installedUpdate, deps daemonServiceDependencies) error {
+// Manual standalone restart has its own recovery policy. An update can
+// only replace a verified running process and must never start from idle.
+func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out io.Writer) error {
 	listenAddr, err := daemonListenAddr(addr)
 	if err != nil {
 		return err
@@ -421,15 +421,6 @@ func restartStandaloneDaemon(ctx context.Context, addr, wantVersion string, out 
 		return err
 	}
 
-	if update.files != nil {
-		// A grace window or health call may outlive the original check.
-		again, _, svcErr := detectSupervisor(ctx, deps)
-		exe, exeErr := restartSpawnExecutable()
-		if svcErr != nil || again != supervisorNone || exeErr != nil || !update.replaced(exe) {
-			fmt.Fprintln(out, "Service or executable changed, skipping standalone daemon restart.")
-			return nil
-		}
-	}
 	switch {
 	case metaErr == nil && pid > 0:
 		fmt.Fprintf(out, "Sending SIGTERM to AXIS daemon PID %d on %s\n", pid, listenAddr)
@@ -599,6 +590,10 @@ func spawnFreshDaemon(listenAddr string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot resolve current binary: %w", err)
 	}
+	return spawnDaemonFrom(exe, listenAddr)
+}
+
+func spawnDaemonFrom(exe, listenAddr string) (int, error) {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		return 0, fmt.Errorf("open %s: %w", os.DevNull, err)

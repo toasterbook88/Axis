@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -93,7 +94,7 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 			return supervisorNone, supervisedService{}, unknown
 		}
 		if os.IsNotExist(readErr) && (err == nil || managerExit(err, 4)) && props["LoadState"] == "not-found" &&
-			props["ActiveState"] == "inactive" && props["ExecStart"] == "" && props["FragmentPath"] == "" {
+			props["ActiveState"] == "inactive" && props["ExecStart"] == "" && props["FragmentPath"] == "" && props["MainPID"] == "0" {
 			return supervisorNone, supervisedService{}, nil
 		}
 		if err != nil || readErr != nil || props["ActiveState"] != "active" || props["LoadState"] != "loaded" ||
@@ -102,7 +103,8 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 		}
 		args := systemdExecStartArgs(string(data))
 		svc := serviceFromArgs(args)
-		if svc.execPath == "" || !svc.literalAddress() || !matchesLoadedCommand(props["ExecStart"], args) {
+		svc.pid = servicePID(props["MainPID"])
+		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() || !matchesLoadedCommand(props["ExecStart"], args) {
 			return supervisorNone, supervisedService{}, unknown
 		}
 		svc.unit, svc.contents = unit, sha256.Sum256(data)
@@ -121,7 +123,15 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 		}
 		args := launchdProgramArguments(string(data))
 		svc := serviceFromArgs(args)
-		if svc.execPath == "" || !svc.literalAddress() || !matchesLoadedAgent(string(out), path, args) {
+		for line := range strings.Lines(string(out)) {
+			if value, ok := strings.CutPrefix(strings.TrimSpace(line), "pid = "); ok {
+				if svc.pid != 0 || servicePID(value) == 0 {
+					return supervisorNone, supervisedService{}, unknown
+				}
+				svc.pid = servicePID(value)
+			}
+		}
+		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() || !matchesLoadedAgent(string(out), path, args) {
 			return supervisorNone, supervisedService{}, unknown
 		}
 		svc.unit, svc.contents = unit, sha256.Sum256(data)
@@ -130,7 +140,15 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 	return supervisorNone, supervisedService{}, unknown
 }
 
-const updateServiceProperties = "--property=ActiveState,LoadState,FragmentPath,NeedDaemonReload,DropInPaths,ExecStart"
+const updateServiceProperties = "--property=ActiveState,LoadState,FragmentPath,NeedDaemonReload,DropInPaths,ExecStart,MainPID"
+
+func servicePID(s string) int {
+	id, err := strconv.ParseUint(s, 10, 31)
+	if err != nil || id <= 1 {
+		return 0
+	}
+	return int(id)
+}
 
 // Restrict automatic restarts to one unambiguous ExecStart command.
 // systemctl show flattens argv. Decline ambiguous quoting and expansions.

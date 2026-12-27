@@ -74,7 +74,7 @@ func TestUpdateServiceNeedsLiteralAddress(t *testing.T) {
 func TestUpdateServiceAbsenceRequiresConsistentEvidence(t *testing.T) {
 	home := t.TempDir()
 	path, _ := daemonServicePath("linux", home)
-	const absent = "LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\nDropInPaths=\nExecStart=\nFragmentPath=\n"
+	const absent = "LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\nDropInPaths=\nExecStart=\nFragmentPath=\nMainPID=0\n"
 	for _, tc := range []struct {
 		reply string
 		err   error
@@ -138,7 +138,7 @@ func TestUpdateAgentRequiresRunningJobAndPlist(t *testing.T) {
 	}
 	args := launchdProgramArguments(string(plist))
 	argv := "program = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
-	valid := "path = " + path + "\nstate = running\n" + argv
+	valid := "path = " + path + "\nstate = running\npid = 111\n" + argv
 	for _, reply := range []string{valid, argv, strings.Replace(valid, "running", "waiting", 1), strings.Replace(valid, path, path+".other", 1), valid + "state = waiting\n"} {
 		deps := daemonServiceDependencies{goos: "darwin", uid: func() int { return 501 }, run: func(context.Context, string, ...string) ([]byte, error) { return []byte(reply), nil }}
 		sup, _, err := inspectUpdateService(t.Context(), deps, path)

@@ -6,10 +6,7 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"path/filepath"
 	"strconv"
-
-	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // sudoInvoker is the non-root account behind a `sudo axis ...` invocation.
@@ -45,6 +42,7 @@ var lookupSudoInvoker = func() (inv sudoInvoker, ok bool, err error) {
 // unit or plist is read from inv's home, launchd is addressed in inv's GUI
 // domain, and `systemctl --user` talks to inv's user manager.
 func (d daemonServiceDependencies) forSudoInvoker(inv sudoInvoker) daemonServiceDependencies {
+	d.asInvoker = true
 	d.homeDir = func() (string, error) { return inv.home, nil }
 	d.uid = func() int { return inv.uid }
 	run := d.run
@@ -73,8 +71,5 @@ func restartSudoInvokerDaemon(ctx context.Context, deps daemonServiceDependencie
 		fmt.Fprintf(out, "Running under sudo and %s has no active AXIS user service; not starting a daemon as root.\nRestart it as %s: axis daemon restart\n", inv.name, inv.name)
 		return nil
 	}
-	// The poll runs as root, which holds root's API token rather than the
-	// owner's, so readiness is read from the unauthenticated /health.
-	addr := filepath.Join(persist.AxisDirIn(inv.home), "axis.sock")
-	return restartThroughSupervisor(ctx, deps, sup, svc, addr, update, wantVersion, pollDaemonHealthVersion, out)
+	return update.restartThroughSupervisor(ctx, deps, sup, svc, wantVersion, out)
 }

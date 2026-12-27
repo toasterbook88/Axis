@@ -27,6 +27,8 @@ const (
 )
 
 type daemonServiceDependencies struct {
+	process      updateProcesses
+	asInvoker    bool
 	verifyLoaded bool // automatic updates require live supervisor evidence
 	goos         string
 	homeDir      func() (string, error)
@@ -38,6 +40,10 @@ type daemonServiceDependencies struct {
 
 func defaultDaemonServiceDependencies() daemonServiceDependencies {
 	return daemonServiceDependencies{
+		process: updateProcesses{
+			listener: updateListenerPID, standalone: standaloneOwner, metadata: updateMetadata,
+			prepareStop: prepareUpdateStop, spawn: spawnDaemonFrom,
+		},
 		goos:       runtime.GOOS,
 		homeDir:    os.UserHomeDir,
 		executable: os.Executable,

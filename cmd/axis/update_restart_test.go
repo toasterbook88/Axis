@@ -20,7 +20,7 @@ import (
 // updateRestartHarness stubs only the lowest restart seams: supervisor
 // detection, the service-manager command runner (systemctl/launchctl) and the
 // daemon metadata fetch. restartAfterUpdate, restartSupervisedDaemon,
-// restartViaSupervisor, pollDaemonVersion and installRelease all run for real.
+// restartViaSupervisor, the readiness loop and installRelease run for real.
 type updateRestartHarness struct {
 	supervisor    supervisorType
 	service       supervisedService
@@ -42,6 +42,8 @@ func (h *updateRestartHarness) install(t *testing.T) {
 		}
 		h.service.unit = unit
 	}
+	h.service.pid = 111
+	prevHealth := restartFetchHealth
 	prevDetect, prevDeps, prevFetch := detectSupervisor, restartServiceDeps, restartFetchMeta
 	prevPoll, prevDeadline := restartPollInterval, restartReadyDeadline
 	prevLookup := lookupSudoInvoker
@@ -55,12 +57,28 @@ func (h *updateRestartHarness) install(t *testing.T) {
 	}
 	restartServiceDeps = func() daemonServiceDependencies {
 		return daemonServiceDependencies{
+			process: updateProcesses{
+				listener:   func(context.Context, string) (int, error) { return h.service.pid, nil },
+				metadata:   func(ctx context.Context, addr string) (daemon.Metadata, error) { return restartFetchMeta(ctx, addr) },
+				standalone: func(int) bool { return true },
+				prepareStop: func(int) (func(context.Context) error, func(), error) {
+					t.Fatal("unexpected standalone termination")
+					return nil, nil, os.ErrInvalid
+				},
+				spawn: func(string, string) (int, error) {
+					t.Fatal("unexpected standalone spawn")
+					return 0, os.ErrInvalid
+				},
+			},
 			goos:    runtime.GOOS,
 			homeDir: func() (string, error) { return t.TempDir(), nil },
 			uid:     func() int { return 501 },
 			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 				h.mu.Lock()
 				h.managerCalls = append(h.managerCalls, name+" "+strings.Join(args, " "))
+				if h.managerErr == nil {
+					h.service.pid = 4242
+				}
 				h.mu.Unlock()
 				return nil, h.managerErr
 			},
@@ -74,12 +92,16 @@ func (h *updateRestartHarness) install(t *testing.T) {
 		if v == "" {
 			v = current()
 		}
-		return daemon.Metadata{Version: v, Ready: true}, nil
+		return fixtureMetadata(v, h.service.pid, h.service.execPath), nil
+	}
+	restartFetchHealth = func(context.Context, string) (daemonIdentity, error) {
+		return fixtureDaemon(orDefault(h.daemonVersion, current())), nil
 	}
 	restartPollInterval = 2 * time.Millisecond
 	restartReadyDeadline = 60 * time.Millisecond
 
 	t.Cleanup(func() {
+		restartFetchHealth = prevHealth
 		detectSupervisor, restartServiceDeps, restartFetchMeta = prevDetect, prevDeps, prevFetch
 		restartPollInterval, restartReadyDeadline = prevPoll, prevDeadline
 		lookupSudoInvoker = prevLookup
@@ -216,13 +238,9 @@ func TestUpdateRestartsStandaloneDaemonAfterReplace(t *testing.T) {
 	target := writeOldBinary(t, t.TempDir(), "axis")
 	h := &updateRestartHarness{supervisor: supervisorNone}
 	h.install(t)
-	stubSpawnExecutable(t, target)
-	rh := &restartHarness{metas: []daemon.Metadata{{Version: "0.0.0-old", Ready: true}, serving()}, pid: 111}
-	rh.install(t)
-	stubSpawnExecutable(t, target)
-
+	rh, u := stubStandaloneUpdate(t, target, "0.1.0", daemon.Version)
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(t.Context(), "127.0.0.1:1", u, daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	if rh.terminates != 1 || rh.spawns != 1 {
@@ -743,16 +761,9 @@ func TestUpdateRestartsStandaloneDaemonThatMatchesTheUpdater(t *testing.T) {
 	const installed = "99.0.0"
 	h := &updateRestartHarness{supervisor: supervisorNone}
 	h.install(t)
-	stubSpawnExecutable(t, target)
-	rh := &restartHarness{metas: []daemon.Metadata{
-		{Version: daemon.Version, Ready: true},
-		{Version: installed, Ready: true},
-	}, pid: 111}
-	rh.install(t)
-	stubSpawnExecutable(t, target)
-
+	rh, u := stubStandaloneUpdate(t, target, daemon.Version, installed)
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "127.0.0.1:1", fixtureUpdate(t, target), installed, &out); err != nil {
+	if err := restartAfterUpdate(t.Context(), "127.0.0.1:1", u, installed, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	if strings.Contains(out.String(), "already fresh") {

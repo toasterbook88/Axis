@@ -384,28 +384,40 @@ ExecStart=` + target + ` daemon start --addr /tmp/axis.sock --refresh 1m
 	}
 
 	var restartCalled bool
+	pid := 111
+	var polled []string
 	deps := daemonServiceDependencies{
+		process: updateProcesses{
+			listener: func(context.Context, string) (int, error) { return pid, nil },
+			metadata: func(_ context.Context, addr string) (daemon.Metadata, error) {
+				polled = append(polled, addr)
+				return fixtureMetadata(current(), pid, target), nil
+			},
+		},
 		goos:    "linux",
 		homeDir: func() (string, error) { return home, nil },
 		uid:     func() int { return 1000 },
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if len(args) > 1 && args[1] == "show" {
-				return fixtureLoadedService(t, "linux", home), nil
+				status := string(fixtureLoadedService(t, "linux", home))
+				if restartCalled {
+					status = strings.Replace(status, "MainPID=111", "MainPID=4242", 1)
+				}
+				return []byte(status), nil
 			}
 			if name == "systemctl" && len(args) > 0 && args[0] == "--user" && len(args) > 1 && args[1] == "restart" {
 				restartCalled = true
+				pid = 4242
 			}
 			return nil, nil
 		},
 	}
 
-	// Mock restartFetchMeta to return current version so pollDaemonVersion succeeds.
-	prevFetch := restartFetchMeta
-	defer func() { restartFetchMeta = prevFetch }()
-	var polled []string
-	restartFetchMeta = func(_ context.Context, addr string) (daemon.Metadata, error) {
+	prevHealth := restartFetchHealth
+	t.Cleanup(func() { restartFetchHealth = prevHealth })
+	restartFetchHealth = func(_ context.Context, addr string) (daemonIdentity, error) {
 		polled = append(polled, addr)
-		return serving(), nil
+		return fixtureDaemon(current()), nil
 	}
 
 	// Call with the matching path.

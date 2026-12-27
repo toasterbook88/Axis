@@ -34,6 +34,7 @@ type supervisedService struct {
 	// Automatic restarts pin the complete managed file, including flags.
 	unit     os.FileInfo
 	contents [32]byte
+	pid      int
 }
 
 // restartServiceDeps supplies the service-manager seams used by the restart
@@ -236,53 +237,19 @@ func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies
 		}
 		return err
 	}
-	if sup == supervisorNone {
-		if update.files != nil {
-			exe, exeErr := restartSpawnExecutable()
-			if exeErr != nil || !update.replaced(exe) {
-				fmt.Fprintf(out, "Warning: this binary (%s) was not updated; skipping standalone daemon restart. Restart the daemon from an updated install.\n", orDefault(exe, "unknown path"))
-				return nil
-			}
-			if !update.allowRestart(ctx, addr, out) {
-				return nil
-			}
-			if again, _, err := detectSupervisor(ctx, deps); err != nil || again != supervisorNone || !update.replaced(exe) {
-				fmt.Fprintln(out, "Service or executable changed, skipping standalone daemon restart.")
-				return nil
-			}
-		}
-		return restartStandaloneDaemon(ctx, addr, wantVersion, out, update, deps)
-	}
-	return restartThroughSupervisor(ctx, deps, sup, svc, addr, update, wantVersion, pollDaemonVersion, out)
-}
-
-// restartThroughSupervisor restarts a detected supervised daemon and waits
-// for it to report wantVersion through poll.
-func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, addr string, update installedUpdate, wantVersion string, poll func(context.Context, string, string, io.Writer) error, out io.Writer) error {
-	// Probe and poll the actual service address, including under sudo.
-	addr = orDefault(svc.addr, addr)
 	if update.files != nil {
-		if !update.replaced(svc.execPath) {
-			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", orDefault(svc.execPath, "unknown"))
-			return nil
+		if sup == supervisorNone {
+			return update.restartStandalone(ctx, deps, addr, wantVersion, out)
 		}
-		if !svc.literalAddress() || svc.unit == nil {
-			fmt.Fprintln(out, "Cannot verify the service address or unit, skipping automatic restart.")
-			return nil
-		}
-		if !update.allowRestart(ctx, addr, out) {
-			return nil
-		}
-		again, current, err := detectSupervisor(ctx, deps)
-		if err != nil || again != sup || !svc.sameUnit(current) || !update.replaced(current.execPath) || ctx.Err() != nil {
-			fmt.Fprintln(out, "Service changed, skipping automatic restart.")
-			return nil
-		}
+		return update.restartThroughSupervisor(ctx, deps, sup, svc, wantVersion, out)
+	}
+	if sup == supervisorNone {
+		return restartStandaloneDaemon(ctx, addr, wantVersion, out)
 	}
 	if err := restartViaSupervisor(ctx, deps, sup, out); err != nil {
 		return err
 	}
-	return poll(ctx, addr, wantVersion, out)
+	return pollDaemonVersion(ctx, orDefault(svc.addr, addr), wantVersion, out)
 }
 
 // pollDaemonVersion polls daemon.FetchMeta until the daemon reports
@@ -291,15 +258,6 @@ func pollDaemonVersion(ctx context.Context, addr, wantVersion string, out io.Wri
 	return pollForDaemonVersion(ctx, addr, wantVersion, out, func(ctx context.Context, addr string) (string, error) {
 		meta, err := restartFetchMeta(ctx, addr)
 		return meta.Version, err
-	})
-}
-
-// pollDaemonHealthVersion is pollDaemonVersion over the unauthenticated
-// /health endpoint, for callers that do not hold the daemon owner's API token.
-func pollDaemonHealthVersion(ctx context.Context, addr, wantVersion string, out io.Writer) error {
-	return pollForDaemonVersion(ctx, addr, wantVersion, out, func(ctx context.Context, addr string) (string, error) {
-		id, err := restartFetchHealth(ctx, addr)
-		return id.Version, err
 	})
 }
 
@@ -351,25 +309,32 @@ type daemonIdentity struct {
 // versionQueryDaemon queries the daemon's /health endpoint and returns its
 // version and commit. It returns an error if the daemon is not responding.
 func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error) {
+	var id daemonIdentity
+	err := queryDaemonIdentity(ctx, addr, "/health", "", &id)
+	return id, err
+}
+
+// Keep both observations on the exact endpoint. Never follow redirects
+// or silently accept conflicting identity fields.
+func queryDaemonIdentity(ctx context.Context, addr, endpoint, token string, dst any) error {
 	client, baseURLAddr := daemon.HttpClientForAddr(addr)
 	// A redirect describes another endpoint, not the service we may restart.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	baseURL := daemon.NormalizeAddr(baseURLAddr)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+endpoint, nil)
 	if err != nil {
-		return daemonIdentity{}, err
+		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return daemonIdentity{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return daemonIdentity{}, fmt.Errorf("health check returned %s", resp.Status)
+		return fmt.Errorf("daemon identity request returned %s", resp.Status)
 	}
-	var id daemonIdentity
-	if err := readIdentityJSON(resp.Body, &id); err != nil {
-		return daemonIdentity{}, err
-	}
-	return id, nil
+	return readIdentityJSON(resp.Body, dst)
 }

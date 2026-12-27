@@ -286,17 +286,22 @@ func (u installedUpdate) replaced(path string) bool {
 	return err == nil && sameInstallation(file, u.files[resolved])
 }
 
-func (u installedUpdate) allowRestart(ctx context.Context, addr string, out io.Writer) bool {
+func (u installedUpdate) allowRestart(ctx context.Context, addr, want string, out io.Writer) (daemonIdentity, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	id, err := probeUpdateHealth(ctx, addr)
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		fmt.Fprintln(out, "Daemon health unobserved, skipping automatic restart.")
-		return false
+		return id, false
 	}
 	if reason := u.tags.daemonReason(id); reason != "" {
 		fmt.Fprintf(out, "Warning: %s, skipping automatic restart. Preserve the running build.\n", reason)
-		return false
+		return id, false
 	}
-	return true
+	order, err := compareReleaseVersions(id.Version, want)
+	if !validReleaseTag("v"+want) || len(u.tags[want]) != 40 || err != nil || order > 0 {
+		fmt.Fprintln(out, "Newer daemon or unverified release, skipping automatic restart.")
+		return id, false
+	}
+	return id, true
 }

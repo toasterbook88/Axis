@@ -334,10 +334,15 @@ tags. An unverified replacement stops the batch before the archive download.
 The same checks apply to the extracted binary. These checks establish
 source identity only. Review release notes for feature changes.
 
-After a successful replacement, AXIS skips automatic restart if the daemon
-cannot confirm a clean tagged build or the executable cannot be matched
-to a replaced file. Older daemons may lack this evidence. Check the daemon
-before restarting it manually. Use `--no-restart` to leave it running.
+Automatic restart requires a clean tagged daemon, a replaced executable
+and one verified listener. Older daemons may lack this evidence. AXIS checks
+the loaded service and its process before restarting it. Standalone restart
+also requires authenticated metadata and a verified Linux session scope.
+If ownership is unclear or the daemon is newer, AXIS leaves it running.
+
+After a restart, AXIS checks that a new process owns the socket and reports
+the expected release, revision and readiness. If verification fails, inspect
+the daemon before taking further action. Use `--no-restart` to leave it running.
 
 To roll back to a previous release, re-run the installer with the tag you want. It replaces an existing AXIS binary in place:
 

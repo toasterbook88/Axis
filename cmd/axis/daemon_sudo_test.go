@@ -32,6 +32,7 @@ type sudoRestartHarness struct {
 
 func (h *sudoRestartHarness) install(t *testing.T) {
 	t.Helper()
+	pid := 111
 	prevLookup, prevDeps := lookupSudoInvoker, restartServiceDeps
 	prevHealth, prevMeta, prevSpawn := restartFetchHealth, restartFetchMeta, restartSpawnDaemon
 	prevPoll, prevDeadline := restartPollInterval, restartReadyDeadline
@@ -41,6 +42,10 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 	}
 	restartServiceDeps = func() daemonServiceDependencies {
 		return daemonServiceDependencies{
+			process: updateProcesses{
+				listener: func(context.Context, string) (int, error) { return pid, nil },
+				metadata: func(ctx context.Context, addr string) (daemon.Metadata, error) { return restartFetchMeta(ctx, addr) },
+			},
 			goos:    h.goos,
 			homeDir: func() (string, error) { return "/root", nil },
 			uid:     func() int { return 0 },
@@ -49,8 +54,13 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 				h.calls = append(h.calls, name+" "+strings.Join(args, " "))
 				h.mu.Unlock()
 				if strings.Contains(strings.Join(args, " "), "show --all") || args[0] == "print" {
-					return fixtureLoadedService(t, h.goos, h.inv.home), nil
+					status := string(fixtureLoadedService(t, h.goos, h.inv.home))
+					if pid == 4242 {
+						status = strings.NewReplacer("MainPID=111", "MainPID=4242", "pid = 111", "pid = 4242").Replace(status)
+					}
+					return []byte(status), nil
 				}
+				pid = 4242
 				return nil, nil
 			},
 		}
@@ -59,7 +69,7 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 		h.mu.Lock()
 		h.healthAddrs = append(h.healthAddrs, addr)
 		h.mu.Unlock()
-		return daemonIdentity{Version: daemon.Version}, nil
+		return fixtureDaemon(daemon.Version), nil
 	}
 	restartFetchMeta = func(context.Context, string) (daemon.Metadata, error) {
 		h.mu.Lock()
@@ -113,6 +123,8 @@ func TestUpdateUnderSudoRestartsInvokerUserUnit(t *testing.T) {
 		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
 		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
 		"systemctl --user --machine=op@ restart " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
 	}
 	if got := h.calls; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("service-manager calls:\n got %q\nwant %q", got, want)
@@ -204,7 +216,7 @@ func TestUpdateUnderSudoKickstartsInvokerLaunchdAgent(t *testing.T) {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	want := "launchctl kickstart -k gui/501/" + daemonLaunchdLabel
-	if len(h.calls) != 3 || h.calls[2] != want {
+	if len(h.calls) != 5 || h.calls[2] != want || h.calls[3] != h.calls[0] || h.calls[4] != h.calls[0] {
 		t.Fatalf("expected %q after the print probe, got %q", want, h.calls)
 	}
 	if len(h.healthAddrs) == 0 || h.healthAddrs[0] != socket {
