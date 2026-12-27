@@ -60,6 +60,15 @@ var doctorCheckNodeSSH = func(ctx context.Context, node config.NodeConfig) error
 	return sshExec.Connect(ctx)
 }
 
+func doctorSSHDialBudget(spec config.SSHDialSpec) time.Duration {
+	perAttempt := spec.DialTimeoutSec
+	if perAttempt <= 0 {
+		perAttempt = 8
+	}
+	attempts := 1 + len(spec.Fallbacks)
+	return time.Duration(perAttempt*attempts) * time.Second
+}
+
 // doctorBackendStatus is the result of a local AI backend probe.
 type doctorBackendStatus struct {
 	Installed     bool
@@ -503,7 +512,8 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 
 			budgets := fmt.Sprintf("configured dial %ds / collect %ds, discovery dial %ds per attempt / collect %s",
 				spec.DialTimeoutSec, n.EffectiveCollectTimeout(), discovery.DialTimeoutSec(n), discovery.CollectTimeout(n))
-			sshCtx, cancel := context.WithTimeout(cmd.Context(), time.Duration(spec.DialTimeoutSec)*time.Second)
+			dialBudget := doctorSSHDialBudget(spec)
+			sshCtx, cancel := context.WithTimeout(cmd.Context(), dialBudget)
 			sshErr := doctorCheckNodeSSH(sshCtx, n)
 			cancel()
 			if sshErr != nil {
@@ -527,7 +537,7 @@ func runDoctor(cmd *cobra.Command, strict bool) error {
 			})
 
 			// Remote shell cost: slow login shells (fish+conda) break multi-probe collects.
-			meshCtx, meshCancel := context.WithTimeout(cmd.Context(), time.Duration(n.EffectiveDialTimeout()+5)*time.Second)
+			meshCtx, meshCancel := context.WithTimeout(cmd.Context(), dialBudget+5*time.Second)
 			shellMsg, shellWarn := doctorProbeRemoteShell(meshCtx, n)
 			meshCancel()
 			if shellWarn {

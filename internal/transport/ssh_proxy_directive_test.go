@@ -211,7 +211,7 @@ func TestConnectDialsWithDefaultsWhenSSHConfigFails(t *testing.T) {
 	}
 }
 
-func TestConnectKeepsTheMostRecentDialError(t *testing.T) {
+func TestConnectPreservesAllDialErrorsWithRefusal(t *testing.T) {
 	server, home := liveProxyServer(t)
 	stubSSHConfigPerHost(t, home, map[string]string{
 		"dead-1": proxyTestKeys + "hostname 127.0.0.1\nport 1\n",
@@ -221,8 +221,12 @@ func TestConnectKeepsTheMostRecentDialError(t *testing.T) {
 	exec := NewSSHExecutorFromDial("dead-1", server.Port(), "axis", 2, []string{"jumped", "dead-3"})
 	err := exec.Connect(context.Background())
 	wantDirectiveError(t, err, "jumped", "ProxyJump")
-	if msg := err.Error(); !strings.Contains(msg, "127.0.0.1:3:") || strings.Contains(msg, "127.0.0.1:1:") {
-		t.Fatalf("want only the most recent dial error (port 3): %q", msg)
+	msg := err.Error()
+	if !strings.Contains(msg, "127.0.0.1:1:") || !strings.Contains(msg, "127.0.0.1:3:") {
+		t.Fatalf("want both dial errors (port 1 and port 3) preserved: %q", msg)
+	}
+	if strings.Index(msg, "127.0.0.1:3:") > strings.Index(msg, "ProxyJump") {
+		t.Fatalf("dial errors should come before refusal: %q", msg)
 	}
 }
 
