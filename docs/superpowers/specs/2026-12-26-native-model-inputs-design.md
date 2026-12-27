@@ -22,7 +22,10 @@ change to single-node file planning and the llama-server start path.
    directory named `manifests` alone is insufficient evidence. A native
    profile can omit the artifact kind or specify `weights-path`.
 2. Recognize a canonical manifest path before opening a file or doing an
-   inventory lookup, including saved profiles and overrides. For a path
+   inventory lookup, including saved profiles, overrides and intermediate
+   symlink targets. Require lossless Unicode when a native path crosses
+   the JSON boundary. A changed filename can select a different file.
+   For a path
    request, compare cleaned paths before names
    and never replace an explicit path with a different file of the same name.
    For equally matching inventory entries on different targets, use the
@@ -66,6 +69,11 @@ The target read is bounded to four bytes. A local binary GGUF header can
 rule out a text spec. A 32 MiB sparse fixture formerly allocated over
 32 MiB during lookup. The header check in 27ae3bd58 leaves the remainder
 unread, covered by a counting reader and the same allocation probe.
+A second 32 MiB probe used a SafeTensors length prefix. Allocation
+rose from about 32 MiB at base to 77,274,104 bytes with the growing
+reader. Checking for NUL in the high length bytes in e6488ec12
+reduced this to 8,096 bytes on the same fixture. This measures lookup
+allocation, independent of loading a model into an inference engine.
 
 ## Alternatives
 
@@ -379,3 +387,34 @@ Verdict: revise
    pipe. Fixed in bfd532f0c by validating the original override first.
 
 Note: Both independent probes now pass, including the unopened pipe and both invalid spellings.
+
+Kind: diff
+Reviewer: fresh-context subagent (link and serialization review)
+Model: OpenAI
+Base: f9891775e
+Head: 3fa0dab9c
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Resolving only the final symlink destination missed intermediate
+   manifest directories in relocated stores. Fixed in e6488ec12 by
+   checking each expanded link with its remaining suffix.
+2. Major. JSON could replace invalid filename bytes and select another
+   file. Fixed in e6488ec12 with lossless path checks and a shared Unicode
+   validator for JSON specs and profiles.
+
+Note: Reproduced and reran the CLI probes with two distinct filenames and both chains of links.
+
+Kind: diff
+Reviewer: fresh-context subagent (binary lookup review)
+Model: OpenAI
+Base: f9891775e
+Head: 3fa0dab9c
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Minor. Reading an entire SafeTensors file more than doubled allocation
+   during local spec detection. Fixed in e6488ec12 by checking the
+   length prefix before reading the payload.
+
+Note: The counting reader and the independent sparse-file allocation probe both passed after the fix.
