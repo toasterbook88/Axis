@@ -15,7 +15,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/toasterbook88/axis/internal/models"
-	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // Prefer the exact path, then a model name, then a bare filename. Within
@@ -159,26 +158,34 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 	if err != nil || len(content) == 0 {
 		return nil, nil
 	}
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	var spec models.ModelSpec
 	if json.Valid(content) {
-		if !persist.ValidJSONUnicode(content) {
-			return nil, fmt.Errorf("invalid Unicode in model spec")
+		// Never retry a JSON object as YAML. YAML coercion and
+		// different field matching could drop an engine restriction.
+		if bytes.TrimSpace(content)[0] != '{' {
+			return nil, nil
 		}
-		// Reject case-folded duplicates before a later value can replace
-		// an explicit engine restriction. Keep extension fields readable.
-		var raw json.RawMessage
-		if err := persist.DecodeStrictJSON(content, &raw); err != nil {
+		if err := json.Unmarshal(content, &spec); err != nil {
+			return nil, fmt.Errorf("invalid model spec: %w", err)
+		}
+	} else {
+		var doc yaml.Node
+		dec := yaml.NewDecoder(bytes.NewReader(content))
+		if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+			return nil, nil
+		}
+		if err := checkSpecKeys(doc.Content[0]); err != nil {
 			return nil, err
 		}
-		// Never retry a JSON type error as YAML. YAML coercion and
-		// different field matching could drop an engine restriction.
-		err = json.Unmarshal(content, &spec)
-	} else {
-		err = yaml.Unmarshal(content, &spec)
+		if err := doc.Decode(&spec); err != nil {
+			return nil, fmt.Errorf("invalid model spec: %w", err)
+		}
+		if dec.Decode(&doc) != io.EOF {
+			return nil, fmt.Errorf("expected a single model spec")
+		}
 	}
-	if err == nil {
-		err = spec.Validate()
-	}
+	err = spec.Validate()
 	if err == nil {
 		return &spec, nil
 	}
@@ -187,6 +194,30 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 		return nil, fmt.Errorf("invalid model spec: %w", err)
 	}
 	return nil, nil
+}
+
+// A YAML document marker or comment can make JSON-shaped input reach
+// the case-sensitive YAML decoder. Require unambiguous launch fields.
+func checkSpecKeys(root *yaml.Node) error {
+	// Inspect the effective fields, including aliases and merged defaults.
+	var fields map[string]yaml.Node
+	if err := root.Decode(&fields); err != nil {
+		return err
+	}
+	for key, value := range fields {
+		for _, name := range []string{"weights_path", "format", "source", "supported_engines"} {
+			if key != name && strings.EqualFold(key, name) {
+				return fmt.Errorf("expected model spec field %q", name)
+			}
+		}
+		if value.Kind == yaml.AliasNode && value.Alias != nil {
+			value = *value.Alias
+		}
+		if key == "supported_engines" && value.Kind != yaml.SequenceNode {
+			return fmt.Errorf("supported_engines must be a list")
+		}
+	}
+	return nil
 }
 
 // Command-supplied paths can be spelled directly or nested in a local

@@ -286,12 +286,26 @@ func ParseNGPULayers(raw string) (*int, string, error) {
 	return &n, "", nil
 }
 
+// MarshalJSON refuses filenames that encoding/json would silently change.
+func (p ModelRunProfile) MarshalJSON() ([]byte, error) {
+	if !utf8.ValidString(p.WeightsPath) {
+		return nil, fmt.Errorf("weights path must be valid UTF-8")
+	}
+	type wire ModelRunProfile
+	return json.Marshal(wire(p))
+}
+
+func (p *ModelRunProfile) UnmarshalJSON(data []byte) error {
+	if !persist.ValidJSONUnicode(data) {
+		return fmt.Errorf("invalid Unicode in model profile")
+	}
+	type wire ModelRunProfile
+	return persist.DecodeStrictJSON(data, (*wire)(p))
+}
+
 // LoadModelRunProfile decodes one axis.model-run/v1 object.
 // A placement plan, or a document that wraps the profile, is rejected.
 func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
-	if !persist.ValidJSONUnicode(data) {
-		return ModelRunProfile{}, fmt.Errorf("invalid Unicode in model profile")
-	}
 	var header struct {
 		Schema string `json:"schema"`
 	}
@@ -302,7 +316,7 @@ func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
 		return ModelRunProfile{}, fmt.Errorf("expected axis.model-run/v1")
 	}
 	var profile ModelRunProfile
-	if err := persist.DecodeStrictJSON(data, &profile); err != nil {
+	if err := json.Unmarshal(data, &profile); err != nil {
 		return ModelRunProfile{}, err
 	}
 	return profile, nil
@@ -335,7 +349,32 @@ func CheckNativeWeights(format ModelFormat, source, weights string) error {
 func isOllamaArtifact(format ModelFormat, source, weights string) bool {
 	return strings.EqualFold(strings.TrimSpace(string(format)), EngineOllama) ||
 		strings.EqualFold(strings.TrimSpace(source), "ollama-manifest") ||
-		strings.Contains("/"+path.Clean(weights), "/.ollama/models/manifests/")
+		hasManifestPrefix(weights)
+}
+
+// Check each prefix before a later parent can remove it. A symlink
+// underneath the manifest store can change how many levels ".." climbs.
+func hasManifestPrefix(weights string) bool {
+	if !strings.Contains(weights, ".ollama") {
+		return false
+	}
+	var parts []string
+	for part := range strings.SplitSeq(weights, "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(parts) > 0 {
+				parts = parts[:len(parts)-1]
+			}
+		default:
+			parts = append(parts, part)
+			if n := len(parts); n >= 3 && parts[n-3] == ".ollama" && parts[n-2] == "models" && part == "manifests" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // HasOllamaWeight checks the requested path on this target only.

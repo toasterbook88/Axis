@@ -815,6 +815,7 @@ func TestNativeTargetInput(t *testing.T) {
 		{"archive link", "GGUF", false},
 		{"archive directory link", "GGUF", false},
 		{"relocated store", "GGUF", false},
+		{"relocated parent", "GGUF", false},
 		{"short", "GGU", false},
 		{"directory", "", false},
 		{"missing", "", false},
@@ -831,6 +832,25 @@ func TestNativeTargetInput(t *testing.T) {
 			case "missing":
 			case "directory":
 				w = filepath.Dir(w)
+			case "relocated parent":
+				archive := filepath.Join(dir, ".ollama/models/manifests")
+				store := filepath.Join(dir, "store")
+				for _, d := range []string{filepath.Dir(archive), filepath.Join(store, "nested/child")} {
+					if err := os.MkdirAll(d, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(store, "file"), []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				for link, dest := range map[string]string{archive: store, filepath.Join(store, "deep"): "nested/child", w: archive + "/deep/../../file"} {
+					if err := os.Symlink(dest, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := checkLocalModelPath(w); err == nil {
+					t.Error("parent navigation erased manifest prefix")
+				}
 			case "relocated store":
 				real := filepath.Join(dir, "store/models/manifests/item")
 				if err := os.MkdirAll(filepath.Dir(real), 0700); err != nil {

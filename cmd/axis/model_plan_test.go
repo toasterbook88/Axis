@@ -709,3 +709,80 @@ func TestNativeInventoryDoesNotExportLossyPath(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRestrictionSurvivesDocumentPrefix(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "model")
+	for _, prefix := range []string{"", "\ufeff", "---\n", "# exported\n", "\ufeff---\n"} {
+		for _, fields := range []string{`"supported_engines":null`, `"SUPPORTED_ENGINES":[]`, `"SUPPORTED_ENGINES":[],"supported_engines":["llama.cpp"]`, `"supported_engines":[]`} {
+			data := prefix + `{"schema":"axis.model-spec/v1","id":"sample","name":"sample","format":"gguf","memory":{"weight_size_mb":1},"weights_path":"/weights/sample.gguf",` + fields + "}"
+			if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := resolveModelSpec(file, nil)
+			if err == nil && s.CheckNativeWeights() == nil {
+				t.Errorf("lost restriction in %q %s", prefix, fields)
+			}
+		}
+	}
+}
+
+func TestNativeSerializationNeverSubstitutesPath(t *testing.T) {
+	for _, suffix := range []string{"\xff", "\ufffd"} {
+		p := "/weights/item-" + suffix + ".gguf"
+		for _, value := range []any{models.ModelSpecFromPath(p, 1<<30), models.ModelRunProfile{WeightsPath: p}} {
+			data, err := json.Marshal(value)
+			if suffix == "\xff" && err == nil {
+				t.Errorf("lossy %T export: %q", value, data)
+			}
+			if suffix == "\ufffd" && (err != nil || !bytes.Contains(data, []byte(p))) {
+				t.Errorf("lost real Unicode filename in %T: %v", value, err)
+			}
+		}
+	}
+}
+
+func TestNativeCheckAfterEngineOverride(t *testing.T) {
+	for flag, value := range map[string]string{"ollama-model": "demo:latest", "mlx-model": "/weights/demo"} {
+		p := models.ModelRunProfile{Schema: models.ModelRunSchema, Node: "target", Engine: models.EngineLlamaCpp,
+			WeightsPath: "/weights/.ollama/models/manifests/registry.example/library/demo/latest",
+			BindHost:    "127.0.0.1", Port: 12345, PortSource: models.PortSourceExplicit}
+		c := modelStartCmd()
+		if err := c.Flags().Set("from-plan", writeProfile(t, p)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+		result, err := profileForModelStart(c, "", "", 0)
+		if err != nil || result.Validate() != nil || result.WeightsPath != "" || result.Engine == models.EngineLlamaCpp {
+			t.Errorf("failed %s override: %v %v", flag, err, result.Validate())
+		}
+	}
+}
+
+func TestNativeDecodeNeverSubstitutesPath(t *testing.T) {
+	for _, input := range []string{"\xff", `\udfff`, `\ud811`, `a","WEIGHTS_PATH":"b`} {
+		data := []byte(`{"weights_path":"` + input + `"}`)
+		for _, dst := range []any{&models.ModelSpec{}, &models.ModelRunProfile{}} {
+			if err := json.Unmarshal(data, dst); err == nil {
+				t.Errorf("ambiguous %T accepted %q", dst, data)
+			}
+		}
+	}
+}
+
+func TestNativeSpecYAMLReferences(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "spec.yaml")
+	for _, engines := range []string{"[llama.cpp]", "[]"} {
+		data := "defaults: &defaults\n  weights_path: /weights/a.gguf\n  supported_engines: &engines " + engines + "\n" +
+			"<<: *defaults\nschema: axis.model-spec/v1\nid: demo\nname: demo\nformat: gguf\n" +
+			"memory:\n  weight_size_mb: 128\nsupported_engines: *engines\n"
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := resolveModelSpec(file, nil)
+		if err != nil || s.WeightsPath != "/weights/a.gguf" || (s.CheckNativeWeights() == nil) != (engines != "[]") {
+			t.Errorf("YAML references changed the model or engine list for %s: %v", engines, err)
+		}
+	}
+}

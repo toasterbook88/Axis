@@ -120,10 +120,6 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		if cmd.Flags().Changed("weights") {
 			profile.WeightsPath = weights
 			profile.Volume = ""
-		} else if profile.Engine == "" || profile.Engine == models.EngineLlamaCpp {
-			if err := checkSuppliedWeights("", "", profile.WeightsPath); err != nil {
-				return models.ModelRunProfile{}, err
-			}
 		}
 		if cmd.Flags().Changed("port") {
 			profile.Port = port
@@ -144,6 +140,13 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 	}
 	if err := applyChangedStartFlags(cmd, &profile); err != nil {
 		return models.ModelRunProfile{}, err
+	}
+	// An explicit engine override can discard a saved native path.
+	// Inspect only the effective path before looking up the target.
+	if (profile.Engine == "" || profile.Engine == models.EngineLlamaCpp) && !cmd.Flags().Changed("weights") {
+		if err := checkSuppliedWeights("", "", profile.WeightsPath); err != nil {
+			return models.ModelRunProfile{}, err
+		}
 	}
 	return profile, nil
 }

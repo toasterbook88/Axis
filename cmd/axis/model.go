@@ -1667,8 +1667,8 @@ const targetWeightPathCheck = `axis_native_path() (
                 ..) clean=${clean%/*} ;;
                 *) clean=$clean/$seg ;;
             esac
+            case "$clean" in */.ollama/models/manifests) return 1 ;; esac
         done
-        case "$clean" in */.ollama/models/manifests/*) return 1 ;; esac
         return 0
     }
     dir= links=0

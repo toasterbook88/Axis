@@ -3,11 +3,14 @@ package models
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // ModelFormat identifies the artifact format of a model.
@@ -84,6 +87,34 @@ type ModelSpec struct {
 	ParallelismModes []string                `json:"parallelism_modes,omitempty" yaml:"parallelism_modes,omitempty"`
 	Source           string                  `json:"source,omitempty" yaml:"source,omitempty"`
 	ObservedAt       time.Time               `json:"observed_at" yaml:"observed_at"`
+}
+
+// MarshalJSON refuses filenames that encoding/json would silently change.
+func (s ModelSpec) MarshalJSON() ([]byte, error) {
+	if !utf8.ValidString(s.WeightsPath) {
+		return nil, fmt.Errorf("weights path must be valid UTF-8")
+	}
+	type wire ModelSpec
+	return json.Marshal(wire(s))
+}
+
+// UnmarshalJSON allows extension fields while guarding
+// case-insensitive engine keys and lossless filenames.
+func (s *ModelSpec) UnmarshalJSON(data []byte) error {
+	if !persist.ValidJSONUnicode(data) {
+		return fmt.Errorf("invalid Unicode in model spec")
+	}
+	var fields map[string]json.RawMessage
+	if err := persist.DecodeStrictJSON(data, &fields); err != nil {
+		return err
+	}
+	for k, v := range fields {
+		if strings.EqualFold(k, "supported_engines") && string(v) == "null" {
+			return fmt.Errorf("supported_engines must be a list")
+		}
+	}
+	type wire ModelSpec
+	return json.Unmarshal(data, (*wire)(s))
 }
 
 // Validate ensures required fields are set and memory values are coherent.
