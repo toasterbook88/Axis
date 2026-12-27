@@ -1,3 +1,15 @@
+## v0.38.0 (2026-12-27)
+
+### Features
+
+* Reuse verified last-good configured dial endpoints in memory across discovery sweeps when a node's observed `stable_id` matches its pin, dropping cached targets on any failure or identity mismatch and periodically retrying the configured order (#792).
+* Add read-only `axis doctor` checks for resolved daemon service `ExecStart` mismatches, stale configured RFC1918 LAN endpoints against live node addresses, and cross-node `nodes.yaml` roster drift via `axis doctor --peer-status` (#793).
+
+### Fixes
+
+* Enforce context deadlines and cancellation during SSH `Client.NewSession()` across `Run`, `RunWithStdin`, and `Stream`, closing stalled clients immediately so hung remote `sshd` sessions cannot block sweeps or commands (#794).
+* Give `axis doctor` a per-endpoint SSH dial budget across fallback addresses, classify SSH handshake failures with leading causes and remediation hints (`unknown host key`, `host key mismatch`, `auth rejected`), and preserve per-address errors across fallbacks (#791).
+
 ## v0.37.0 (2026-12-27)
 
 ### Features
