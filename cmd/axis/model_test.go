@@ -1147,3 +1147,77 @@ func TestNativeManifestUnderLogicalWorkingDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeIntermediateManifestLinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink("storage", filepath.Join(root, ".ollama")); err != nil {
+		t.Fatal(err)
+	}
+	dir := "models/manifests/registry.example/library/item"
+	if err := os.MkdirAll(filepath.Join(root, "storage", dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "data")
+	if err := os.WriteFile(outside, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(".ollama", dir, "latest")
+	for name, target := range map[string]string{p: outside, "archive": "./.ollama", "link": p, "copy": "link"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"link", "copy", filepath.Join("archive", dir, "latest")} {
+		if _, err := inspectModelInput(filepath.Join(root, name)); err == nil || !strings.Contains(err.Error(), "Ollama") {
+			t.Errorf("alias %q: %v", name, err)
+		}
+	}
+}
+
+func TestNativePathSurvivesJSON(t *testing.T) {
+	dir := t.TempDir()
+	raw, corrected := filepath.Join(dir, "item-\xff.gguf"), filepath.Join(dir, "item-\ufffd.gguf")
+	if err := os.WriteFile(raw, []byte("{}"), 0600); err != nil {
+		t.Skipf("non-UTF-8 path unavailable: %v", err)
+	}
+	if err := os.WriteFile(corrected, []byte("GGUF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap := testSnap()
+	snap.Nodes[0].Resources.Volumes[0].Mount = dir
+	stubModelSnapshot(t, snap)
+	out := filepath.Join(dir, "profile.json")
+	c := modelPlanCmd()
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&bytes.Buffer{})
+	c.SetArgs([]string{raw, "--write-profile", out, "--port", "12345"})
+	err := c.Execute()
+	if _, statErr := os.Stat(out); err == nil || !os.IsNotExist(statErr) {
+		t.Errorf("saved lossy path: %v %v", err, statErr)
+	}
+	valid := models.ModelSpecFromPath(corrected, 1<<30)
+	spec, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := json.Marshal(models.NewPlanProfile(snap.Nodes[0], valid, 12345, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile, err := models.LoadModelRunProfile(p); err != nil || profile.WeightsPath != corrected {
+		t.Fatalf("legitimate Unicode path: %v %q", err, profile.WeightsPath)
+	}
+	for _, invalid := range []string{"\xff", `\ud800`, `\udfff`} {
+		bad := func(data []byte) []byte { return bytes.ReplaceAll(data, []byte("\ufffd"), []byte(invalid)) }
+		if _, err := models.LoadModelRunProfile(bad(p)); err == nil {
+			t.Errorf("lossy saved profile: %q", invalid)
+		}
+		f := filepath.Join(dir, "spec.json")
+		if err := os.WriteFile(f, bad(spec), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inspectModelInput(f); err == nil {
+			t.Errorf("lossy spec: %q", invalid)
+		}
+	}
+}

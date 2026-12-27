@@ -1,14 +1,15 @@
 package models
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 const (
@@ -288,6 +289,9 @@ func ParseNGPULayers(raw string) (*int, string, error) {
 // LoadModelRunProfile decodes one axis.model-run/v1 object.
 // A placement plan, or a document that wraps the profile, is rejected.
 func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
+	if !persist.ValidJSONUnicode(data) {
+		return ModelRunProfile{}, fmt.Errorf("invalid Unicode in model profile")
+	}
 	var header struct {
 		Schema string `json:"schema"`
 	}
@@ -297,15 +301,9 @@ func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
 	if header.Schema != ModelRunSchema {
 		return ModelRunProfile{}, fmt.Errorf("expected axis.model-run/v1")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var profile ModelRunProfile
-	if err := dec.Decode(&profile); err != nil {
+	if err := persist.DecodeStrictJSON(data, &profile); err != nil {
 		return ModelRunProfile{}, err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return ModelRunProfile{}, fmt.Errorf("expected axis.model-run/v1")
 	}
 	return profile, nil
 }
@@ -322,6 +320,9 @@ func CheckModelInputPath(input string) error {
 // CheckNativeWeights checks the original spelling before a planner can
 // normalize a path. A parent after a symlink may select another file.
 func CheckNativeWeights(format ModelFormat, source, weights string) error {
+	if !utf8.ValidString(weights) || strings.IndexByte(weights, 0) >= 0 {
+		return fmt.Errorf("weights path must be valid UTF-8 without NUL bytes")
+	}
 	if strings.TrimSpace(weights) != weights || strings.Contains("/"+weights+"/", "/../") {
 		return fmt.Errorf("weights path must not contain parent components or boundary whitespace")
 	}

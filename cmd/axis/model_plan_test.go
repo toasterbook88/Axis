@@ -665,9 +665,11 @@ func TestNativeSpecPathSeparateFromWeights(t *testing.T) {
 }
 
 func TestNativeBinaryWeightsSkipSpecRead(t *testing.T) {
-	r := strings.NewReader("GGUF\x03\x00\x00\x00" + strings.Repeat("x", 16384))
-	if data, err := readSpecContent(r); err != nil || data != nil || r.Len() == 0 {
-		t.Fatalf("read binary weights as a spec: %d bytes remaining, error %v", r.Len(), err)
+	for _, header := range []string{"GGUF\x03\x00\x00\x00", "\x48\x00\x00\x00\x00\x00\x00\x00"} {
+		r := strings.NewReader(header + strings.Repeat("x", 16384))
+		if data, err := readSpecContent(r); err != nil || data != nil || r.Len() == 0 {
+			t.Fatalf("read binary weights as a spec: %d bytes remaining, error %v", r.Len(), err)
+		}
 	}
 	text := "GGUF: text field\nname: sample\n"
 	if data, err := readSpecContent(strings.NewReader(text)); err != nil || string(data) != text {
