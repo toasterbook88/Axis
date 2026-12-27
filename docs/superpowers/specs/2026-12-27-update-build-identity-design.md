@@ -307,3 +307,53 @@ Verdict: approve-with-changes
    flag, including when authenticated metadata is unavailable under sudo.
 
 Note: Reproduced both gaps with simulated ownership and health payloads.
+
+Kind: diff
+Reviewer: fresh-context subagent (first loaded service review)
+Model: OpenAI
+Base: f9891775e
+Head: e3e1faa5b
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A Unix URI could address a different listener. Fixed in
+   dcd70ef24 with explicit literal service addresses.
+2. Major. Standalone metadata could contradict health. Fixed in
+   344f94dea by matching authenticated metadata, health, listener,
+   session and installed file again before one signal.
+3. Major. Changed flags could retain the same executable and address.
+   Fixed in dcd70ef24 with complete command and unit identity checks.
+4. Major. A timeout or inconsistent status could imply manager absence.
+   Fixed in dcd70ef24 by declining indeterminate replies.
+5. Minor. A malformed daemon release could pass version comparison.
+   Fixed in ae43cd2d9 by requiring valid release identifiers.
+6. Minor. A repeated empty path could mask the requested target.
+   Fixed in ae43cd2d9 by validating all occurrences before requests.
+7. Minor. A special unit file could stall inspection. Fixed in
+   dcd70ef24 by opening a bounded regular file without blocking.
+
+Note: Replayed all seven probes. The new process tests use complete matching evidence before introducing each change. No real service was restarted.
+
+Kind: diff
+Reviewer: fresh-context subagent (second loaded service review)
+Model: OpenAI
+Base: f9891775e
+Head: e3e1faa5b
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Health could change before standalone termination.
+   Fixed in 344f94dea by repeating the identity checks after the
+   grace window and before signaling the verified process.
+2. Major. A service with no address can inherit another socket.
+   Fixed in dcd70ef24 by requiring an explicit loaded address.
+3. Major. Changed unit arguments could bypass revalidation.
+   Fixed in dcd70ef24 with the complete effective command and file.
+4. Minor. An inherited address flag could misdirect a manual probe.
+   Fixed in dcd70ef24 by checking the daemon start flag set.
+5. Minor. Whitespace in a release identifier could be normalized away.
+   Fixed in ae43cd2d9 with raw tag validation.
+6. Minor. An alias through a parent directory counted a shadow twice.
+   Fixed in ae43cd2d9 by counting physical destinations.
+
+Note: Replayed all six probes. Commits 056ece9e4 and 344f94dea also cover shared readiness, full revision evidence, downgrade prevention, one signal and verification of the new listener.
