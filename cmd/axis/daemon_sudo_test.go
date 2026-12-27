@@ -32,6 +32,7 @@ type sudoRestartHarness struct {
 
 func (h *sudoRestartHarness) install(t *testing.T) {
 	t.Helper()
+	pid := 111
 	prevLookup, prevDeps := lookupSudoInvoker, restartServiceDeps
 	prevHealth, prevMeta, prevSpawn := restartFetchHealth, restartFetchMeta, restartSpawnDaemon
 	prevPoll, prevDeadline := restartPollInterval, restartReadyDeadline
@@ -41,6 +42,10 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 	}
 	restartServiceDeps = func() daemonServiceDependencies {
 		return daemonServiceDependencies{
+			process: updateProcesses{
+				listener: func(context.Context, string) (int, error) { return pid, nil },
+				metadata: func(ctx context.Context, addr string) (daemon.Metadata, error) { return restartFetchMeta(ctx, addr) },
+			},
 			goos:    h.goos,
 			homeDir: func() (string, error) { return "/root", nil },
 			uid:     func() int { return 0 },
@@ -48,6 +53,14 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 				h.mu.Lock()
 				h.calls = append(h.calls, name+" "+strings.Join(args, " "))
 				h.mu.Unlock()
+				if strings.Contains(strings.Join(args, " "), "show --all") || args[0] == "print" {
+					status := string(fixtureLoadedService(t, h.goos, h.inv.home))
+					if pid == 4242 {
+						status = strings.NewReplacer("MainPID=111", "MainPID=4242", "pid = 111", "pid = 4242").Replace(status)
+					}
+					return []byte(status), nil
+				}
+				pid = 4242
 				return nil, nil
 			},
 		}
@@ -56,7 +69,7 @@ func (h *sudoRestartHarness) install(t *testing.T) {
 		h.mu.Lock()
 		h.healthAddrs = append(h.healthAddrs, addr)
 		h.mu.Unlock()
-		return daemonIdentity{Version: daemon.Version}, nil
+		return fixtureDaemon(daemon.Version), nil
 	}
 	restartFetchMeta = func(context.Context, string) (daemon.Metadata, error) {
 		h.mu.Lock()
@@ -96,18 +109,22 @@ func writeManagedUnit(t *testing.T, home, execStart string) {
 // user manager is addressed explicitly, and readiness is read from /health on
 // the unit's address.
 func TestUpdateUnderSudoRestartsInvokerUserUnit(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
-	writeManagedUnit(t, home, "/usr/local/bin/axis daemon start --addr /srv/op/axis.sock --refresh 1m")
+	writeManagedUnit(t, home, target+" daemon start --addr /srv/op/axis.sock --refresh 1m")
 	h := &sudoRestartHarness{goos: "linux", inv: sudoInvoker{name: "op", uid: 1000, home: home}}
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", []string{"/usr/local/bin/axis"}, daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	want := []string{
-		"systemctl --user --machine=op@ is-active --quiet " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
 		"systemctl --user --machine=op@ restart " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
+		"systemctl --user --machine=op@ show --all " + updateServiceProperties + " " + daemonSystemdUnit,
 	}
 	if got := h.calls; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("service-manager calls:\n got %q\nwant %q", got, want)
@@ -123,20 +140,20 @@ func TestUpdateUnderSudoRestartsInvokerUserUnit(t *testing.T) {
 	}
 }
 
-// A managed unit without --addr is polled on the invoker's default socket,
-// never on root's.
-func TestUpdateUnderSudoPollsInvokerDefaultSocket(t *testing.T) {
+// An absent --addr cannot prove which socket the manager inherited.
+func TestUpdateUnderSudoDeclinesImplicitSocket(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
-	writeManagedUnit(t, home, "/usr/local/bin/axis daemon start")
+	writeManagedUnit(t, home, target+" daemon start")
 	h := &sudoRestartHarness{goos: "linux", inv: sudoInvoker{name: "op", uid: 1000, home: home}}
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", []string{"/usr/local/bin/axis"}, daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
-	if want := filepath.Join(home, ".axis", "axis.sock"); len(h.healthAddrs) == 0 || h.healthAddrs[0] != want {
-		t.Fatalf("expected poll on %s, got %q", want, h.healthAddrs)
+	if len(h.healthAddrs) != 0 || strings.Contains(strings.Join(h.calls, "\n"), " restart ") || !strings.Contains(out.String(), "skipping") {
+		t.Fatalf("uncertain address: calls=%v polls=%v output=%s", h.calls, h.healthAddrs, out.String())
 	}
 }
 
@@ -148,7 +165,7 @@ func TestUpdateUnderSudoWithoutInvokerServiceNeverSpawnsRootDaemon(t *testing.T)
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", []string{"/usr/local/bin/axis"}, daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "axis")), daemon.Version, &out); err != nil {
 		t.Fatalf("a skipped restart must not fail the update: %v", err)
 	}
 	if h.spawns != 0 || h.metaFetches != 0 {
@@ -164,7 +181,7 @@ func TestUpdateUnderSudoLookupFailureNeverSpawnsRootDaemon(t *testing.T) {
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", []string{"/usr/local/bin/axis"}, daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/root/.axis/axis.sock", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "axis")), daemon.Version, &out); err != nil {
 		t.Fatalf("a skipped restart must not fail the update: %v", err)
 	}
 	if h.spawns != 0 || len(h.calls) != 0 {
@@ -177,12 +194,14 @@ func TestUpdateUnderSudoLookupFailureNeverSpawnsRootDaemon(t *testing.T) {
 
 // launchd needs no manager rewrite: root may address the invoker's GUI domain.
 func TestUpdateUnderSudoKickstartsInvokerLaunchdAgent(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
+	socket := filepath.Join(home, "custom.sock")
 	dir := filepath.Join(home, "Library", "LaunchAgents")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plist, err := renderDaemonService("darwin", "/usr/local/bin/axis", "/Users/op/.axis/axis.sock", "1m", home)
+	plist, err := renderDaemonService("darwin", target, socket, "1m", home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,14 +212,14 @@ func TestUpdateUnderSudoKickstartsInvokerLaunchdAgent(t *testing.T) {
 	h.install(t)
 
 	var out bytes.Buffer
-	if err := restartAfterUpdate(context.Background(), "/var/root/.axis/axis.sock", []string{"/usr/local/bin/axis"}, daemon.Version, &out); err != nil {
+	if err := restartAfterUpdate(context.Background(), "/var/root/.axis/axis.sock", fixtureUpdate(t, target), daemon.Version, &out); err != nil {
 		t.Fatalf("restartAfterUpdate: %v\n%s", err, out.String())
 	}
 	want := "launchctl kickstart -k gui/501/" + daemonLaunchdLabel
-	if len(h.calls) != 2 || h.calls[1] != want {
+	if len(h.calls) != 5 || h.calls[2] != want || h.calls[3] != h.calls[0] || h.calls[4] != h.calls[0] {
 		t.Fatalf("expected %q after the print probe, got %q", want, h.calls)
 	}
-	if len(h.healthAddrs) == 0 || h.healthAddrs[0] != "/Users/op/.axis/axis.sock" {
+	if len(h.healthAddrs) == 0 || h.healthAddrs[0] != socket {
 		t.Fatalf("expected poll on the plist's --addr, got %q", h.healthAddrs)
 	}
 }

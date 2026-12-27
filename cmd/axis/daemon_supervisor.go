@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/toasterbook88/axis/internal/daemon"
 )
 
@@ -32,6 +32,10 @@ type supervisedService struct {
 	execPath string
 	// addr is the --addr the service passes to "daemon start" ("" if absent).
 	addr string
+	// Automatic restarts pin the complete managed file, including flags.
+	unit     os.FileInfo
+	contents [32]byte
+	pid      int
 }
 
 // restartServiceDeps supplies the service-manager seams used by the restart
@@ -52,6 +56,9 @@ var detectSupervisor = func(ctx context.Context, deps daemonServiceDependencies)
 		return supervisorNone, supervisedService{}, err
 	}
 
+	if deps.verifyLoaded {
+		return inspectUpdateService(ctx, deps, path)
+	}
 	switch deps.goos {
 	case "linux":
 		// Check that the unit file exists and is AXIS-managed.
@@ -90,15 +97,32 @@ var detectSupervisor = func(ctx context.Context, deps daemonServiceDependencies)
 // serviceFromArgs reads the binary and the --addr value from a service's
 // argv as written by renderDaemonService.
 func serviceFromArgs(args []string) supervisedService {
-	var svc supervisedService
-	if len(args) > 0 {
-		svc.execPath = args[0]
+	if len(args) < 3 || args[0] == "" {
+		return supervisedService{}
 	}
-	for i := 1; i+1 < len(args); i++ {
-		if args[i] == "--addr" {
-			svc.addr = args[i+1]
-			break
+	// Reuse the CLI's flags, including those inherited from both parents,
+	// without constructing unrelated commands or running any hooks.
+	var cacheAddr string
+	root := &cobra.Command{Use: "axis"}
+	bindRootFlags(root, new(bool))
+	root.AddCommand(daemonStartGroup(&cacheAddr))
+	cmd, rest, err := root.Find(args[1:])
+	if err != nil || cmd.CommandPath() != "axis daemon start" {
+		return supervisedService{}
+	}
+	if err := cmd.ParseFlags(rest); err != nil || cmd.Flags().NArg() != 0 || validateDaemonStart(cmd, nil) != nil {
+		return supervisedService{}
+	}
+	svc := supervisedService{execPath: args[0]}
+	if cmd.Flags().Changed("addr") {
+		addr, err := cmd.Flags().GetString("addr")
+		if err != nil || strings.TrimSpace(addr) == "" {
+			return supervisedService{}
 		}
+		if _, err := daemonListenAddr(addr); err != nil {
+			return supervisedService{}
+		}
+		svc.addr = addr
 	}
 	return svc
 }
@@ -106,40 +130,70 @@ func serviceFromArgs(args []string) supervisedService {
 // systemdExecStartArgs splits the ExecStart line written by renderDaemonService
 // into argv, undoing systemdArgument's quoting and %-escaping.
 func systemdExecStartArgs(unit string) []string {
+	var rest string
+	var inService, found bool
 	for line := range strings.SplitSeq(unit, "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "ExecStart=") {
+		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
-		rest := strings.TrimPrefix(line, "ExecStart=")
-		var args []string
-		for {
-			rest = strings.TrimLeft(rest, " \t")
-			if rest == "" {
-				return args
+		if strings.HasSuffix(line, "\\") {
+			return nil // continued directives are not emitted by AXIS
+		}
+		if line[0] == '[' {
+			inService = line == "[Service]"
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		switch strings.TrimSpace(key) {
+		case "Type":
+			if inService && strings.TrimSpace(value) != "simple" {
+				return nil
 			}
-			var arg string
-			if rest[0] == '"' {
-				quoted, err := strconv.QuotedPrefix(rest)
-				if err != nil {
-					return args
-				}
-				arg, _ = strconv.Unquote(quoted)
-				rest = rest[len(quoted):]
-			} else if i := strings.IndexAny(rest, " \t"); i >= 0 {
-				arg, rest = rest[:i], rest[i:]
-			} else {
-				arg, rest = rest, ""
+		case "ExecStart":
+			if !inService || !ok || found {
+				return nil
 			}
-			args = append(args, strings.ReplaceAll(arg, "%%", "%"))
+			rest, found = value, true
 		}
 	}
-	return nil
+	var args []string
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return args
+		}
+		var arg string
+		if rest[0] == '"' {
+			quoted, err := strconv.QuotedPrefix(rest)
+			if err != nil {
+				return nil
+			}
+			arg, err = strconv.Unquote(quoted)
+			rest = rest[len(quoted):]
+			if err != nil || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+				return nil
+			}
+		} else {
+			end := strings.IndexAny(rest, " \t")
+			if end < 0 {
+				end = len(rest)
+			}
+			arg, rest = rest[:end], rest[end:]
+			if strings.ContainsAny(arg, "\"'\\") {
+				return nil
+			}
+		}
+		args = append(args, strings.ReplaceAll(arg, "%%", "%"))
+	}
 }
 
 // launchdProgramArguments returns the unescaped <string> values of the
 // plist's ProgramArguments array.
 func launchdProgramArguments(plist string) []string {
+	if strings.Count(plist, "<key>ProgramArguments</key>") != 1 || strings.Contains(plist, "<key>Program</key>") {
+		return nil
+	}
 	idx := strings.Index(plist, "<key>ProgramArguments</key>")
 	if idx < 0 {
 		return nil
@@ -160,7 +214,7 @@ func launchdProgramArguments(plist string) []string {
 		arr = arr[i+len("<string>"):]
 		j := strings.Index(arr, "</string>")
 		if j < 0 {
-			return args
+			return nil
 		}
 		args = append(args, html.UnescapeString(arr[:j]))
 		arr = arr[j+len("</string>"):]
@@ -201,54 +255,39 @@ func restartViaSupervisor(ctx context.Context, deps daemonServiceDependencies, s
 // It detects the active supervisor and restarts through it. If no supervisor
 // is active, it falls back to the standalone restart path.
 //
-// replacedPaths are the paths just updated (for update); if non-empty, the
+// update.files records the successful replacements. On update the
 // service ExecStart must be among them or the restart is skipped with a
 // warning. This prevents restarting a daemon that would bring back an old
 // binary.
 //
 // wantVersion is the version the restarted daemon must report: the installed
 // release after an update, or this binary's own version for a plain restart.
-func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies, addr string, replacedPaths []string, wantVersion string, out io.Writer) error {
+func restartSupervisedDaemon(ctx context.Context, deps daemonServiceDependencies, addr string, update installedUpdate, wantVersion string, out io.Writer) error {
+	deps.verifyLoaded = update.files != nil
 	sup, svc, err := detectSupervisor(ctx, deps)
 	if err != nil {
-		return err
-	}
-	if sup == supervisorNone {
-		// The standalone path respawns this binary. After an update that
-		// did not replace it (--path, or --all with this install skipped),
-		// the respawned daemon would still be the old version: skip the
-		// restart rather than kill a working daemon and time out.
-		if len(replacedPaths) > 0 {
-			exe, exeErr := restartSpawnExecutable()
-			if exeErr != nil || !pathAmong(exe, replacedPaths) {
-				fmt.Fprintf(out, "Warning: this binary (%s) was not updated; skipping standalone daemon restart. Restart the daemon from an updated install.\n", orDefault(exe, "unknown path"))
-				return nil
-			}
-		}
-		return restartDaemonExpecting(ctx, addr, wantVersion, out)
-	}
-	return restartThroughSupervisor(ctx, deps, sup, svc, addr, replacedPaths, wantVersion, pollDaemonVersion, out)
-}
-
-// restartThroughSupervisor restarts a detected supervised daemon and waits
-// for it to report wantVersion through poll.
-func restartThroughSupervisor(ctx context.Context, deps daemonServiceDependencies, sup supervisorType, svc supervisedService, addr string, replacedPaths []string, wantVersion string, poll func(context.Context, string, string, io.Writer) error, out io.Writer) error {
-	// For update: verify the service exec path was among the replaced paths.
-	if len(replacedPaths) > 0 && svc.execPath != "" {
-		if !pathAmong(svc.execPath, replacedPaths) {
-			fmt.Fprintf(out, "Warning: service exec path %s was not updated; skipping daemon restart\n", svc.execPath)
+		if deps.verifyLoaded {
+			fmt.Fprintln(out, "Cannot verify the active service, skipping automatic restart.")
 			return nil
 		}
+		return err
+	}
+	if update.files != nil {
+		if sup == supervisorNone {
+			return update.restartStandalone(ctx, deps, addr, wantVersion, out)
+		}
+		return update.restartThroughSupervisor(ctx, deps, sup, svc, wantVersion, out)
+	}
+	if sup == supervisorNone {
+		return restartStandaloneDaemon(ctx, addr, wantVersion, out)
+	}
+	if svc.execPath == "" {
+		return fmt.Errorf("cannot determine daemon command and address for managed service")
 	}
 	if err := restartViaSupervisor(ctx, deps, sup, out); err != nil {
 		return err
 	}
-	// Poll where the service actually listens: a unit installed with
-	// "daemon service install --addr" serves there, not on the default.
-	if svc.addr != "" {
-		addr = svc.addr
-	}
-	return poll(ctx, addr, wantVersion, out)
+	return pollDaemonVersion(ctx, orDefault(svc.addr, addr), wantVersion, out)
 }
 
 // pollDaemonVersion polls daemon.FetchMeta until the daemon reports
@@ -257,15 +296,6 @@ func pollDaemonVersion(ctx context.Context, addr, wantVersion string, out io.Wri
 	return pollForDaemonVersion(ctx, addr, wantVersion, out, func(ctx context.Context, addr string) (string, error) {
 		meta, err := restartFetchMeta(ctx, addr)
 		return meta.Version, err
-	})
-}
-
-// pollDaemonHealthVersion is pollDaemonVersion over the unauthenticated
-// /health endpoint, for callers that do not hold the daemon owner's API token.
-func pollDaemonHealthVersion(ctx context.Context, addr, wantVersion string, out io.Writer) error {
-	return pollForDaemonVersion(ctx, addr, wantVersion, out, func(ctx context.Context, addr string) (string, error) {
-		id, err := restartFetchHealth(ctx, addr)
-		return id.Version, err
 	})
 }
 
@@ -293,8 +323,7 @@ func pollForDaemonVersion(ctx context.Context, addr, wantVersion string, out io.
 // then delegates to restartSupervisedDaemon. Under sudo it restarts the
 // invoking user's service instead of root's. wantVersion is the release just
 // installed; the updating binary's own version is the old one.
-// It is a var so tests can override it.
-var restartAfterUpdate = func(ctx context.Context, addr string, replacedPaths []string, wantVersion string, out io.Writer) error {
+func restartAfterUpdate(ctx context.Context, addr string, update installedUpdate, wantVersion string, out io.Writer) error {
 	deps := restartServiceDeps()
 	inv, underSudo, err := lookupSudoInvoker()
 	if err != nil {
@@ -302,47 +331,67 @@ var restartAfterUpdate = func(ctx context.Context, addr string, replacedPaths []
 		return nil
 	}
 	if !underSudo {
-		return restartSupervisedDaemon(ctx, deps, addr, replacedPaths, wantVersion, out)
+		return restartSupervisedDaemon(ctx, deps, addr, update, wantVersion, out)
 	}
-	return restartSudoInvokerDaemon(ctx, deps, inv, replacedPaths, wantVersion, out)
+	return restartSudoInvokerDaemon(ctx, deps, inv, update, wantVersion, out)
 }
 
 // daemonIdentity is the build identity a running daemon reports on /health.
 type daemonIdentity struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
+	PublicationID string    `json:"publication_id"`
+	CollectedAt   time.Time `json:"cache_collected_at"`
+	RefreshCount  int64     `json:"refresh_count"`
+	StartedAt     time.Time `json:"started_at"`
+	Version       string    `json:"version"`
+	Commit        string    `json:"commit"`
+	BuildClean    bool      `json:"build_clean"`
+	RestartReady  bool      `json:"restart_ready"`
+	CacheReady    bool      `json:"cache_ready"`
+	CacheStale    bool      `json:"cache_stale"`
+	CacheError    string    `json:"cache_last_error"`
+	Status        string    `json:"status"`
+	Name          string    `json:"name"`
+}
+
+func (id daemonIdentity) consistent() bool {
+	return (id.Name == "" || id.Name == "axis") && (id.Status == "" || id.Status == "ok") &&
+		(!id.RestartReady || id.CacheReady && !id.CacheStale && id.CacheError == "")
 }
 
 // versionQueryDaemon queries the daemon's /health endpoint and returns its
 // version and commit. It returns an error if the daemon is not responding.
 func versionQueryDaemon(ctx context.Context, addr string) (daemonIdentity, error) {
+	var id daemonIdentity
+	err := queryDaemonIdentity(ctx, addr, "/health", "", &id)
+	return id, err
+}
+
+// Keep both observations on the exact endpoint. Never follow redirects
+// or silently accept conflicting identity fields.
+func queryDaemonIdentity(ctx context.Context, addr, endpoint, token string, dst any) error {
 	client, baseURLAddr := daemon.HttpClientForAddr(addr)
+	// A TCP connection to the old daemon can outlive a listener handoff.
+	// Unix sockets already have a dedicated non-pooling transport.
+	if client.Transport == nil {
+		client.Transport = &http.Transport{DisableKeepAlives: true}
+	}
+	// A redirect describes another endpoint, not the service we may restart.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	baseURL := daemon.NormalizeAddr(baseURLAddr)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+endpoint, nil)
 	if err != nil {
-		return daemonIdentity{}, err
+		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return daemonIdentity{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return daemonIdentity{}, fmt.Errorf("health check returned %s", resp.Status)
+		return fmt.Errorf("daemon identity request returned %s", resp.Status)
 	}
-	var id daemonIdentity
-	if err := json.NewDecoder(resp.Body).Decode(&id); err != nil {
-		return daemonIdentity{}, err
-	}
-	return id, nil
-}
-
-// pathAmong reports whether path names the same file as any of paths.
-func pathAmong(path string, paths []string) bool {
-	for _, p := range paths {
-		if sameFile(p, path) {
-			return true
-		}
-	}
-	return false
+	return readIdentityJSON(resp.Body, dst)
 }

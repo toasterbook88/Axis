@@ -353,7 +353,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 
 	// Call with a path that doesn't match the service exec.
 	var out bytes.Buffer
-	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", []string{"/other/path/axis"}, daemon.Version, &out)
+	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, writeOldBinary(t, t.TempDir(), "other")), daemon.Version, &out)
 	if err != nil {
 		t.Fatalf("restartSupervisedDaemon: %v", err)
 	}
@@ -369,6 +369,7 @@ ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
 // restartSupervisedDaemon proceeds when the service exec path is among
 // the replaced paths.
 func TestRestartSupervisedDaemonProceedsWhenServiceExecUpdated(t *testing.T) {
+	target := writeOldBinary(t, t.TempDir(), "axis")
 	home := t.TempDir()
 	unitDir := filepath.Join(home, ".config", "systemd", "user")
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
@@ -376,37 +377,52 @@ func TestRestartSupervisedDaemonProceedsWhenServiceExecUpdated(t *testing.T) {
 	}
 	unitContent := `# Managed by AXIS.
 [Service]
-ExecStart=/usr/local/bin/axis daemon start --addr /tmp/axis.sock --refresh 1m
+ExecStart=` + target + ` daemon start --addr /tmp/axis.sock --refresh 1m
 `
 	if err := os.WriteFile(filepath.Join(unitDir, "axis.service"), []byte(unitContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	var restartCalled bool
+	pid := 111
+	var polled []string
 	deps := daemonServiceDependencies{
+		process: updateProcesses{
+			listener: func(context.Context, string) (int, error) { return pid, nil },
+			metadata: func(_ context.Context, addr string) (daemon.Metadata, error) {
+				polled = append(polled, addr)
+				return fixtureMetadata(current(), pid, target), nil
+			},
+		},
 		goos:    "linux",
 		homeDir: func() (string, error) { return home, nil },
 		uid:     func() int { return 1000 },
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if len(args) > 1 && args[1] == "show" {
+				status := string(fixtureLoadedService(t, "linux", home))
+				if restartCalled {
+					status = strings.Replace(status, "MainPID=111", "MainPID=4242", 1)
+				}
+				return []byte(status), nil
+			}
 			if name == "systemctl" && len(args) > 0 && args[0] == "--user" && len(args) > 1 && args[1] == "restart" {
 				restartCalled = true
+				pid = 4242
 			}
 			return nil, nil
 		},
 	}
 
-	// Mock restartFetchMeta to return current version so pollDaemonVersion succeeds.
-	prevFetch := restartFetchMeta
-	defer func() { restartFetchMeta = prevFetch }()
-	var polled []string
-	restartFetchMeta = func(_ context.Context, addr string) (daemon.Metadata, error) {
+	prevHealth := restartFetchHealth
+	t.Cleanup(func() { restartFetchHealth = prevHealth })
+	restartFetchHealth = func(_ context.Context, addr string) (daemonIdentity, error) {
 		polled = append(polled, addr)
-		return serving(), nil
+		return fixtureDaemon(current()), nil
 	}
 
 	// Call with the matching path.
 	var out bytes.Buffer
-	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", []string{"/usr/local/bin/axis"}, daemon.Version, &out)
+	err := restartSupervisedDaemon(context.Background(), deps, "127.0.0.1:1", fixtureUpdate(t, target), daemon.Version, &out)
 	if err != nil {
 		t.Fatalf("restartSupervisedDaemon: %v", err)
 	}

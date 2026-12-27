@@ -1,6 +1,11 @@
 package daemon
 
-import "time"
+import (
+	"runtime/debug"
+	"time"
+
+	"github.com/toasterbook88/axis/internal/buildinfo"
+)
 
 type ToolDef struct {
 	Name        string         `json:"name"`
@@ -10,6 +15,18 @@ type ToolDef struct {
 
 type ToolsResponse struct {
 	Tools []ToolDef `json:"tools"`
+}
+
+// Cache the immutable toolchain settings once, not on every health poll.
+var healthSource = func() buildinfo.Source {
+	info, _ := debug.ReadBuildInfo()
+	return buildinfo.ReadSource(info)
+}()
+
+// Serving is the readiness predicate shared by manual and automatic
+// restarts. Cache readiness alone does not cover ledger or mesh changes.
+func (meta Metadata) Serving(wantVersion string) bool {
+	return meta.Version == wantVersion && meta.Ready && !meta.LedgerUnavailable && !meta.Stale && meta.LastError == "" && !meta.MeshRestartRequired
 }
 
 func HealthPayload(meta *Metadata) map[string]any {
@@ -22,6 +39,9 @@ func HealthPayload(meta *Metadata) map[string]any {
 		return payload
 	}
 
+	if meta.Serving(Version) {
+		payload["restart_ready"] = true
+	}
 	payload["cache_ready"] = meta.Ready
 	if meta.PublicationID != "" {
 		payload["publication_id"] = meta.PublicationID
@@ -52,6 +72,10 @@ func HealthPayload(meta *Metadata) map[string]any {
 	}
 	if meta.Commit != "" {
 		payload["commit"] = meta.Commit
+		if healthSource.MatchesDisplay(meta.Commit) {
+			payload["build_clean"] = true
+			payload["commit"] = healthSource.Revision
+		}
 	}
 	if !meta.StartedAt.IsZero() {
 		payload["started_at"] = meta.StartedAt.Format(time.RFC3339)

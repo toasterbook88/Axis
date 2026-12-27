@@ -331,7 +331,7 @@ func TestInstallReleaseDoesNotReplaceOnChecksumFailure(t *testing.T) {
 	defer func() { inspectBinary = prevInspect }()
 	inspectBinary = func(path string) (installInfo, error) {
 		abs := mustAbs(path)
-		return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0"}, nil
+		return installInfo{Path: abs, Resolved: abs, IsAxis: true, Version: "0.1.0", Build: fixtureBuild("0.1.0")}, nil
 	}
 
 	archive := buildTestArchive(t, []byte("NEW-BINARY-CONTENT"))
@@ -365,8 +365,8 @@ func TestInstallReleaseDoesNotReplaceOnChecksumFailure(t *testing.T) {
 		ghAsset{Name: "checksums.txt", BrowserDownloadURL: srv.URL + "/checksums.txt"},
 	)
 
-	if err := installRelease(cmd, rel, version, []string{target}, "", modePath, true, errOut, out); err == nil {
-		t.Fatal("expected installRelease to fail on checksum mismatch")
+	if err := installRelease(cmd, rel, version, []string{target}, "", fixtureTags(t, "0.1.0", "1.0.0"), true, errOut, out); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("expected checksum mismatch, got %v", err)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil {
