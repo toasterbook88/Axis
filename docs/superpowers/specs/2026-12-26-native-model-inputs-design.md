@@ -250,3 +250,36 @@ Verdict: revise
    names. Fixed in bf7ee51a2 by requiring an explicit input in either order.
 
 Note: A fake runner confirmed dispatch. Both regression tests now pass.
+
+Kind: diff
+Reviewer: fresh-context subagent (first follow-up)
+Model: OpenAI
+Base: f9891775e
+Head: eca3ddc90
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. Empty engine lists were treated as omitted. Fixed in 05b04f593
+   in direct construction and through literal JSON input.
+2. Minor. Qualified name collisions ignored non-Ollama residents. Fixed in
+   05b04f593 by considering every exact runtime match.
+
+Note: Both failure probes passed after the changes.
+
+Kind: diff
+Reviewer: fresh-context subagent (second follow-up)
+Model: OpenAI
+Base: f9891775e
+Head: eca3ddc90
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Empty JSON and YAML engine lists allowed dispatch. Fixed in
+   05b04f593 by distinguishing nil from an explicit empty list.
+2. Major. A parent component leading to a valid local spec prevented
+   planning. Fixed in 05b04f593 by applying the weights restrictions to
+   the resolved weights and retaining early manifest rejection.
+3. Minor. Identical namespaced residents on different runtimes silently
+   selected one runtime. Fixed in 05b04f593 in both snapshot orders.
+
+Note: Reproduced all three cases, then reran the probes and native tests successfully.
