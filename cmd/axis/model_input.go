@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -140,11 +142,28 @@ func wideTextBOM(b []byte) bool {
 	return bytes.HasPrefix(b, []byte("\xff\xfe")) || bytes.HasPrefix(b, []byte("\xfe\xff"))
 }
 
+// Preserve indentation unless an exporter added whitespace before a
+// byte order mark. JSON needs the UTF-8 marker removed. YAML needs a
+// UTF-16 marker retained to select the right byte order.
+func modelDocumentStart(data []byte) []byte {
+	for {
+		text := bytes.TrimLeftFunc(data, unicode.IsSpace)
+		switch {
+		case bytes.HasPrefix(text, []byte("\xef\xbb\xbf")):
+			data = text[3:]
+		case wideTextBOM(text):
+			return text
+		default:
+			return data
+		}
+	}
+}
+
 // A GGUF version or the high bytes of a SafeTensors header length
 // contain NUL. A text spec may have any filename, even a weights suffix.
 func readSpecContent(r io.Reader) ([]byte, error) {
 	reader := bufio.NewReader(r)
-	header, err := reader.Peek(9)
+	header, err := reader.Peek(512)
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
@@ -152,9 +171,18 @@ func readSpecContent(r io.Reader) ([]byte, error) {
 		// A binary length can coincide with a UTF-16 byte order mark.
 		// In that case also require the start of the SafeTensors JSON.
 		length := header[6] == 0 && header[7] == 0
-		safetensors := length && len(header) == 9 && header[8] == '{'
-		if safetensors || (!wideTextBOM(header) && (length ||
-			(bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header[:8], 0) >= 0))) {
+		safetensors := length && len(header) >= 9 && header[8] == '{'
+		gguf := bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header[:8], 0) >= 0
+		if gguf || safetensors || (length && !wideTextBOM(modelDocumentStart(header))) {
+			return nil, nil
+		}
+	}
+	// Validate just the first tar block. Member names can look like
+	// YAML or JSON. Never open, extract or scan the archive contents.
+	if len(header) == 512 && bytes.IndexByte(header, 0) >= 0 {
+		member, err := tar.NewReader(bytes.NewReader(header)).Next()
+		// PAX and GNU extended headers need the following block.
+		if member != nil || (errors.Is(err, io.ErrUnexpectedEOF) && string(header[257:262]) == "ustar") {
 			return nil, nil
 		}
 	}
@@ -188,14 +216,6 @@ func localModelSpec(input string) (*models.ModelSpec, error) {
 	}
 	if len(content) == 0 {
 		return nil, nil
-	}
-	// Some exporters insert whitespace before a byte order mark.
-	for {
-		trimmed := bytes.TrimLeft(content, " \t\r\n")
-		if !bytes.HasPrefix(trimmed, []byte("\xef\xbb\xbf")) {
-			break
-		}
-		content = trimmed[3:]
 	}
 	var spec models.ModelSpec
 	declared, err := decodeModelDocument(content, &spec)
@@ -240,6 +260,7 @@ func (f modelFields) isSpec() bool {
 }
 
 func decodeModelDocument(content []byte, spec *models.ModelSpec) (bool, error) {
+	content = modelDocumentStart(content)
 	if json.Valid(content) {
 		// Observe every top-level key before binding. A later duplicate
 		// must not hide a declaration. ModelSpec rejects ambiguity in

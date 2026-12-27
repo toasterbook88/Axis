@@ -858,47 +858,52 @@ func TestNativeNameTiesNeedAPath(t *testing.T) {
 }
 
 func TestNativeArchiveAndWideText(t *testing.T) {
-	var archive bytes.Buffer
-	writer := tar.NewWriter(&archive)
-	payload := `{"schemaVersion":2}`
-	if err := writer.WriteHeader(&tar.Header{Name: "metadata.json", Mode: 0600, Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Write([]byte(payload)); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
 	file := filepath.Join(t.TempDir(), "model.gguf")
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", filepath.Dir(file),
 		models.DiskWeight{Name: "model", Path: file, Bytes: 1 << 30, Format: "gguf"})}}
-	if err := os.WriteFile(file, archive.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if spec, err := resolveModelSpec(file, snap); err != nil || spec.Memory.WeightSizeMB != 1024 {
-		t.Fatalf("local tar blocked exact inventory: %+v, %v", spec, err)
+	for _, member := range []string{"metadata.json", "fixture:latest/metadata.json", "registry.example:5000/team/fixture/latest", "[files]/{metadata}.json"} {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		payload := `{"schemaVersion":2}`
+		if err := writer.WriteHeader(&tar.Header{Name: member, Mode: 0600, Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, archive.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if spec, err := resolveModelSpec(file, snap); err != nil || spec.Memory.WeightSizeMB != 1024 {
+			t.Fatalf("local tar blocked exact inventory: %+v, %v", spec, err)
+		}
 	}
 	// NULs in UTF-16 must not turn a spec into a file request.
-	for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
-		for _, suffix := range []string{"[]\n", "["} {
-			wide := order.AppendUint16(nil, 0xfeff)
-			for _, c := range []byte("id: demo\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 1}\nweights_path: /weights/model.gguf\nsupported_engines: " + suffix) {
-				wide = order.AppendUint16(wide, uint16(c))
-			}
-			if err := os.WriteFile(file, wide, 0600); err != nil {
-				t.Fatal(err)
-			}
-			spec, err := resolveModelSpec(file, snap)
-			if suffix == "[" {
-				if err == nil {
-					t.Errorf("accepted truncated %s spec", order)
+	for _, prefix := range []string{"", " ", "\n", "\t\xef\xbb\xbf \n", "\u00a0"} {
+		for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
+			for _, suffix := range []string{"[]\n", "["} {
+				wide := order.AppendUint16([]byte(prefix), 0xfeff)
+				for _, c := range []byte("id: demo\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 1}\nweights_path: /weights/model.gguf\nsupported_engines: " + suffix) {
+					wide = order.AppendUint16(wide, uint16(c))
 				}
-			} else if err != nil || spec.SupportedEngines == nil || spec.CheckNativeWeights() == nil {
-				t.Errorf("%s lost explicit engine restriction: %+v, %v", order, spec, err)
+				if err := os.WriteFile(file, wide, 0600); err != nil {
+					t.Fatal(err)
+				}
+				spec, err := resolveModelSpec(file, snap)
+				if suffix == "[" {
+					if err == nil {
+						t.Errorf("accepted truncated %s spec", order)
+					}
+				} else if err != nil || spec.SupportedEngines == nil || spec.CheckNativeWeights() == nil {
+					t.Errorf("%s lost explicit engine restriction: %+v, %v", order, spec, err)
+				}
 			}
 		}
 	}
+
 }
 
 func TestNativeLocalDocumentIdentity(t *testing.T) {
