@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/toasterbook88/axis/internal/api"
 	axisbuildinfo "github.com/toasterbook88/axis/internal/buildinfo"
 	"github.com/toasterbook88/axis/internal/persist"
@@ -41,6 +43,10 @@ func readIdentityJSON(r io.Reader, dst any) error {
 // revision into a network request. An absent tag cannot authorize a write.
 type releaseTags map[string]string
 
+// Network and build evidence must be valid as supplied. Operator-facing
+// version comparisons also accept whitespace and an omitted v prefix.
+func validReleaseTag(tag string) bool { return semver.IsValid(tag) }
+
 func fetchReleaseTags() (releaseTags, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/tags?per_page=100", updateAPIBase, updateOwner, updateRepo)
 	resp, err := updateGetFunc(url)
@@ -62,18 +68,21 @@ func fetchReleaseTags() (releaseTags, error) {
 	}
 	tags := make(releaseTags)
 	for _, tag := range page {
-		if !strings.HasPrefix(tag.Name, "v") {
+		if !validReleaseTag(tag.Name) {
 			continue
 		}
 		v := strings.TrimPrefix(tag.Name, "v")
 		sha := tag.Commit.SHA
-		if _, dup := tags[v]; dup || len(sha) != 40 || v == "" {
+		if _, dup := tags[v]; dup || len(sha) != 40 {
 			return nil, fmt.Errorf("ambiguous or invalid release tag")
 		}
 		if _, err := hex.DecodeString(sha); err != nil {
 			return nil, fmt.Errorf("invalid tag revision")
 		}
 		tags[v] = strings.ToLower(sha)
+	}
+	if len(tags) == 0 {
+		return nil, fmt.Errorf("no release tags in response")
 	}
 	return tags, nil
 }
@@ -118,7 +127,7 @@ func (b updateBuild) refusal(version string, tags releaseTags) string {
 		return "unverified source revision"
 	case b.source.GOOS != runtime.GOOS || b.source.GOARCH != runtime.GOARCH:
 		return "incompatible or unverified platform"
-	case version == "" || b.moduleVersion != "v"+version:
+	case !validReleaseTag(b.moduleVersion) || b.moduleVersion != "v"+version:
 		return "unverified module version"
 	case tags[version] == "":
 		return "unverified release tag"
@@ -171,9 +180,10 @@ func (tags releaseTags) checkFile(info installInfo, selfPath string) string {
 var probeUpdateHealth = versionQueryDaemon
 
 func (tags releaseTags) daemonReason(id daemonIdentity) string {
-	tag := tags[strings.TrimPrefix(id.Version, "v")]
+	version := strings.TrimPrefix(id.Version, "v")
+	tag := tags[version]
 	switch {
-	case tag == "" || id.Commit == "":
+	case !validReleaseTag("v"+version) || tag == "" || id.Commit == "":
 		return "unverified daemon revision"
 	case !id.BuildClean || strings.HasSuffix(id.Commit, "-dirty"):
 		return "unverified daemon cleanliness"

@@ -95,7 +95,7 @@ func newUpdateRedirectPolicy() func(*http.Request, []*http.Request) error {
 func updateCmd() *cobra.Command {
 	var checkOnly bool
 	var updateAll bool
-	var targetPath string
+	var targetPaths []string
 	var noRestart bool
 
 	cmd := &cobra.Command{
@@ -120,7 +120,12 @@ func updateCmd() *cobra.Command {
 			"Automatic restart requires a verified clean daemon and a replaced executable.\n" +
 			"Use --no-restart to skip restarting the daemon after a successful update.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("path") {
+			var targetPath string
+			if len(targetPaths) > 1 {
+				return fmt.Errorf("--path may be specified only once")
+			}
+			if len(targetPaths) == 1 {
+				targetPath = targetPaths[0]
 				if strings.TrimSpace(targetPath) == "" {
 					return fmt.Errorf("--path requires a nonempty install path")
 				}
@@ -133,7 +138,7 @@ func updateCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&checkOnly, "check", "c", false, "report update status for the running binary and known shadows without installing")
 	cmd.Flags().BoolVar(&updateAll, "all", false, "update all validated older installs (PATH + common locations), not only the running binary")
-	cmd.Flags().StringVar(&targetPath, "path", "", "update a specific axis binary at this path")
+	cmd.Flags().StringArrayVar(&targetPaths, "path", nil, "update a specific axis binary at this `path` (once only)")
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "skip restarting the daemon after a successful update")
 	return cmd
 }
@@ -196,7 +201,7 @@ func runUpdate(cmd *cobra.Command, checkOnly, updateAll bool, targetPath string,
 
 	if !checkOnly {
 		if len(shadows) > 0 {
-			fmt.Fprintf(out, "Other known installs: %d (use --check for details)\n", len(shadows))
+			fmt.Fprintf(out, "Other known install paths: %d (use --check for details)\n", len(shadows))
 		}
 		if !updateAll && targetPath == "" {
 			if axisbuildinfo.UpdateManagedBy != "" {
@@ -272,7 +277,8 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 			shadows = append(shadows, explicit)
 		}
 	}
-	stale := 0
+	// Display all aliases, but count the same physical destination only once.
+	stale := make(map[string]bool)
 	canUpdateAll := reason == "" && tags[latest] != "" && explicit == ""
 	for _, path := range shadows {
 		label := "Shadow"
@@ -298,7 +304,7 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 			canUpdateAll = false
 		case rel < 0:
 			status = "stale"
-			stale++
+			stale[orDefault(info.Resolved, info.Path)] = true
 		case rel > 0:
 			status = "newer, will not be downgraded"
 		default:
@@ -309,8 +315,8 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 			fmt.Fprintf(out, "Warning: %s revision differs from running CLI\n", strings.ToLower(label))
 		}
 	}
-	if stale > 0 && canUpdateAll {
-		fmt.Fprintf(out, "Run `axis update --all` to refresh %d stale shadow install(s).\n", stale)
+	if len(stale) > 0 && canUpdateAll {
+		fmt.Fprintf(out, "Run `axis update --all` to refresh %d stale shadow install(s).\n", len(stale))
 	}
 }
 
@@ -601,7 +607,7 @@ func fetchLatestRelease() (*ghRelease, error) {
 	if err := readIdentityJSON(resp.Body, &rel); err != nil {
 		return nil, err
 	}
-	if _, err := compareReleaseVersions(axisbuildinfo.Version, strings.TrimPrefix(rel.TagName, "v")); err != nil || !strings.HasPrefix(rel.TagName, "v") || strings.HasPrefix(rel.TagName, "vv") {
+	if !validReleaseTag(rel.TagName) {
 		return nil, fmt.Errorf("invalid latest release tag")
 	}
 	return &rel, nil

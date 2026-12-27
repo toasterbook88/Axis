@@ -29,7 +29,8 @@ func TestUpdateRejectsUnselectedTargets(t *testing.T) {
 		return nil, errors.New("unexpected request")
 	}
 	installReplaceExecutable = func(string, []byte) error { writes++; return errors.New("unexpected replacement") }
-	for _, args := range [][]string{{"fleet"}, {"other", "--check"}, {"--path="}, {"--path", ""}, {"--path", " "}, {"--path=", "--all"}, {"--all", "--path", "example"}} {
+	for _, args := range [][]string{{"fleet"}, {"other", "--check"}, {"--path="}, {"--path", ""}, {"--path", " "}, {"--path=", "--all"}, {"--all", "--path", "example"},
+		{"--path=", "--path", "other"}, {"--path", "one", "--path", "another"}} {
 		cmd := updateCmd()
 		cmd.SetOut(io.Discard)
 		cmd.SetErr(io.Discard)
@@ -187,6 +188,8 @@ func TestUpdateTagEvidence(t *testing.T) {
 		"[" + tag + "]", "[" + tag + "," + tag + "]", "null", "{}", "[]", "[" + tag + "]{}",
 		strings.Replace("["+tag+"]", fixtureRevision("1.0.0"), "abcdef0", 1),
 		"[" + tag + "]" + strings.Repeat(" ", 1<<20),
+		strings.Replace("["+tag+"]", "v1.0.0", "vdevelopment", 1),
+		strings.Replace("["+tag+"]", "v1.0.0", "v 1.0.0", 1),
 	} {
 		updateGetFunc = func(url string) (*http.Response, error) {
 			if !strings.HasSuffix(url, "/tags?per_page=100") {
@@ -762,5 +765,53 @@ func TestUpdateRequiresLoadedCommand(t *testing.T) {
 	text := "program = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
 	if !matchesLoadedAgent(text, args) || matchesLoadedAgent(strings.Replace(text, "custom", "different", 1), args) || matchesLoadedAgent(text+text, args) || matchesLoadedAgent("", args) {
 		t.Fatal("loaded agent identity mismatch")
+	}
+}
+
+func TestUpdateRequiresRawReleaseVersion(t *testing.T) {
+	before := updateGetFunc
+	t.Cleanup(func() { updateGetFunc = before })
+	for _, tag := range []string{"vdevelopment", "v 1.2.3", "v1.2.3 ", "vv1.2.3", "v1.02.3", "v1.2.3\t"} {
+		version := strings.TrimPrefix(tag, "v")
+		tags := releaseTags{version: fixtureRevision(version)}
+		if tags.daemonReason(daemonIdentity{Version: version, Commit: tags[version], BuildClean: true}) == "" {
+			t.Errorf("daemon accepted %q", tag)
+		}
+		updateGetFunc = func(string) (*http.Response, error) {
+			body, _ := json.Marshal(ghRelease{TagName: tag})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		}
+		if _, err := fetchLatestRelease(); err == nil {
+			t.Errorf("latest release accepted %q", tag)
+		}
+	}
+}
+
+func TestUpdateShadowCountIgnoresDirectoryAliases(t *testing.T) {
+	fixtureCheck(t)
+	dir := t.TempDir()
+	file := writeOldBinary(t, dir, "axis")
+	link := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	const previous = "0.1.0"
+	original := inspectBinary
+	inspectBinary = func(p string) (installInfo, error) {
+		if sameFile(p, file) {
+			return installInfo{IsAxis: true, Path: p, Resolved: file, Version: previous, Build: fixtureBuild(previous)}, nil
+		}
+		return original(p)
+	}
+	cmd := updateCmd()
+	cmd.SetContext(t.Context())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	alias := filepath.Join(link, "axis")
+	reportCheck(cmd, fixtureTags(t, previous, current()), resolveSelfPath(), []string{file, alias}, "", current(), 0)
+	for _, want := range []string{"refresh 1 stale", file, alias} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %s: %s", want, out.String())
+		}
 	}
 }
