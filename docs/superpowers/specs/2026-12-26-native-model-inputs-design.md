@@ -213,3 +213,37 @@ Verdict: approve-with-changes
    kinds and a control for an omitted kind.
 
 Note: The reviewer tested planning, projection and saved profiles with a fake runner.
+
+Kind: diff
+Reviewer: fresh-context subagent (first integration review)
+Model: OpenAI
+Base: f9891775e
+Head: 9189d13c8
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Name-only disk matches overrode an Ollama resident's identity
+   and weight size. Fixed in bf7ee51a2 with exact path precedence and
+   collision tests in both snapshot orders.
+2. Minor. Two preflight failures produced the same script dump in the
+   command and receipt. Fixed in bf7ee51a2 with distinct markers and a
+   local runner test that also checks the underlying error.
+
+Note: Reproduced the three failing probes and reran them after the fix.
+
+Kind: diff
+Reviewer: fresh-context subagent (second integration review)
+Model: OpenAI
+Base: f9891775e
+Head: 9189d13c8
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A saved plan ignored a spec's engine restriction. Fixed in
+   bf7ee51a2 before ranking and in direct profile construction. Both
+   paths have controls for omitted and dual-engine lists.
+2. Minor. Snapshot order selected the runtime for ambiguous resident
+   names. Fixed in bf7ee51a2 by requiring an explicit input in either order.
+
+Note: Reproduced the saved-profile dispatch using a fake runner and the
+order-dependent results. The new regression tests passed after the fix.
