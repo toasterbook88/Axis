@@ -497,3 +497,38 @@ Verdict: revise
    manifest check. Fixed in 232b671e9 with relocated store coverage.
 
 Note: The isolated collector, both number variants and all link spellings passed on replay.
+
+Kind: diff
+Reviewer: fresh-context subagent (first input path review)
+Model: OpenAI
+Base: f9891775e
+Head: 20a7f9581
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A byte order mark let JSON reach the YAML decoder and
+   lose engine restrictions. Fixed in 9599879cc by recognizing the
+   prefix and checking YAML fields after resolving aliases.
+2. Major. A parent component after a second link could erase a
+   manifest prefix. Fixed in 9599879cc by inspecting each prefix
+   locally and in the launch command.
+3. Minor. Serializing a spec with an invalid filename could select a
+   different file. Fixed in 9599879cc on both spec and profile wires.
+
+Note: Replayed all three independent cases including fake dispatch and valid Unicode controls.
+
+Kind: diff
+Reviewer: fresh-context subagent (second input path review)
+Model: OpenAI
+Base: f9891775e
+Head: 20a7f9581
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Prefixed JSON with mixed-case engine keys could produce a
+   native launch. Fixed in 9599879cc with prefixed and unprefixed tests.
+2. Minor. Checking a saved path before an explicit Ollama or MLX
+   override blocked a valid engine change. Fixed in 9599879cc by
+   checking the effective profile after applying the flags.
+
+Note: Replayed both engine overrides and prefixed JSON dispatch. Repository truth requires a separate connected gate.
