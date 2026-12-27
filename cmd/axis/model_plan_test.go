@@ -794,11 +794,29 @@ func TestNativeCollectedManifestNames(t *testing.T) {
 	row.Path = "/archive/.ollama/models/manifests/registry.example/library/fixture"
 	row.Name = "fixture"
 	checkCollectedNames(t, row, "library/fixture")
+	row.Path = "/archive/.ollama/models/manifests/registry.example/team/library/latest"
+	row.Name = "latest"
+	checkCollectedNames(t, row, "team/library")
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", "/weights", row)}}
+	observeModelNodes(snap)
+	stubModelSnapshot(t, snap)
+	profile := filepath.Join(t.TempDir(), "launch.json")
+	cmd := modelPlanCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"team/library:latest", "--port", "12345", "--write-profile", profile})
+	if err := cmd.Execute(); err == nil {
+		t.Error("archived model accepted")
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Errorf("unexpected archive profile: %v", err)
+	}
 }
 
 func checkCollectedNames(t *testing.T, row models.DiskWeight, qualified string) {
 	t.Helper()
-	for _, input := range []string{"fixture:latest", "fixture", qualified + ":latest", qualified, "registry.example/" + qualified + ":latest", "registry.example/" + qualified} {
+	short := filepath.Base(qualified)
+	for _, input := range []string{short + ":latest", short, qualified + ":latest", qualified, "registry.example/" + qualified + ":latest", "registry.example/" + qualified} {
 		worker := nativeTestNode("worker", "/weights", row)
 		snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{worker}}
 		observeModelNodes(snap)
@@ -844,6 +862,7 @@ func TestNativeLocalDocumentIdentity(t *testing.T) {
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, row)}}
 	for _, doc := range []string{`{"id":17,"schemaVersion":2,"layers":[]}`, `{"source":{"type":"archive"},"memory":1}`, "schema: archive/v1\nformat: {version: 1}\n", "FORMAT: {version: 1}\nSOURCE: {type: archive}\n",
 		`{"schemaVersion":2,"labels":{"Id":1,"id":2}}`, "id: 12\n---\narchive: 1\n",
+		"? [one, two]\n: archive\nid: 2\n", "# archive\n\x00\x01{\xff\n",
 		"- id: 42\n  name: archive\n  weights_path: reference\n"} {
 		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
 			t.Fatal(err)
@@ -852,7 +871,9 @@ func TestNativeLocalDocumentIdentity(t *testing.T) {
 			t.Errorf("archive %q suppressed exact inventory: %+v %v", doc, s, err)
 		}
 	}
-	for _, doc := range []string{`{"schema":"axis.model-spec/v1","id":17}`, `{"id":17,"weights_path":"/weights/a"}`, `{"id":17,"supported_engines":[]}`, "schema: axis.model-spec/v1\nformat: {version: 1}\n", "supported_engines: []\nformat: {version: 1}\n"} {
+	for _, doc := range []string{`{"schema":"axis.model-spec/v1","id":17}`, `{"id":17,"weights_path":"/weights/a"}`, `{"id":17,"supported_engines":[]}`, "schema: axis.model-spec/v1\nformat: {version: 1}\n", "supported_engines: []\nformat: {version: 1}\n",
+		"? [one, two]\n: archive\nsupported_engines: []\n",
+		"? [one, two]\n: archive\ndefaults: &base {supported_engines: []}\n<<: *base\n"} {
 		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
 			t.Fatal(err)
 		}

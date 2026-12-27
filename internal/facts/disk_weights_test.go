@@ -308,6 +308,7 @@ func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
 func TestNativeQualifiedManifestLabels(t *testing.T) {
 	checkNativeCollectorLabels(t, "team/fixture/latest", "fixture:latest", "team/fixture")
 	checkNativeCollectorLabels(t, "library/fixture", "fixture", "library/fixture")
+	checkNativeCollectorLabels(t, "team/library/latest", "latest", "team/library")
 }
 
 func checkNativeCollectorLabels(t *testing.T, rel, label, qualified string) {
@@ -319,7 +320,7 @@ func checkNativeCollectorLabels(t *testing.T, rel, label, qualified string) {
 	if len(rows) != 1 || rows[0].Name != label {
 		t.Fatalf("changed catalog label: %+v", rows)
 	}
-	for _, name := range []string{"fixture", qualified, qualified + ":latest", "registry.example/" + qualified, "registry.example/" + qualified + ":latest"} {
+	for _, name := range []string{filepath.Base(qualified), qualified, qualified + ":latest", "registry.example/" + qualified, "registry.example/" + qualified + ":latest"} {
 		if !rows[0].MatchesManifestName(name) {
 			t.Errorf("missing alias %q", name)
 		}

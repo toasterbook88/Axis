@@ -99,12 +99,13 @@ func (w DiskWeight) MatchesManifestName(input string) bool {
 	if len(fields) < 2 {
 		return false
 	}
-	// Both collectors also accept registry/library/model with no tag.
+	// In registry/library/model the tag is omitted. In a full
+	// registry/namespace/model/tag path even "library" can be a model.
 	name := rel
-	if fields[len(fields)-2] != "library" {
+	if len(fields) >= 4 || fields[len(fields)-2] != "library" {
 		name = strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1]
 	}
-	if SameOllamaName(name, input) {
+	if SameOllamaName(name, input) || SameOllamaName(path.Base(name), input) {
 		return true
 	}
 	_, short, ok := strings.Cut(name, "/")

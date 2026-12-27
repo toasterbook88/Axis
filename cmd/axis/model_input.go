@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -266,6 +267,82 @@ func decodeModelDocument(content []byte, spec *models.ModelSpec) (bool, error) {
 	return decodeYAMLModelDocument(content, spec)
 }
 
+// Inspect only the top-level mapping and its merged defaults. Unrelated
+// archives can use complex YAML keys that cannot bind to a Go string.
+// Walk each node once even when anchors refer to the same mapping.
+func declaresYAMLModel(root *yaml.Node) (bool, error) {
+	var fields modelFields
+	seen := make(map[*yaml.Node]bool)
+	pending := []*yaml.Node{root}
+	for len(pending) != 0 {
+		n := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if n.Kind == yaml.AliasNode {
+			n = n.Alias
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		if n.Kind == yaml.SequenceNode {
+			pending = append(pending, n.Content...)
+			continue
+		}
+		if n.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i < len(n.Content); i += 2 {
+			key, value := n.Content[i], n.Content[i+1]
+			if key.ShortTag() == "!!merge" {
+				pending = append(pending, value)
+				continue
+			}
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if key.Kind != yaml.ScalarNode {
+				continue
+			}
+			var name, text string
+			if err := key.Decode(&name); err != nil {
+				return false, err
+			}
+			if value.Kind == yaml.AliasNode {
+				value = value.Alias
+			}
+			if value.Kind == yaml.ScalarNode {
+				// Decode encoded scalars exactly as the typed spec would.
+				if err := value.Decode(&text); err != nil {
+					return false, err
+				}
+			}
+			fields.observe(name, text)
+		}
+	}
+	return fields.isSpec(), nil
+}
+
+// The typed decoder builds a map keyed by merged fields. Only scalar
+// keys are valid in a model document, including in nested declarations.
+func scalarModelKeys(n *yaml.Node) bool {
+	for i, child := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			key := child
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if key.Kind != yaml.ScalarNode {
+				return false
+			}
+		}
+		// Visit each definition once. Alias targets are already in the tree.
+		if !scalarModelKeys(child) {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(content))
 	var count int
@@ -279,6 +356,11 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 		if err != nil {
 			// A syntax error cannot reliably reveal which keys existed,
 			// especially with escaped names or a truncated last field.
+			// Punctuation in a non-text payload after a binary prefix
+			// does not declare a spec. Keep damaged text declarations.
+			if nul := bytes.IndexByte(content, 0); !declared && nul >= 0 && !utf8.Valid(content) && !bytes.ContainsAny(content[:nul], "{[:") {
+				return false, nil
+			}
 			if declared || bytes.ContainsAny(content, "{[:") {
 				return false, fmt.Errorf("malformed model document")
 			}
@@ -291,29 +373,19 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 		if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 			continue
 		}
-		// Inspect effective fields, including aliases and merged defaults.
+		isSpec, err := declaresYAMLModel(doc.Content[0])
+		if err != nil {
+			return false, err
+		}
+		if !isSpec {
+			continue
+		}
+		if !scalarModelKeys(&doc) {
+			return false, fmt.Errorf("expected scalar model spec keys")
+		}
 		var entries map[string]yaml.Node
 		if err := doc.Decode(&entries); err != nil {
 			return false, err
-		}
-		var fields modelFields
-		for key, value := range entries {
-			if value.Kind == yaml.AliasNode && value.Alias != nil {
-				value = *value.Alias
-				entries[key] = value
-			}
-			// Use the same value that decoding a YAML string field will
-			// produce, including base64-encoded scalar declarations.
-			text := value.Value
-			if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!binary" {
-				if err := value.Decode(&text); err != nil {
-					return false, err
-				}
-			}
-			fields.observe(key, text)
-		}
-		if !fields.isSpec() {
-			continue
 		}
 		if count != 1 {
 			return false, fmt.Errorf("expected a single model spec")
@@ -327,6 +399,9 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 			}
 			if key != "supported_engines" {
 				continue
+			}
+			if value.Kind == yaml.AliasNode {
+				value = *value.Alias
 			}
 			if value.Kind != yaml.SequenceNode || value.ShortTag() != "!!seq" {
 				return false, fmt.Errorf("supported_engines must be a list")
