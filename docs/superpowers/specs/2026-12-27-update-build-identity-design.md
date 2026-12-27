@@ -10,7 +10,8 @@ An unsupported positional argument can also fall through to a normal update.
 
 ## Design
 
-- Reject any positional argument before the updater makes requests. Keep
+- Reject any positional argument, an explicitly empty or whitespace-only
+  path, and simultaneous `--path` and `--all` before making requests. Keep
   the existing command and flags. Change the multiple-install doctor hint
   to start with inspection and preserve unverified builds.
 - Read Go build metadata without executing a candidate. Report the CLI
@@ -22,7 +23,8 @@ An unsupported positional argument can also fall through to a normal update.
 - Fetch the first 100 repository tags once via the updater's existing
   restricted HTTPS client. Send no local paths, revisions or versions.
   Bound the response. For a file, require the AXIS command, an exact
-  version tag, a full matching Git revision and an explicitly clean tree.
+  version tag, a full matching Git revision, an explicitly clean tree and
+  the updater's OS and architecture.
   Use the same checks for the executing build on self-update. A short
   runtime display commit may agree by prefix, but cannot authorize a
   file write. Dirty, divergent, missing, malformed or ambiguous evidence
@@ -31,13 +33,21 @@ An unsupported positional argument can also fall through to a normal update.
   them based on version alone.
 - Check daemon health under a short deadline using the existing local
   service address rules, including a custom service address and the
-  invoking user under sudo. Show unobserved health separately. An observed
-  daemon must report a version and a clean commit matching that tag
-  (including the existing release abbreviation convention) before an
-  automatic restart. A missing or unmatched observation suppresses restart
-  with an explanation. Preserve `--no-restart` and the existing path,
-  supervisor and readiness checks. Never infer the daemon's executable
-  path solely from a matching commit.
+  invoking user under sudo. Show unobserved health separately. Add an
+  optional `build_clean` boolean to the existing health payload. Emit true
+  only for a full Git revision with an explicit unmodified setting and a
+  matching display commit. Never expose a process path or PID in health.
+  A display commit alone cannot establish cleanliness. The standard local
+  build can stamp a clean-looking abbreviation without VCS evidence.
+- Automatic restart requires affirmative cleanliness and a daemon commit
+  matching its version's tag. Support release abbreviations for comparison
+  only. With missing cleanliness evidence (including older daemons), no
+  response, or a mismatch, explain and skip automatic restart. This alone
+  does not block replacing a separately verified file. Require a known
+  absolute service executable resolving to a successfully replaced path
+  before any supervised update restart, including under sudo. Preserve
+  `--no-restart`, standalone path checks and readiness checks. Never infer
+  the executable path from a matching commit.
 - For self, `--all` and `--path`, plan the whole selection before downloading
   an archive. Preserve managed, equal-version and newer exclusions.
   Refuse the batch if any potential replacement is divergent or cannot
@@ -46,7 +56,8 @@ An unsupported positional argument can also fall through to a normal update.
   URL, symlink and permission protections. Validate the extracted command's
   build metadata against the latest tag and platform before writing.
   Recheck planned file identities after download before the first replacement.
-  Any failed identity gate leaves all selected bytes alone and skips restart.
+  A failed file or release identity gate leaves selected bytes alone and
+  skips restart.
 
 ## Non-goals
 
@@ -82,7 +93,11 @@ archives for every copy would add large transfers to a read-only check.
 Use synthetic files, release responses and service seams. Cover same-version
 divergence, dirty and unknown builds, short daemon IDs, inaccessible services,
 tag errors, custom addresses, managed installs, downgrade refusal, symlink
-targets, mixed batches, unsupported positionals and an explicit path. Assert
+targets, mixed batches, unsupported positionals and an explicit path.
+Include empty path variants, foreign architectures in single and batch
+updates, and a matching display commit without clean build evidence.
+Check missing service paths with and without sudo. A valid file can be
+updated with an unavailable daemon but no restart may be attempted. Assert
 no archive fetch or replacement on rejected input, no replacement on wrong
 asset identity or changed files, and a working positive update and restart.
 Exercise the CLI and existing digest, supervisor, doctor and installer gates.
