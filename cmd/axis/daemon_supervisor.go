@@ -97,7 +97,7 @@ var detectSupervisor = func(ctx context.Context, deps daemonServiceDependencies)
 // serviceFromArgs reads the binary and the --addr value from a service's
 // argv as written by renderDaemonService.
 func serviceFromArgs(args []string) supervisedService {
-	if len(args) < 3 || args[1] != "daemon" || args[2] != "start" {
+	if len(args) < 3 || args[0] == "" {
 		return supervisedService{}
 	}
 	// Reuse the CLI's flags, including those inherited from both parents,
@@ -106,11 +106,11 @@ func serviceFromArgs(args []string) supervisedService {
 	root := &cobra.Command{Use: "axis"}
 	bindRootFlags(root, new(bool))
 	root.AddCommand(daemonStartGroup(&cacheAddr))
-	cmd, _, err := root.Find(args[1:3])
-	if err != nil {
+	cmd, rest, err := root.Find(args[1:])
+	if err != nil || cmd.CommandPath() != "axis daemon start" {
 		return supervisedService{}
 	}
-	if err := cmd.ParseFlags(args[3:]); err != nil || cmd.Flags().NArg() != 0 || validateDaemonStart(cmd, nil) != nil {
+	if err := cmd.ParseFlags(rest); err != nil || cmd.Flags().NArg() != 0 || validateDaemonStart(cmd, nil) != nil {
 		return supervisedService{}
 	}
 	svc := supervisedService{execPath: args[0]}
@@ -130,40 +130,70 @@ func serviceFromArgs(args []string) supervisedService {
 // systemdExecStartArgs splits the ExecStart line written by renderDaemonService
 // into argv, undoing systemdArgument's quoting and %-escaping.
 func systemdExecStartArgs(unit string) []string {
+	var rest string
+	var inService, found bool
 	for line := range strings.SplitSeq(unit, "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "ExecStart=") {
+		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
-		rest := strings.TrimPrefix(line, "ExecStart=")
-		var args []string
-		for {
-			rest = strings.TrimLeft(rest, " \t")
-			if rest == "" {
-				return args
+		if strings.HasSuffix(line, "\\") {
+			return nil // continued directives are not emitted by AXIS
+		}
+		if line[0] == '[' {
+			inService = line == "[Service]"
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		switch strings.TrimSpace(key) {
+		case "Type":
+			if inService && strings.TrimSpace(value) != "simple" {
+				return nil
 			}
-			var arg string
-			if rest[0] == '"' {
-				quoted, err := strconv.QuotedPrefix(rest)
-				if err != nil {
-					return args
-				}
-				arg, _ = strconv.Unquote(quoted)
-				rest = rest[len(quoted):]
-			} else if i := strings.IndexAny(rest, " \t"); i >= 0 {
-				arg, rest = rest[:i], rest[i:]
-			} else {
-				arg, rest = rest, ""
+		case "ExecStart":
+			if !inService || !ok || found {
+				return nil
 			}
-			args = append(args, strings.ReplaceAll(arg, "%%", "%"))
+			rest, found = value, true
 		}
 	}
-	return nil
+	var args []string
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return args
+		}
+		var arg string
+		if rest[0] == '"' {
+			quoted, err := strconv.QuotedPrefix(rest)
+			if err != nil {
+				return nil
+			}
+			arg, err = strconv.Unquote(quoted)
+			rest = rest[len(quoted):]
+			if err != nil || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+				return nil
+			}
+		} else {
+			end := strings.IndexAny(rest, " \t")
+			if end < 0 {
+				end = len(rest)
+			}
+			arg, rest = rest[:end], rest[end:]
+			if strings.ContainsAny(arg, "\"'\\") {
+				return nil
+			}
+		}
+		args = append(args, strings.ReplaceAll(arg, "%%", "%"))
+	}
 }
 
 // launchdProgramArguments returns the unescaped <string> values of the
 // plist's ProgramArguments array.
 func launchdProgramArguments(plist string) []string {
+	if strings.Count(plist, "<key>ProgramArguments</key>") != 1 || strings.Contains(plist, "<key>Program</key>") {
+		return nil
+	}
 	idx := strings.Index(plist, "<key>ProgramArguments</key>")
 	if idx < 0 {
 		return nil
@@ -184,7 +214,7 @@ func launchdProgramArguments(plist string) []string {
 		arr = arr[i+len("<string>"):]
 		j := strings.Index(arr, "</string>")
 		if j < 0 {
-			return args
+			return nil
 		}
 		args = append(args, html.UnescapeString(arr[:j]))
 		arr = arr[j+len("</string>"):]
@@ -308,16 +338,19 @@ func restartAfterUpdate(ctx context.Context, addr string, update installedUpdate
 
 // daemonIdentity is the build identity a running daemon reports on /health.
 type daemonIdentity struct {
-	StartedAt    time.Time `json:"started_at"`
-	Version      string    `json:"version"`
-	Commit       string    `json:"commit"`
-	BuildClean   bool      `json:"build_clean"`
-	RestartReady bool      `json:"restart_ready"`
-	CacheReady   bool      `json:"cache_ready"`
-	CacheStale   bool      `json:"cache_stale"`
-	CacheError   string    `json:"cache_last_error"`
-	Status       string    `json:"status"`
-	Name         string    `json:"name"`
+	PublicationID string    `json:"publication_id"`
+	CollectedAt   time.Time `json:"cache_collected_at"`
+	RefreshCount  int64     `json:"refresh_count"`
+	StartedAt     time.Time `json:"started_at"`
+	Version       string    `json:"version"`
+	Commit        string    `json:"commit"`
+	BuildClean    bool      `json:"build_clean"`
+	RestartReady  bool      `json:"restart_ready"`
+	CacheReady    bool      `json:"cache_ready"`
+	CacheStale    bool      `json:"cache_stale"`
+	CacheError    string    `json:"cache_last_error"`
+	Status        string    `json:"status"`
+	Name          string    `json:"name"`
 }
 
 func (id daemonIdentity) consistent() bool {

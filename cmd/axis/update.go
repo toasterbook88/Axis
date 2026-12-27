@@ -170,6 +170,8 @@ type installInfo struct {
 	ManagedBy string
 	// IsAxis is true when Go buildinfo identifies the AXIS module.
 	IsAxis bool
+	// Unverified distinguishes unavailable metadata from a known other command.
+	Unverified bool
 	// Reason explains skip/invalid when IsAxis is false or version is unusable.
 	Reason string
 }
@@ -263,6 +265,8 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 	case relation > 0:
 		fmt.Fprintf(out, "Running binary: newer than the latest published release (v%s > v%s).\n", current, latest)
 	case reason != "":
+	case relation == 0 && !tags.sameRelease(current, latest):
+		fmt.Fprintln(out, "Running binary: same version precedence, latest revision differs or is unverified.")
 	case relation == 0:
 		fmt.Fprintf(out, "Running binary: already up to date (v%s).\n", current)
 	case info.ManagedBy != "" || axisbuildinfo.UpdateManagedBy != "":
@@ -287,6 +291,9 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 		}
 		info, err := inspectBinary(path)
 		if err != nil || !info.IsAxis {
+			if err != nil || (info.Unverified && info.ManagedBy == "") {
+				canUpdateAll = false
+			}
 			status := "unverified AXIS file"
 			if info.ManagedBy != "" {
 				status += ", managed/" + updateField(info.ManagedBy) + ", skipped"
@@ -311,6 +318,8 @@ func reportCheck(cmd *cobra.Command, tags releaseTags, self string, shadows []st
 			stale[orDefault(info.Resolved, info.Path)] = true
 		case rel > 0:
 			status = "newer, will not be downgraded"
+		case !tags.sameRelease(info.Version, latest):
+			status = "same version precedence, latest revision differs or is unverified"
 		default:
 			status = "current"
 		}
@@ -340,7 +349,7 @@ func selectUpdateTargets(explicitPath string, updateAll bool, selfPath string) (
 	}
 	targets := []string{selfPath}
 	if updateAll {
-		targets = append(targets, listKnownInstallPaths(selfPath)...)
+		targets = append(targets, discoverInstallPaths(selfPath, true)...)
 	}
 	return targets, nil
 }
@@ -378,11 +387,17 @@ func commonAxisInstallCandidates() []string {
 // found on $PATH and in common locations. Symlinks are kept as the install
 // path (not resolved) so ownership checks can inspect the destination separately.
 func listKnownInstallPaths(selfPath string) []string {
+	return discoverInstallPaths(selfPath, false)
+}
+
+// Keep every spelling during updates. A symlink pointing to the running
+// file now could point somewhere else by the end of a download.
+func discoverInstallPaths(selfPath string, includeAliases bool) []string {
 	seen := map[string]bool{}
 	var paths []string
 	add := func(p string) {
 		abs, err := absoluteInstallPath(p)
-		if err != nil || sameFile(abs, selfPath) {
+		if err != nil || abs == selfPath || (!includeAliases && sameFile(abs, selfPath)) {
 			return
 		}
 		if seen[abs] {
@@ -471,6 +486,7 @@ func inspectAxisInstall(path string) (installInfo, error) {
 		return info, err
 	}
 	if fi.IsDir() {
+		info.Unverified = true
 		info.Reason = "is a directory"
 		return info, nil
 	}
@@ -486,15 +502,14 @@ func inspectAxisInstall(path string) (installInfo, error) {
 		return info, err
 	}
 	if !fi.Mode().IsRegular() {
+		info.Unverified = true
 		info.Reason = "not a regular file"
 		return info, nil
 	}
 
-	// Package-manager check on both the install path and resolved destination.
-	if mgr, ok := packageManagerForPath(info.Path); ok {
-		info.ManagedBy = mgr
-	} else if mgr, ok := packageManagerForPath(resolved); ok {
-		info.ManagedBy = mgr
+	info.ManagedBy, err = installOwner(info.Path, resolved)
+	if err != nil {
+		return info, err
 	}
 
 	// The process may outlive the file it started from. Read the
@@ -504,7 +519,8 @@ func inspectAxisInstall(path string) (installInfo, error) {
 	}
 	bi, err := buildinfo.ReadFile(resolved)
 	if err != nil {
-		info.Reason = fmt.Sprintf("not a Go binary: %v", err)
+		info.Unverified = true
+		info.Reason = fmt.Sprintf("cannot read Go build information: %v", err)
 		return info, nil
 	}
 	if !isAxisBuildInfo(bi) {
@@ -709,21 +725,32 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 	var blocked []string
 	seenReplace := map[string]int{}
 
+	// A managed spelling protects the destination even if an unmanaged
+	// spelling comes first. Gather the entire selection before deciding.
+	selected := make([]selectedPath, 0, len(targets))
+	owners := make(map[string]string)
 	for _, target := range targets {
 		info, err := inspectBinary(target)
-		if err != nil || !info.IsAxis {
+		if err != nil {
+			return fmt.Errorf("refusing update of %s: %w", target, err)
+		}
+		if info.ManagedBy != "" && info.Resolved != "" {
+			owners[info.Resolved] = info.ManagedBy
+		}
+		selected = append(selected, selectedPath{target, info})
+	}
+	for _, item := range selected {
+		target, info := item.target, item.original
+		if mgr := orDefault(info.ManagedBy, owners[info.Resolved]); mgr != "" {
+			fmt.Fprintf(out, "Skipped (managed by %s): %s\n", mgr, info.Path)
+			continue
+		}
+		if !info.IsAxis {
 			reason := orDefault(info.Reason, "not an AXIS binary")
-			if err != nil {
-				reason = err.Error()
-			}
-			if len(targets) == 1 || sameFile(target, selfPath) {
+			if info.Unverified || len(targets) == 1 || sameFile(target, selfPath) {
 				return fmt.Errorf("refusing update of %s: %s", target, reason)
 			}
 			fmt.Fprintf(errOut, "warning: skipping %s: %s\n", target, reason)
-			continue
-		}
-		if info.ManagedBy != "" {
-			fmt.Fprintf(out, "Skipped (managed by %s): %s\n", info.ManagedBy, info.Path)
 			continue
 		}
 
@@ -745,7 +772,11 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			return fmt.Errorf("refusing update of %s: %s. Preserve this build and review local changes", info.Path, why)
 		}
 		if relation == 0 {
-			fmt.Fprintf(out, "Already current: %s (v%s)\n", info.Path, info.Version)
+			if tags.sameRelease(info.Version, latest) {
+				fmt.Fprintf(out, "Already current: %s (v%s)\n", info.Path, info.Version)
+			} else {
+				fmt.Fprintf(out, "Skipped: %s (v%s) has the same version precedence but a different release revision.\n", info.Path, info.Version)
+			}
 			continue
 		}
 		replacePath := info.Resolved
@@ -764,9 +795,8 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 
 		// Deduplicate only writes. Every selected alias can be
 		// redirected independently during the download.
-		selected := selectedPath{target: target, original: info}
 		if index, ok := seenReplace[replacePath]; ok {
-			plan[index].paths = append(plan[index].paths, selected)
+			plan[index].paths = append(plan[index].paths, item)
 			fmt.Fprintf(out, "Already planned (alias): %s\n", label)
 			continue
 		}
@@ -788,7 +818,7 @@ func installRelease(cmd *cobra.Command, rel *ghRelease, latest string, targets [
 			return fmt.Errorf("refusing update: cannot confirm installation at %s", replacePath)
 		}
 		seenReplace[replacePath] = len(plan)
-		plan = append(plan, planned{file: file, digest: digest, replacePath: replacePath, label: label, version: info.Version, paths: []selectedPath{selected}})
+		plan = append(plan, planned{file: file, digest: digest, replacePath: replacePath, label: label, version: info.Version, paths: []selectedPath{item}})
 	}
 
 	if len(plan) == 0 {

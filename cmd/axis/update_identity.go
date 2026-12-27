@@ -163,6 +163,10 @@ var archiveUpdateBuild = func(data []byte) updateBuild {
 	return inspectBuild(bi)
 }
 
+func (tags releaseTags) sameRelease(version, latest string) bool {
+	return tags[latest] != "" && tags[latest] == tags[version]
+}
+
 func (tags releaseTags) checkFile(info installInfo, selfPath string) string {
 	if reason := info.Build.refusal(info.Version, tags); reason != "" {
 		return reason

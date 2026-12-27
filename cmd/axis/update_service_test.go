@@ -148,6 +148,45 @@ func TestUpdateAgentRequiresRunningJobAndPlist(t *testing.T) {
 	}
 }
 
+func TestUpdateJobFieldsStayAtJobScope(t *testing.T) {
+	label := "gui/501/" + daemonLaunchdLabel
+	args := []string{"/opt/axis", "daemon", "start", "--addr", "/service.sock"}
+	const path = "/example.plist"
+	job := label + " = {\n\tstate = running\n\tpid = 111\n\tpath = " + path + "\n\tprogram = " + args[0] +
+		"\n\targuments = {\n\t\t" + strings.Join(args, "\n\t\t") + "\n\t}\n\tother = {\n\t\tstate = active\n\t\tpid = 222\n\t}\n}\n"
+	if got := loadedAgentPID(job, label, path, args); got != 111 {
+		t.Fatalf("job PID = %d", got)
+	}
+	for _, invalid := range []string{
+		strings.Replace(job, "\tpid = 111\n", "", 1),
+		strings.Replace(job, "program = /opt/axis", "program = /opt/axis ", 1),
+		strings.Replace(job, "/service.sock\n", "/service.sock \n", 1),
+		strings.Replace(job, label, "gui/501/another", 1),
+		strings.TrimSuffix(job, "}\n"),
+	} {
+		if got := loadedAgentPID(invalid, label, path, args); got != 0 {
+			t.Errorf("accepted job %q with PID %d", invalid, got)
+		}
+	}
+}
+
+func TestUpdateRequiresOneCompleteStart(t *testing.T) {
+	const start = "[Service]\nExecStart=/opt/axis daemon start --addr /service.sock"
+	for _, suffix := range []string{" \"truncated", "\nExecStart=", "\nExecStart = /opt/other", " \\\n  --addr /other.sock"} {
+		if got := systemdExecStartArgs(start + suffix); len(got) != 0 {
+			t.Errorf("accepted %q for suffix %q", got, suffix)
+		}
+	}
+	for _, line := range []string{
+		"/opt/axis --no-color daemon start --addr /custom.sock",
+		"/opt/axis daemon --cache-addr /cache.sock start --addr /custom.sock",
+	} {
+		if svc := serviceFromArgs(strings.Fields(line)); svc.addr != "/custom.sock" {
+			t.Errorf("lost address from %q", line)
+		}
+	}
+}
+
 func TestUpdateRequiresUsableStartCommand(t *testing.T) {
 	base := []string{"/opt/axis", "daemon", "start", "--addr", "/service.sock"}
 	for _, duration := range []string{"0s", "-1m", "invalid", "1m"} {
@@ -160,8 +199,10 @@ func TestUpdateRequiresUsableStartCommand(t *testing.T) {
 	prefix := "{ path=" + base[0] + " ; argv[]=" + strings.Join(base, " ") + " ;"
 	for suffix, want := range map[string]bool{
 		" ignore_errors=no ; }": true,
-		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=111 ; code=(null) ; status=0/0 }": true,
-		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=222 ; code=(null) ; status=0/0 }": false,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=111 ; code=(null) ; status=0/0 }":                         true,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=222 ; code=(null) ; status=0/0 }":                         false,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=111 ; code=exited ; status=1/FAILURE }":                   false,
+		" ignore_errors=no ; start_time=[n/a] ; stop_time=[Sun 2024-01-01 00:00:00 UTC] ; pid=111 ; code=(null) ; status=0/0 }": false,
 		"": false, " }": false, " ignore_errors=no": false, " ignore_errors=no ; } trailing": false,
 		" ignore_errors=yes ; }": false, " ignore_errors=no ; pid=1 ; pid=2 ; }": false,
 	} {

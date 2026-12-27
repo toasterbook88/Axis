@@ -122,16 +122,19 @@ func inspectUpdateService(ctx context.Context, deps daemonServiceDependencies, p
 			return supervisorNone, supervisedService{}, unknown
 		}
 		args := launchdProgramArguments(string(data))
-		svc := serviceFromArgs(args)
-		for line := range strings.Lines(string(out)) {
-			if value, ok := strings.CutPrefix(strings.TrimSpace(line), "pid = "); ok {
-				if svc.pid != 0 || servicePID(value) == 0 {
-					return supervisorNone, supervisedService{}, unknown
-				}
-				svc.pid = servicePID(value)
-			}
+		// Only the generated plist is known to have a single effective
+		// program and argument list. A custom job needs manual review.
+		if len(args) != 7 {
+			return supervisorNone, supervisedService{}, unknown
 		}
-		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() || !matchesLoadedAgent(string(out), path, args) {
+		home := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+		expected, err := renderDaemonService("darwin", args[0], args[4], args[6], home)
+		if err != nil || !bytes.Equal(expected, data) {
+			return supervisorNone, supervisedService{}, unknown
+		}
+		svc := serviceFromArgs(args)
+		svc.pid = loadedAgentPID(string(out), label, path, args)
+		if svc.pid == 0 || svc.execPath == "" || !svc.literalAddress() {
 			return supervisorNone, supervisedService{}, unknown
 		}
 		svc.unit, svc.contents = unit, sha256.Sum256(data)
@@ -184,7 +187,11 @@ func matchesLoadedCommand(line string, args []string, pid int) bool {
 		}
 		seen[name] = true
 		switch name {
-		case "start_time", "stop_time":
+		case "stop_time":
+			if value != "[n/a]" {
+				return false
+			}
+		case "start_time":
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
 				return false
 			}
@@ -192,8 +199,12 @@ func matchesLoadedCommand(line string, args []string, pid int) bool {
 			if pid <= 1 || servicePID(value) != pid {
 				return false
 			}
-		case "code", "status":
-			if strings.ContainsAny(value, " \t") {
+		case "code":
+			if value != "(null)" {
+				return false
+			}
+		case "status":
+			if value != "0/0" {
 				return false
 			}
 		default:
@@ -203,15 +214,19 @@ func matchesLoadedCommand(line string, args []string, pid int) bool {
 	return len(seen) == 0 || len(seen) == 5
 }
 
-// launchctl print is diagnostic text. Require one exact program and
-// argument vector. Unknown output formats disable automatic restart.
-func matchesLoadedAgent(text, path string, args []string) bool {
+// Read the job's own fields. Nested records (for example, a resource
+// coalition) can have a state and PID of their own. launchctl uses tabs
+// for indentation. Never trim spaces from arguments or paths.
+func loadedAgentPID(text, label, path string, args []string) int {
+	if len(args) == 0 {
+		return 0
+	}
 	var program string
-	var active, matchedPath bool
 	var loaded []string
-	inArgs, seen := false, false
-	for line := range strings.Lines(text) {
-		line = strings.TrimSpace(line)
+	var active, matchedPath, inArgs, seen, wrapped, closed bool
+	var depth, pid int
+	for raw := range strings.Lines(text) {
+		line := strings.TrimLeft(strings.TrimSuffix(raw, "\n"), "\t")
 		switch {
 		case inArgs:
 			if line == "}" {
@@ -219,27 +234,62 @@ func matchesLoadedAgent(text, path string, args []string) bool {
 			} else {
 				loaded = append(loaded, line)
 			}
+		case line == "":
+			continue
+		case closed:
+			return 0
+		case line == "}":
+			if depth > 0 {
+				depth--
+			} else if wrapped {
+				closed = true
+			} else {
+				return 0
+			}
+		case depth == 0 && line == "arguments = {":
+			if seen {
+				return 0
+			}
+			inArgs, seen = true, true
+		case strings.HasSuffix(line, " = {"):
+			if depth == 0 && strings.HasPrefix(line, "gui/") {
+				if wrapped || line != label+" = {" || active || matchedPath || seen || program != "" || pid != 0 {
+					return 0
+				}
+				wrapped = true
+			} else {
+				depth++
+			}
+		case depth != 0:
+			continue
 		case strings.HasPrefix(line, "state = "):
 			if active || line != "state = running" {
-				return false
+				return 0
 			}
 			active = true
 		case strings.HasPrefix(line, "path = "):
 			if matchedPath || line != "path = "+path {
-				return false
+				return 0
 			}
 			matchedPath = true
 		case strings.HasPrefix(line, "program = "):
-			if program != "" {
-				return false
+			if program != "" || line != "program = "+args[0] {
+				return 0
 			}
-			program = strings.TrimPrefix(line, "program = ")
-		case line == "arguments = {":
-			if seen {
-				return false
+			program = args[0]
+		case strings.HasPrefix(line, "pid = "):
+			if pid != 0 {
+				return 0
 			}
-			inArgs, seen = true, true
+			pid = servicePID(strings.TrimPrefix(line, "pid = "))
+			if pid == 0 {
+				return 0
+			}
 		}
 	}
-	return active && matchedPath && !inArgs && len(args) > 0 && program == args[0] && slices.Equal(loaded, args)
+	if !active || !matchedPath || !seen || inArgs || depth != 0 || wrapped != closed ||
+		program != args[0] || !slices.Equal(loaded, args) {
+		return 0
+	}
+	return pid
 }

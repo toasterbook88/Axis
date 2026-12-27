@@ -74,6 +74,8 @@ func (r updateRestart) matches(meta daemon.Metadata, id daemonIdentity, pid int)
 	// The public health payload formats start time to whole seconds.
 	if meta.PID != pid || meta.StartedAt.IsZero() || id.StartedAt.IsZero() ||
 		meta.StartedAt.Unix() != id.StartedAt.Unix() || meta.Version != id.Version ||
+		meta.Ready != id.CacheReady || meta.Stale != id.CacheStale || meta.LastError != id.CacheError ||
+		meta.PublicationID != id.PublicationID || meta.RefreshCount != id.RefreshCount || !meta.CollectedAt.Equal(id.CollectedAt) ||
 		len(prefix) < 7 || !strings.HasPrefix(commit, prefix) || !r.installed(meta.Executable) {
 		return false
 	}

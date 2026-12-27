@@ -181,6 +181,7 @@ func TestUpdateStandalonePreconditions(t *testing.T) {
 			s, u := stubStandaloneUpdate(t, target, before, want)
 			if change == "grace" {
 				s.metadata.Ready = false
+				s.health.CacheReady = false
 				s.health.RestartReady = false
 			}
 			if change == "ambiguous prefix" {
@@ -234,6 +235,34 @@ func TestUpdateStandalonePreconditions(t *testing.T) {
 			}
 			if change != "newer" && change != "ambiguous prefix" && s.probes < 2 {
 				t.Error("did not reach final health observation")
+			}
+		})
+	}
+}
+
+func TestUpdateStandaloneDisagreesAboutCache(t *testing.T) {
+	for _, field := range []string{"ready", "stale", "error", "publication"} {
+		t.Run(field, func(t *testing.T) {
+			target := writeOldBinary(t, t.TempDir(), "axis")
+			(&updateRestartHarness{}).install(t)
+			s, u := stubStandaloneUpdate(t, target, "1.0.0", "2.0.0")
+			// Both endpoints agree on overall readiness but disagree
+			// on the underlying observation.
+			s.metadata.LedgerUnavailable = true
+			s.health.RestartReady = false
+			switch field {
+			case "ready":
+				s.metadata.Ready = false
+			case "stale":
+				s.metadata.Stale = true
+			case "error":
+				s.metadata.LastError = "refresh failed"
+			case "publication":
+				s.metadata.PublicationID = "next"
+			}
+			err := restartAfterUpdate(t.Context(), "127.0.0.1:1", u, "2.0.0", io.Discard)
+			if err != nil || s.terminates+s.spawns != 0 {
+				t.Errorf("err=%v term=%d spawn=%d", err, s.terminates, s.spawns)
 			}
 		})
 	}
@@ -448,10 +477,12 @@ func TestUpdateStandbyBecomesReady(t *testing.T) {
 	(&updateRestartHarness{}).install(t)
 	s, u := stubStandaloneUpdate(t, target, current(), current())
 	s.metadata.Ready = false
+	s.health.CacheReady = false
 	s.health.RestartReady = false
 	s.onProbe = func() {
 		if s.probes == 2 {
 			s.metadata.Ready = true
+			s.health.CacheReady = true
 			s.health.RestartReady = true
 		}
 	}

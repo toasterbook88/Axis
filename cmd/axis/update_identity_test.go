@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,93 @@ func TestUpdateManagedDirectoryAlias(t *testing.T) {
 	info, err := inspectAxisInstall(filepath.Join(link, "axis"))
 	if err != nil || info.ManagedBy != "homebrew" || !sameFile(info.Resolved, dest) || strings.HasPrefix(info.Resolved, link+"/") {
 		t.Fatalf("lost package ownership through directory alias: %+v %v", info, err)
+	}
+}
+
+func TestUpdateOutwardManagedLink(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Cellar", "axis", "bin")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := writeOldBinary(t, root, "standalone")
+	for _, link := range [][2]string{
+		{outside, filepath.Join(dir, "axis")},
+		{dir, filepath.Join(root, "tools")},
+		{filepath.Join("tools", "axis"), filepath.Join(root, "alias")},
+	} {
+		if err := os.Symlink(link[0], link[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{filepath.Join(root, "tools", "axis"), filepath.Join(root, "alias")} {
+		info, err := inspectAxisInstall(path)
+		if err != nil || info.ManagedBy != "homebrew" || !sameFile(info.Resolved, outside) {
+			t.Fatalf("missed intermediate package owner: %+v %v", info, err)
+		}
+	}
+}
+
+func TestUpdateAllKeepsAliasesOfSelf(t *testing.T) {
+	home := t.TempDir()
+	self := writeOldBinary(t, home, "real")
+	alias := filepath.Join(home, axisBinaryName())
+	if err := os.Symlink(self, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	targets, err := selectUpdateTargets("", true, self)
+	if err != nil || !slices.Contains(targets, alias) || slices.Contains(listKnownInstallPaths(self), alias) {
+		t.Fatalf("incorrect update targets or shadows: %v, %v", targets, err)
+	}
+}
+
+func TestUpdateBatchRequiresAllSelectedPaths(t *testing.T) {
+	dir := t.TempDir()
+	file := writeOldBinary(t, dir, "axis")
+	sibling := writeOldBinary(t, dir, "alternative")
+	oldInspect, oldGet := inspectBinary, updateGetFunc
+	t.Cleanup(func() { inspectBinary, updateGetFunc = oldInspect, oldGet })
+	updateGetFunc = func(string) (*http.Response, error) {
+		t.Fatal("downloaded before checking the whole selection")
+		return nil, nil
+	}
+	for _, kind := range []string{"missing", "unverified", "managed alias"} {
+		inspectBinary = func(path string) (installInfo, error) {
+			info := installInfo{Path: path, Resolved: file, IsAxis: true, Version: "1.0.0", Build: fixtureBuild("1.0.0")}
+			if path == sibling {
+				switch kind {
+				case "missing":
+					return installInfo{}, os.ErrNotExist
+				case "unverified":
+					return inspectAxisInstall(path)
+				case "managed alias":
+					info.ManagedBy = "homebrew"
+				}
+			}
+			return info, nil
+		}
+		cmd := updateCmd()
+		cmd.SetOut(io.Discard)
+		err := installRelease(cmd, &ghRelease{TagName: "v2.0.0"}, "2.0.0", []string{file, sibling}, "", fixtureTags(t, "1.0.0", "2.0.0"), true, io.Discard, io.Discard)
+		if (err == nil) != (kind == "managed alias") {
+			t.Errorf("batch with %s: %v", kind, err)
+		}
+	}
+}
+
+func TestUpdateSamePrecedenceDifferentRevision(t *testing.T) {
+	fixtureCheck(t)
+	latest := current() + "+rebuild"
+	var out bytes.Buffer
+	cmd := updateCmd()
+	cmd.SetOut(&out)
+	cmd.SetContext(t.Context())
+	tags := fixtureTags(t, current(), latest)
+	reportCheck(cmd, tags, resolveSelfPath(), nil, "", latest, 0)
+	if strings.Contains(out.String(), "already up to date") || !strings.Contains(out.String(), "latest revision differs") {
+		t.Fatalf("equal precedence confused with same build: %s", out.String())
 	}
 }
 
@@ -789,8 +877,13 @@ func TestUpdateRequiresLoadedCommand(t *testing.T) {
 	args := []string{exe, "daemon", "start", "--addr", "/custom.sock"}
 	path := "/example.plist"
 	text := "state = running\npid = 111\npath = " + path + "\nprogram = " + exe + "\narguments = {\n" + strings.Join(args, "\n") + "\n}\n"
-	if !matchesLoadedAgent(text, path, args) || matchesLoadedAgent(strings.Replace(text, "custom", "different", 1), path, args) || matchesLoadedAgent(text+text, path, args) || matchesLoadedAgent("", path, args) {
-		t.Fatal("loaded agent identity mismatch")
+	if loadedAgentPID(text, "", path, args) != 111 {
+		t.Fatal("loaded agent identity missing")
+	}
+	for _, reply := range []string{strings.Replace(text, "custom", "different", 1), text + text, ""} {
+		if loadedAgentPID(reply, "", path, args) != 0 {
+			t.Fatal("accepted different or ambiguous job")
+		}
 	}
 }
 
