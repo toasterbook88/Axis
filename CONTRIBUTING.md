@@ -131,9 +131,33 @@ private vulnerability reporting instead of a public issue.
 
 ## Pull Requests
 
-Start independent work from a freshly fetched `origin/main`. If a change
-depends on an open PR, name that dependency in the description. Run
-`make ci-preflight` before opening the PR.
+1. **Start from a reproducible failure or a specific use case.** For recurring
+   operator work, describe what AXIS should handle on its own and how to prove
+   that a second run requires no manual repair. Use synthetic examples.
+2. **Check for overlapping work.** Fetch `origin`, check open PRs and inspect
+   `git status --short --branch` and `git worktree list`. Start one topic branch
+   from the fetched `origin/main`. Leave other contributors' checkouts intact.
+   If a change depends on another PR, link it and identify what must land first.
+3. **Review the design and implementation.** Follow [AGENTS.md §8](AGENTS.md#8-new-features-need-a-reviewed-spec)
+   for features. Include a regression test for a bug and demonstrate the failure
+   on the original code. Keep private configuration and operational evidence
+   out of the public repository.
+4. **Validate the committed change.** Run `make ci-preflight` on a clean tree.
+   Check the full diff, commit messages, identities and proposed PR text for
+   secrets and private infrastructure details before publishing. Open a draft
+   with the [proof block](docs/development-process.md#proof-block-required-in-pr-description)
+   and the tested commit ID. Use the PR for handoff so another contributor can
+   reproduce the result without your checkout.
+5. **Close the review loop.** Read the checks, requested reviews and discussion
+   for the current head. Reproduce findings, add tests and push fixes to the
+   same branch. Record each disposition in the PR. Recheck after any head
+   change. The maintainer decides when to mark a draft ready for review.
+6. **Check the final revision.** Run `./hack/pr-review-cycle.sh <number>` before
+   merge. Compare the reviewed commit with the live head, check the base is
+   current and wait for required checks and review requests. Agents need
+   explicit maintainer approval for that PR before a squash merge. Pin the
+   approved revision with `--match-head-commit`. Release and rollout are
+   separate decisions.
 
 After a squash merge, compare the reviewed head with the landed commit
 before retiring the branch. A squash changes ancestry. Check for later
@@ -147,4 +171,4 @@ unmatched work until its owner has reviewed it.
   Cursor), see [`docs/runbooks/workflows-and-grok-gate.md`](docs/runbooks/workflows-and-grok-gate.md)
 - Include test coverage for new behavior where practical
 - Reference the relevant issue if one exists
-- All existing tests must pass (`go test ./...`)
+- Run the isolated test suite with `make test`
