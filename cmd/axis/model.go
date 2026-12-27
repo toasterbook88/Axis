@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	"github.com/toasterbook88/axis/internal/api"
 	"github.com/toasterbook88/axis/internal/config"
@@ -558,19 +556,24 @@ func loadModelCommandSnapshot(ctx context.Context, live bool, cacheAddr, command
 }
 
 func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string, port int, live bool, cacheAddr, format string) error {
+	input, err := inspectModelInput(specOrWeights)
+	if err != nil {
+		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
+	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "plan", true)
 	if err != nil {
 		return err
 	}
 
-	spec, err := resolveModelSpec(specOrWeights, snap)
+	view := modelplan.NewSingleNodeView(snap)
+	spec, err := input.resolve(view.Nodes)
 	if err != nil {
 		// An unresolvable spec is a "no placement target exists" condition,
 		// not a generic crash: reuse the taxonomy's dedicated code.
 		return ExitCodeError{Code: ExitErrNoNodesFit, Message: err.Error()}
 	}
 
-	plan, err := modelplan.PlanSingleNode(snap, spec, port)
+	plan, err := view.Plan(spec, port)
 	if err != nil {
 		return err
 	}
@@ -607,88 +610,6 @@ func runModelPlan(ctx context.Context, cmd *cobra.Command, specOrWeights string,
 	return nil
 }
 
-func resolveModelSpec(input string, snap *models.ClusterSnapshot) (models.ModelSpec, error) {
-	input = strings.TrimSpace(input)
-	if input == "" {
-		return models.ModelSpec{}, fmt.Errorf("model spec or weights path is required")
-	}
-
-	// 1. Check if input is a local file
-	if fi, err := os.Stat(input); err == nil && !fi.IsDir() {
-		content, readErr := os.ReadFile(input)
-		if readErr == nil {
-			var spec models.ModelSpec
-			if jsonErr := json.Unmarshal(content, &spec); jsonErr == nil && spec.ID != "" && spec.Name != "" {
-				if err := spec.Validate(); err == nil {
-					return spec, nil
-				}
-			}
-			var yamlSpec models.ModelSpec
-			if yamlErr := yaml.Unmarshal(content, &yamlSpec); yamlErr == nil && yamlSpec.ID != "" && yamlSpec.Name != "" {
-				if err := yamlSpec.Validate(); err == nil {
-					return yamlSpec, nil
-				}
-			}
-		}
-		spec := models.ModelSpecFromPath(input, fi.Size())
-		return spec, nil
-	}
-
-	// 2. Check cluster snapshot DiskWeights
-	if snap != nil {
-		for _, n := range snap.Nodes {
-			for _, dw := range n.DiskWeights {
-				if dw.Runnable() && (strings.EqualFold(dw.Name, input) || strings.EqualFold(dw.Path, input) || strings.EqualFold(filepath.Base(dw.Path), filepath.Base(input))) {
-					spec := models.ModelSpecFromDiskWeight(dw)
-					return spec, nil
-				}
-			}
-		}
-		// Check resident models
-		for _, n := range snap.Nodes {
-			for _, res := range n.ResidentModels {
-				if strings.EqualFold(res.Name, input) {
-					weightMB := res.WeightSizeMB
-					if weightMB <= 0 {
-						weightMB = 2048
-					}
-					spec := models.ModelSpec{
-						Schema:           "axis.model-spec/v1",
-						ID:               models.ModelSpecID(res.Name, models.ModelFormatGGUF, weightMB),
-						Name:             res.Name,
-						Format:           models.ModelFormatGGUF,
-						Source:           "resident-model",
-						ObservedAt:       time.Now().UTC(),
-						Accelerators:     []models.AcceleratorType{models.AcceleratorCUDA, models.AcceleratorMetal, models.AcceleratorROCm, models.AcceleratorCPU},
-						SupportedEngines: []string{"llama.cpp"},
-						ParallelismModes: []string{"single-node"},
-						Memory: models.ModelMemoryRequirements{
-							WeightSizeMB:      weightMB,
-							ContextOverheadMB: 512,
-							RuntimeOverheadMB: 256,
-							MinVRAMMB:         0,
-							RecommendedVRAMMB: weightMB + 512,
-						},
-					}
-					return spec, nil
-				}
-			}
-		}
-	}
-
-	// 3. If input ends with .gguf or has path separators, construct an unobserved spec with default estimate
-	base := filepath.Base(input)
-	ext := strings.ToLower(filepath.Ext(base))
-	if ext == ".gguf" || ext == ".safetensors" || strings.Contains(input, "/") {
-		name := strings.TrimSuffix(base, ext)
-		spec := models.ModelSpecFromPath(input, 2048*1024*1024)
-		spec.Name = name
-		return spec, nil
-	}
-
-	return models.ModelSpec{}, fmt.Errorf("unable to resolve model spec or weights for %q (not found in local filesystem or cluster disk weights)", input)
-}
-
 // Check again at dispatch. Configuration lookup and engine probes may
 // outlive the evidence that allowed the target to be selected.
 func checkModelLaunchEvidence(node models.NodeFacts, action string) error {
@@ -719,6 +640,11 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 	profile, err := profileForModelStart(cmd, nodeName, weights, port)
 	if err != nil {
 		return err
+	}
+	if profile.Engine == "" || profile.Engine == models.EngineLlamaCpp {
+		if err := profile.CheckNativeWeights(); err != nil {
+			return err
+		}
 	}
 	snap, source, err := loadModelCommandSnapshot(ctx, live, cacheAddr, "start", false)
 	if err != nil {
@@ -770,8 +696,10 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return err
 	}
 	startErr := runner.Start(ctx, nf, cfgNode, plan)
-	if startErr == nil {
-		startErr = runner.Probe(ctx, nf, cfgNode, plan.Port)
+	if startErr != nil {
+		startErr = fmt.Errorf("model start failed: %w", startErr)
+	} else if probeErr := runner.Probe(ctx, nf, cfgNode, plan.Port); probeErr != nil {
+		startErr = fmt.Errorf("readiness probe failed after dispatch: %w", probeErr)
 	}
 
 	executable := "llama-server"
@@ -818,7 +746,7 @@ func runModelStart(ctx context.Context, cmd *cobra.Command, nodeName, weights st
 		return writeErr
 	}
 	if startErr != nil {
-		return fmt.Errorf("started but probe failed: %w", startErr)
+		return startErr
 	}
 	warnModelDaemonRefresh(ctx, cmd, cacheAddr, "manual")
 	return nil
@@ -1576,9 +1504,34 @@ func (liveModelRunner) Start(ctx context.Context, node models.NodeFacts, cfgNode
 	if len(plan.Argv) == 0 {
 		return fmt.Errorf("empty argv")
 	}
-	script := shellStart(plan.Argv, plan.Port)
-	return runOnNode(ctx, node, cfgNode, script)
+	out, err := runOnNodeCapturing(ctx, node, cfgNode, shellStart(plan.Argv, plan.Port))
+	if err == nil {
+		return nil
+	}
+	// SSH separates stderr and the local executor combines it with stdout.
+	// Only project known markers into the receipt, never shell source.
+	for line := range strings.Lines(out) {
+		switch strings.TrimSpace(line) {
+		case "axis-start-result:weights":
+			return startCheckError{"expected a readable regular file with GGUF magic", err}
+		case "axis-start-result:server":
+			return startCheckError{"llama-server executable unavailable", err}
+		case "axis-start-result:nohup":
+			return startCheckError{"nohup executable unavailable", err}
+		}
+	}
+	return err
 }
+
+// The original transport error carries the full script. Retain its cause
+// for errors.Is and errors.As without printing the script on refusal.
+type startCheckError struct {
+	reason string
+	cause  error
+}
+
+func (e startCheckError) Error() string { return e.reason }
+func (e startCheckError) Unwrap() error { return e.cause }
 
 func (liveModelRunner) Stop(ctx context.Context, node models.NodeFacts, cfgNode *config.NodeConfig, target modellife.StopTarget) (modelStopDisposition, error) {
 	script := shellStopTarget(target)
@@ -1694,8 +1647,87 @@ func shellQuery(port int, req modellife.QueryRequest) (string, error) {
 	), nil
 }
 
+// Resolve target-only links in a subshell. The path passed to the launcher
+// remains the original quoted argument. readlink is needed only for links.
+// Keep a sentinel after its newline so trailing newlines in the filename
+// survive shell command substitution.
+const targetWeightPathCheck = `axis_native_path() (
+    case "$1" in
+        /*) rest=$1 ;;
+        *) here=$(pwd -P) || exit 1; rest=$here/$1 ;;
+    esac
+    # Inspect a cleaned copy after each expansion. Keep the original
+    # components for physical traversal, particularly a parent after a link.
+    check_spelling() {
+        check=$1 clean=
+        while [ -n "$check" ]; do
+            seg=${check%%/*}
+            if [ "$seg" = "$check" ]; then check=; else check=${check#*/}; fi
+            case "$seg" in
+                ''|.) continue ;;
+                ..) clean=${clean%/*} ;;
+                *) clean=$clean/$seg ;;
+            esac
+            case "$clean" in */.ollama/models/manifests) return 1 ;; esac
+        done
+        return 0
+    }
+    # Remember logical stores even after resolving their physical path.
+    # Positional arguments preserve arbitrary spaces in each directory.
+    set --
+    dir= links=0
+    check_spelling "$rest" || exit 1
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+        case "$part" in
+            ''|.) continue ;;
+            ..) dir=${dir%/*}; continue ;;
+        esac
+        file=$dir/$part
+        if [ "$part" = .ollama ]; then set -- "$@" "$file/models/manifests"; fi
+        for root do
+            if [ -d "$root" ] && [ "$file" -ef "$root" ]; then exit 1; fi
+        done
+        if [ -L "$file" ]; then
+            links=$((links + 1))
+            [ "$links" -le 255 ] || exit 1
+            link=$(readlink "$file" && printf .) || exit 1
+            link=${link%??}
+            case "$link" in /*) dir= ;; esac
+            rest=$link${rest:+/$rest}
+            check_spelling "$dir/$rest" || exit 1
+        else
+            dir=$file
+        fi
+    done
+    case "$dir" in */.ollama/models/manifests/*) exit 1 ;; esac
+    exit 0
+)
+`
+
 func shellStart(argv []string, port int) string {
-	return shellStartLabeled("llama-server", argv, port)
+	// ArgvFromProfile emits a fixed "-m path" prefix. Inspect that exact
+	// argument on the target, including renamed JSON and symlink aliases.
+	if len(argv) < 3 || argv[1] != "-m" {
+		return "echo 'missing llama-server weights argument' >&2; exit 1"
+	}
+	check := targetWeightPathCheck + "w=" + shellQuote(argv[2]) + `; if [ ! -f "$w" ] || ! axis_native_path "$w" || ! magic=$(LC_ALL=C head -c 4 < "$w") || [ "$magic" != GGUF ]; then
+    echo 'axis-start-result:weights'
+    echo 'refusing llama-server input: expected a readable regular file with GGUF magic' >&2
+    exit 1
+fi
+for tool in nohup ` + shellQuote(argv[0]) + `; do
+    case "$tool" in
+        */*) exe=$tool ;;
+        *) exe=$(command -v "$tool") || exe='' ;;
+    esac
+    if [ ! -f "$exe" ] || [ ! -x "$exe" ]; then
+        if [ "$tool" = nohup ]; then echo 'axis-start-result:nohup'; else echo 'axis-start-result:server'; fi
+        exit 1
+    fi
+done; `
+	return check + shellStartLabeled("llama-server", argv, port)
 }
 
 func shellStartLabeled(label string, argv []string, port int) string {

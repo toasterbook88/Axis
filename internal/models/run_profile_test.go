@@ -273,3 +273,23 @@ func TestModelRunProfileYAMLKeepsSnakeCase(t *testing.T) {
 		t.Fatalf("decoded=%+v", decoded)
 	}
 }
+
+func TestNativeManifestPaths(t *testing.T) {
+	for _, tc := range []struct {
+		format          ModelFormat
+		source, weights string
+		want            bool
+	}{
+		{"gguf", "", "/data/manifests/a/b/c/model.gguf", false},
+		{"", "", "/data/manifests/a/b/c/model.GGUF", false},
+		{"", "", "/data/manifests/registry.example/library/x/latest", false},
+		{"", "", "/data/.ollama/models/manifests/registry.example/library/x/v1.gguf", true},
+		{"ollama", "", "/data/manifests/a/b/c/model.gguf", true},
+		{"", "ollama-manifest", "/data/manifests/a/b/c/model.gguf", true},
+	} {
+		p := NewPlanProfile(NodeFacts{}, ModelSpec{WeightsPath: tc.weights, Format: tc.format, Source: tc.source}, 12345, "")
+		if err := p.Validate(); (err != nil) != tc.want {
+			t.Errorf("format %q source %q path %q: error %v, want rejection %v", tc.format, tc.source, tc.weights, err, tc.want)
+		}
+	}
+}

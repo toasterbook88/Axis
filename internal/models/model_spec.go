@@ -3,10 +3,14 @@ package models
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 // ModelFormat identifies the artifact format of a model.
@@ -58,6 +62,13 @@ func (m ModelMemoryRequirements) TotalMemoryMB() int64 {
 	return m.WeightSizeMB + m.ContextOverheadMB + m.RuntimeOverheadMB
 }
 
+// EngineList distinguishes a legacy omission from an explicit empty
+// allowlist when a planner emits a spec for reuse.
+type EngineList []string
+
+// IsZero controls JSON omitzero and YAML omitempty.
+func (engines EngineList) IsZero() bool { return engines == nil }
+
 // ModelSpec represents a canonical, portable description of a runnable model.
 // ModelSpec is not residency; a spec does not imply that the model is loaded.
 type ModelSpec struct {
@@ -72,14 +83,55 @@ type ModelSpec struct {
 	Checksum         string                  `json:"checksum,omitempty" yaml:"checksum,omitempty"`
 	Memory           ModelMemoryRequirements `json:"memory" yaml:"memory"`
 	Accelerators     []AcceleratorType       `json:"accelerators,omitempty" yaml:"accelerators,omitempty"`
-	SupportedEngines []string                `json:"supported_engines,omitempty" yaml:"supported_engines,omitempty"`
+	SupportedEngines EngineList              `json:"supported_engines,omitzero" yaml:"supported_engines,omitempty"`
 	ParallelismModes []string                `json:"parallelism_modes,omitempty" yaml:"parallelism_modes,omitempty"`
 	Source           string                  `json:"source,omitempty" yaml:"source,omitempty"`
 	ObservedAt       time.Time               `json:"observed_at" yaml:"observed_at"`
 }
 
+// MarshalJSON refuses filenames that encoding/json would silently change.
+func (s ModelSpec) MarshalJSON() ([]byte, error) {
+	if !utf8.ValidString(s.WeightsPath) {
+		return nil, fmt.Errorf("weights path must be valid UTF-8")
+	}
+	type wire ModelSpec
+	return json.Marshal(wire(s))
+}
+
+// UnmarshalJSON allows extension fields while guarding
+// case-insensitive engine keys and lossless filenames.
+func (s *ModelSpec) UnmarshalJSON(data []byte) error {
+	if !persist.ValidJSONUnicode(data) {
+		return fmt.Errorf("invalid Unicode in model spec")
+	}
+	var fields map[string]json.RawMessage
+	if err := persist.DecodeStrictJSON(data, &fields); err != nil {
+		return err
+	}
+	for k, v := range fields {
+		if !strings.EqualFold(k, "supported_engines") {
+			continue
+		}
+		// A null entry otherwise binds to the empty string.
+		var entries []*string
+		if err := json.Unmarshal(v, &entries); err != nil || entries == nil {
+			return fmt.Errorf("supported_engines must be a list of strings")
+		}
+		for _, entry := range entries {
+			if entry == nil {
+				return fmt.Errorf("supported_engines must contain only strings")
+			}
+		}
+	}
+	type wire ModelSpec
+	return json.Unmarshal(data, (*wire)(s))
+}
+
 // Validate ensures required fields are set and memory values are coherent.
 func (s ModelSpec) Validate() error {
+	if !utf8.ValidString(s.WeightsPath) {
+		return fmt.Errorf("weights path must be valid UTF-8")
+	}
 	if strings.TrimSpace(s.ID) == "" {
 		return fmt.Errorf("model spec ID is required")
 	}
@@ -106,16 +158,22 @@ func ModelSpecID(name string, format ModelFormat, weightSizeMB int64) string {
 	return "ms-" + digest
 }
 
+// ModelFormat applies the same default to missing inventory formats during
+// conflict checks and model spec construction.
+func (w DiskWeight) ModelFormat() ModelFormat {
+	if w.Format == "" {
+		return ModelFormatGGUF
+	}
+	return ModelFormat(strings.ToLower(w.Format))
+}
+
 // ModelSpecFromDiskWeight creates a canonical ModelSpec from an observed DiskWeight artifact.
 func ModelSpecFromDiskWeight(dw DiskWeight) ModelSpec {
 	weightMB := dw.Bytes / (1024 * 1024)
 	if weightMB == 0 && dw.Bytes > 0 {
 		weightMB = 1
 	}
-	format := ModelFormat(strings.ToLower(dw.Format))
-	if format == "" {
-		format = ModelFormatGGUF
-	}
+	format := dw.ModelFormat()
 
 	// Default heuristic overheads: 512 MiB context, 256 MiB runtime overhead.
 	ctxOverhead := int64(512)
@@ -129,7 +187,9 @@ func ModelSpecFromDiskWeight(dw DiskWeight) ModelSpec {
 	}
 
 	engines := []string{"llama.cpp"}
-	if format == ModelFormatOllama {
+	if !dw.Runnable() {
+		engines = []string{}
+	} else if format == ModelFormatOllama {
 		engines = []string{"ollama"}
 	}
 

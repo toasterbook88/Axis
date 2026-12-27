@@ -29,6 +29,10 @@ func PlanStartProfile(node models.NodeFacts, profile models.ModelRunProfile) (St
 	if err := profile.Validate(); err != nil {
 		return StartPlan{}, err
 	}
+	profile.WeightsPath = path.Clean(profile.WeightsPath)
+	if _, _, err := node.NativeFileSize(profile.WeightsPath, profile.Format); err != nil {
+		return StartPlan{}, err
+	}
 	refusals := append([]string{}, profile.Refusals...)
 	if profile.PortSource != models.PortSourceExplicit {
 		refusals = append(refusals, fmt.Sprintf("port source %s requires an explicit port", profile.PortSource))
@@ -63,7 +67,7 @@ func PlanStartProfile(node models.NodeFacts, profile models.ModelRunProfile) (St
 	return StartPlan{
 		Node:    profile.Node,
 		Port:    profile.Port,
-		Weights: path.Clean(strings.TrimSpace(profile.WeightsPath)),
+		Weights: profile.WeightsPath,
 		Volume:  profile.Volume,
 		Argv:    argv,
 		Profile: profile,
@@ -89,7 +93,6 @@ func normalizeStartProfile(node models.NodeFacts, profile models.ModelRunProfile
 	if profile.BindHost == "" {
 		profile.BindHost = "127.0.0.1"
 	}
-	profile.WeightsPath = path.Clean(strings.TrimSpace(profile.WeightsPath))
 	if hasTool(node, models.ToolLlamaServer) {
 		if bin := toolPath(node, models.ToolLlamaServer); bin != "" {
 			profile.EngineBinary = bin
@@ -123,20 +126,17 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 	if profile.Engine != models.EngineLlamaCpp {
 		return nil, fmt.Errorf("engine %q is not supported", profile.Engine)
 	}
-	if profile.BindHost != "127.0.0.1" {
-		return nil, fmt.Errorf("bind host must be 127.0.0.1")
+	if len(profile.Refusals) > 0 {
+		return nil, fmt.Errorf("refused profile: %s", strings.Join(profile.Refusals, "; "))
 	}
-	if profile.Port < 1 || profile.Port > 65535 {
-		return nil, fmt.Errorf("port must be between 1 and 65535")
-	}
-	if profile.NGPULayers != nil && profile.NGPULayersMode != "" {
-		return nil, fmt.Errorf("n-gpu-layers accepts an integer or a mode, not both")
+	if err := profile.Validate(); err != nil {
+		return nil, err
 	}
 	bin := profile.EngineBinary
 	if bin == "" {
 		bin = models.ToolLlamaServer
 	}
-	weights := path.Clean(strings.TrimSpace(profile.WeightsPath))
+	weights := path.Clean(profile.WeightsPath)
 	argv := []string{bin, "-m", weights, "--port", strconv.Itoa(profile.Port), "--host", "127.0.0.1"}
 	if profile.ContextTokens != nil {
 		argv = append(argv, "-c", strconv.Itoa(*profile.ContextTokens))
@@ -156,9 +156,6 @@ func ArgvFromProfile(profile models.ModelRunProfile) ([]string, error) {
 		argv = append(argv, "-t", strconv.Itoa(*profile.Threads))
 	}
 	if profile.DeviceIndex != nil {
-		if profile.IndexSource != models.IndexSourceNvidiaSMI {
-			return nil, fmt.Errorf("index source %q is not nvidia-smi", profile.IndexSource)
-		}
 		argv = append(argv, "--main-gpu", strconv.Itoa(*profile.DeviceIndex))
 	}
 	return argv, nil

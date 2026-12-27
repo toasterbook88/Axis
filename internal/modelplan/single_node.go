@@ -2,6 +2,8 @@ package modelplan
 
 import (
 	"fmt"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,10 +63,45 @@ type ModelPlacementPlan struct {
 	Selected *models.ModelRunProfile `json:"selected,omitempty" yaml:"selected,omitempty"`
 }
 
+// SingleNodeView pins the observation time shared by model lookup,
+// file identity checks, placement and the selected launch profile.
+type SingleNodeView struct {
+	Nodes          []models.NodeFacts
+	at             time.Time
+	publicationID  string
+	snapshotBacked bool
+}
+
+// NewSingleNodeView projects observations without modifying the snapshot.
+// Only raw advisory comparisons may omit observation times.
+func NewSingleNodeView(snapshot *models.ClusterSnapshot) SingleNodeView {
+	if snapshot == nil {
+		return SingleNodeView{}
+	}
+	v := SingleNodeView{at: time.Now().UTC(), snapshotBacked: !snapshot.Timestamp.IsZero() || snapshot.Publication != nil}
+	if snapshot.Publication != nil {
+		v.publicationID = snapshot.Publication.ID
+	}
+	if !v.snapshotBacked {
+		v.Nodes = models.DecisionView(snapshot.Nodes, v.at)
+		return v
+	}
+	v.Nodes = slices.Clone(models.CapacityView(snapshot.Nodes))
+	for i := range v.Nodes {
+		v.Nodes[i] = v.Nodes[i].ProjectedAt(v.at)
+	}
+	return v
+}
+
 // PlanSingleNode performs a dry-run evaluation of cluster nodes against available
 // RAM, VRAM, and port availability to output scored placement candidates without mutating services.
 func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, targetPort int) (ModelPlacementPlan, error) {
-	if snapshot == nil {
+	return NewSingleNodeView(snapshot).Plan(spec, targetPort)
+}
+
+// Plan evaluates an input resolved using this view's nodes.
+func (v SingleNodeView) Plan(spec models.ModelSpec, targetPort int) (ModelPlacementPlan, error) {
+	if v.at.IsZero() {
 		return ModelPlacementPlan{}, fmt.Errorf("no cluster snapshot available")
 	}
 	if err := spec.Validate(); err != nil {
@@ -75,27 +112,37 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 	}
 
 	plan := ModelPlacementPlan{
-		Schema:     "axis.model-plan/v1",
-		Spec:       spec,
-		TargetPort: targetPort,
-		PlannedAt:  time.Now().UTC(),
-		Candidates: make([]ModelCandidateScore, 0),
-		Excluded:   make([]ModelExcludedCandidate, 0),
-	}
-	if snapshot.Publication != nil {
-		plan.PublicationID = snapshot.Publication.ID
+		Schema:        "axis.model-plan/v1",
+		Spec:          spec,
+		TargetPort:    targetPort,
+		PlannedAt:     v.at,
+		PublicationID: v.publicationID,
+		Candidates:    make([]ModelCandidateScore, 0),
+		Excluded:      make([]ModelExcludedCandidate, 0),
 	}
 
 	reqMemory := spec.Memory.TotalMemoryMB()
-
-	// Only raw advisory comparisons may omit observation times. A snapshot's
-	// own timestamp or publication cannot establish freshness for its rows.
-	snapshotBacked := !snapshot.Timestamp.IsZero() || snapshot.Publication != nil
-	for _, node := range models.CapacityView(snapshot.Nodes) {
-		requireEvidence := snapshotBacked || !node.CollectedAt.IsZero() || node.RuntimeEvidence != (models.RuntimeEvidence{})
-		if requireEvidence {
-			node = node.ProjectedAt(plan.PlannedAt)
+	inputErr := spec.CheckNativeWeights()
+	nodes := v.Nodes
+	// Exclude incompatible targets first. A memory estimate cannot
+	// resolve distinct file sizes at the same otherwise compatible path.
+	targetErrors := make([]error, len(nodes))
+	var known bool
+	var bytes int64
+	for i, node := range nodes {
+		size, observed, err := node.NativeFileSize(spec.WeightsPath, spec.Format)
+		targetErrors[i] = err
+		if inputErr != nil || !observed || err != nil {
+			continue
 		}
+		if known && bytes != size {
+			inputErr = fmt.Errorf("conflicting native file sizes, specify a distinct path or an explicit target")
+		}
+		known, bytes = true, size
+	}
+
+	for i, node := range nodes {
+		requireEvidence := v.snapshotBacked || !node.CollectedAt.IsZero() || node.RuntimeEvidence != (models.RuntimeEvidence{})
 		var exclusions []string
 		if node.CapacityUnavailable != "" {
 			exclusions = append(exclusions, node.CapacityUnavailable)
@@ -112,6 +159,11 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 			exclusions = append(exclusions, fmt.Sprintf("node status %s is not complete", node.Status))
 		}
 
+		if inputErr != nil {
+			exclusions = append(exclusions, inputErr.Error())
+		} else if targetErrors[i] != nil {
+			exclusions = append(exclusions, targetErrors[i].Error())
+		}
 		// 2. Port availability check
 		portOccupied := false
 		var occupiedBy string
@@ -199,9 +251,9 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 	if len(plan.Candidates) > 0 {
 		plan.BestCandidate = plan.Candidates[0].Node
-		for i := range snapshot.Nodes {
-			if snapshot.Nodes[i].Name == plan.BestCandidate {
-				selected := models.NewPlanProfile(snapshot.Nodes[i], spec, targetPort, plan.PublicationID)
+		for i := range nodes {
+			if nodes[i].Name == plan.BestCandidate {
+				selected := models.NewPlanProfile(nodes[i], spec, targetPort, plan.PublicationID)
 				plan.Selected = &selected
 				break
 			}
@@ -316,10 +368,16 @@ func matchesAccelerator(acc string, requested []models.AcceleratorType) bool {
 func hasLocalWeights(node models.NodeFacts, spec models.ModelSpec) bool {
 	specName := strings.ToLower(strings.TrimSpace(spec.Name))
 	for _, dw := range node.DiskWeights {
-		if !dw.Runnable() {
+		if !dw.Runnable() || models.CheckNativeWeights(dw.ModelFormat(), dw.Source, dw.Path) != nil {
 			continue
 		}
-		if strings.EqualFold(dw.Name, spec.Name) || strings.EqualFold(dw.Path, spec.WeightsPath) {
+		if spec.WeightsPath != "" {
+			if path.Clean(dw.Path) == path.Clean(spec.WeightsPath) {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(dw.Name, spec.Name) {
 			return true
 		}
 		if specName != "" && strings.Contains(strings.ToLower(dw.Path), specName) {

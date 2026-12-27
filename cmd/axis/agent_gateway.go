@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -331,52 +329,10 @@ func gatewayRequestFailure(message string) error {
 	return ExitCodeError{Code: ExitErrCommandFail, Message: message}
 }
 
-// encoding/json silently replaces lone surrogate escapes with U+FFFD. Check
-// the wire representation first so an advertised ID or answer cannot change.
-// The JSON decoder still checks syntax. Skip escaped backslashes as a pair.
-func validGatewayUnicode(b []byte) bool {
-	if !utf8.Valid(b) {
-		return false
-	}
-	for {
-		i := bytes.IndexByte(b, '\\')
-		if i < 0 {
-			return true
-		}
-		b = b[i+1:]
-		if len(b) < 1 {
-			return false
-		}
-		if b[0] != 'u' {
-			b = b[1:]
-			continue
-		}
-		if len(b) < 5 {
-			return false
-		}
-		unit, err := strconv.ParseUint(string(b[1:5]), 16, 16)
-		if err != nil {
-			return false
-		}
-		b = b[5:]
-		if unit < 0xd800 || unit > 0xdfff {
-			continue
-		}
-		if unit >= 0xdc00 || len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
-			return false
-		}
-		low, err := strconv.ParseUint(string(b[2:6]), 16, 16)
-		if err != nil || low < 0xdc00 || low > 0xdfff {
-			return false
-		}
-		b = b[6:]
-	}
-}
-
 // Go field matching folds case and accepts repeated names. Reject ambiguous
 // objects before decoding, including fields within choices and model entries.
 func validGatewayJSON(raw []byte) bool {
-	if !validGatewayUnicode(raw) {
+	if !persist.ValidJSONUnicode(raw) {
 		return false
 	}
 	// Validate keys without rejecting provider-specific extension fields.

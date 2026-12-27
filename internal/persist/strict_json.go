@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -72,4 +73,46 @@ func checkJSONValue(decoder *json.Decoder, depth int) error {
 	}
 	_, err = decoder.Token()
 	return err
+}
+
+// ValidJSONUnicode checks for input that encoding/json would silently
+// replace with U+FFFD, changing a model identifier or a filename.
+// The JSON decoder still checks syntax. Skip escaped backslashes as a pair.
+func ValidJSONUnicode(b []byte) bool {
+	if !utf8.Valid(b) {
+		return false
+	}
+	for {
+		i := bytes.IndexByte(b, '\\')
+		if i < 0 {
+			return true
+		}
+		b = b[i+1:]
+		if len(b) < 1 {
+			return false
+		}
+		if b[0] != 'u' {
+			b = b[1:]
+			continue
+		}
+		if len(b) < 5 {
+			return false
+		}
+		unit, err := strconv.ParseUint(string(b[1:5]), 16, 16)
+		if err != nil {
+			return false
+		}
+		b = b[5:]
+		if unit < 0xd800 || unit > 0xdfff {
+			continue
+		}
+		if unit >= 0xdc00 || len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+			return false
+		}
+		low, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+		if err != nil || low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		b = b[6:]
+	}
 }

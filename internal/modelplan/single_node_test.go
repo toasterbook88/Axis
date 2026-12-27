@@ -894,3 +894,38 @@ func TestFormatModelPlacementPlanText_StalePre442EntryKeepsFreeLabel(t *testing.
 		t.Errorf("stale-pre442-node expected 'VRAM: 1024 MiB free' label, got:\n%s", out)
 	}
 }
+
+func TestNativeLocality(t *testing.T) {
+	spec := models.ModelSpecFromPath("/models/example.gguf", 1<<20)
+	node := models.NodeFacts{DiskWeights: []models.DiskWeight{{
+		Name: spec.Name, Path: "/models/manifests/example/latest", Format: "ollama", Bytes: 1 << 20,
+	}}}
+	if hasLocalWeights(node, spec) {
+		t.Error("manifest counted as GGUF")
+	}
+	node.DiskWeights = append(node.DiskWeights, models.DiskWeight{Name: spec.Name, Path: spec.WeightsPath, Format: "gguf", Bytes: 1 << 20})
+	if !hasLocalWeights(node, spec) {
+		t.Error("missing native weight")
+	}
+}
+
+func TestNativeCollision(t *testing.T) {
+	spec := models.ModelSpecFromPath("/mnt/archive.gguf", 1<<20)
+	n := models.NodeFacts{
+		Name: "a", Status: models.StatusComplete,
+		Resources: &models.Resources{RAMFreeMB: 8192, RAMTotalMB: 8192, Volumes: []models.Volume{{Mount: "/mnt", Kind: "local"}}},
+		Tools:     []models.ToolInfo{{Name: models.ToolLlamaServer}},
+	}
+	other := n
+	other.Name = "b"
+	n.DiskWeights = []models.DiskWeight{{Path: spec.WeightsPath, Format: "ollama", Bytes: 1 << 20}}
+	plan, err := PlanSingleNode(&models.ClusterSnapshot{Nodes: []models.NodeFacts{n, other}}, spec, 12345)
+	if err != nil || plan.BestCandidate != "b" || len(plan.Candidates) != 1 || len(models.NewPlanProfile(n, spec, 12345, "").Refusals) == 0 {
+		t.Fatalf("collision: %v %+v", err, plan)
+	}
+
+	alone, err := PlanSingleNode(&models.ClusterSnapshot{Nodes: []models.NodeFacts{n}}, spec, 12345)
+	if err != nil || alone.Selected != nil || len(alone.Candidates) > 0 {
+		t.Errorf("no viable node: %v %+v", err, alone)
+	}
+}

@@ -38,6 +38,7 @@ internal/llmrouter/probe.go ProbeAllBackends
 internal/llmrouter/probe.go ViewLocality
 internal/lockutil/lock_unix.go LockEx
 internal/mesh/mesh.go verifyHMAC
+internal/modelplan/single_node.go PlanSingleNode # Convenience wrapper over NewSingleNodeView(snapshot).Plan used by planner tests.
 internal/models/memory.go AllocatableRAMMB
 internal/models/types.go Error
 internal/netutil/url.go ResetInternalAllowlist

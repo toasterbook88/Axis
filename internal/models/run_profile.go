@@ -1,13 +1,15 @@
 package models
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/toasterbook88/axis/internal/persist"
 )
 
 const (
@@ -284,6 +286,23 @@ func ParseNGPULayers(raw string) (*int, string, error) {
 	return &n, "", nil
 }
 
+// MarshalJSON refuses filenames that encoding/json would silently change.
+func (p ModelRunProfile) MarshalJSON() ([]byte, error) {
+	if !utf8.ValidString(p.WeightsPath) {
+		return nil, fmt.Errorf("weights path must be valid UTF-8")
+	}
+	type wire ModelRunProfile
+	return json.Marshal(wire(p))
+}
+
+func (p *ModelRunProfile) UnmarshalJSON(data []byte) error {
+	if !persist.ValidJSONUnicode(data) {
+		return fmt.Errorf("invalid Unicode in model profile")
+	}
+	type wire ModelRunProfile
+	return persist.DecodeStrictJSON(data, (*wire)(p))
+}
+
 // LoadModelRunProfile decodes one axis.model-run/v1 object.
 // A placement plan, or a document that wraps the profile, is rejected.
 func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
@@ -296,23 +315,125 @@ func LoadModelRunProfile(data []byte) (ModelRunProfile, error) {
 	if header.Schema != ModelRunSchema {
 		return ModelRunProfile{}, fmt.Errorf("expected axis.model-run/v1")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var profile ModelRunProfile
-	if err := dec.Decode(&profile); err != nil {
+	if err := json.Unmarshal(data, &profile); err != nil {
 		return ModelRunProfile{}, err
 	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return ModelRunProfile{}, fmt.Errorf("expected axis.model-run/v1")
-	}
 	return profile, nil
+}
+
+// CheckModelInputPath rejects a known manifest before opening the input
+// as a local spec. Weights path restrictions apply after spec resolution.
+func CheckModelInputPath(input string) error {
+	if isOllamaArtifact("", "", input) {
+		return fmt.Errorf("archived Ollama manifests cannot be used by llama-server")
+	}
+	return nil
+}
+
+// CheckNativeWeights checks the original spelling before a planner can
+// normalize a path. A parent after a symlink may select another file.
+func CheckNativeWeights(format ModelFormat, source, weights string) error {
+	if !utf8.ValidString(weights) || strings.IndexByte(weights, 0) >= 0 {
+		return fmt.Errorf("weights path must be valid UTF-8 without NUL bytes")
+	}
+	if strings.HasSuffix(weights, "/") || strings.HasSuffix(weights, "/.") {
+		return fmt.Errorf("weights path must name a file, not a directory")
+	}
+	if strings.TrimSpace(weights) != weights || strings.Contains("/"+weights+"/", "/../") {
+		return fmt.Errorf("weights path must not contain parent components or boundary whitespace")
+	}
+	if isOllamaArtifact(format, source, weights) {
+		return fmt.Errorf("archived Ollama manifests cannot be used by llama-server")
+	}
+	return nil
+}
+
+func isOllamaArtifact(format ModelFormat, source, weights string) bool {
+	return strings.EqualFold(strings.TrimSpace(string(format)), EngineOllama) ||
+		strings.EqualFold(strings.TrimSpace(source), "ollama-manifest") ||
+		hasManifestPrefix(weights)
+}
+
+// Check each prefix before a later parent can remove it. A symlink
+// underneath the manifest store can change how many levels ".." climbs.
+func hasManifestPrefix(weights string) bool {
+	if !strings.Contains(weights, ".ollama") {
+		return false
+	}
+	var parts []string
+	for part := range strings.SplitSeq(weights, "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(parts) > 0 {
+				parts = parts[:len(parts)-1]
+			}
+		default:
+			parts = append(parts, part)
+			if n := len(parts); n >= 3 && parts[n-3] == ".ollama" && parts[n-2] == "models" && part == "manifests" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// NativeFileSize returns the observed bytes at the requested path, if
+// present. A contradictory row on a target precludes using that target.
+// Memory requirements are not a measure of the artifact's file size.
+func (node NodeFacts) NativeFileSize(weights string, format ModelFormat) (size int64, observed bool, err error) {
+	clean := path.Clean(weights)
+	if clean == "." {
+		return 0, false, nil
+	}
+	for _, w := range node.DiskWeights {
+		if path.Clean(w.Path) != clean {
+			continue
+		}
+		if isOllamaArtifact(w.ModelFormat(), w.Source, w.Path) {
+			return 0, false, fmt.Errorf("target reports Ollama inventory at the requested weights path")
+		}
+		if !w.Runnable() || CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) != nil {
+			continue
+		}
+		if format != "" && !strings.EqualFold(string(w.ModelFormat()), string(format)) {
+			return 0, false, fmt.Errorf("target reports a different format at the requested weights path")
+		}
+		if observed && w.Bytes != size {
+			return 0, false, fmt.Errorf("target reports conflicting file sizes at the requested weights path")
+		}
+		size, observed = w.Bytes, true
+	}
+	return size, observed, nil
+}
+
+// CheckNativeWeights enforces the spec's engine restriction before
+// projecting it into a single-engine profile. Older specs omit the list.
+func (s ModelSpec) CheckNativeWeights() error {
+	if err := CheckNativeWeights(s.Format, s.Source, s.WeightsPath); err != nil {
+		return err
+	}
+	if s.SupportedEngines != nil && !slices.Contains(s.SupportedEngines, EngineLlamaCpp) {
+		return fmt.Errorf("model spec does not support %s", EngineLlamaCpp)
+	}
+	return nil
+}
+
+// CheckNativeWeights also validates the artifact kind when the profile
+// declares one. Older native profiles can omit it.
+func (p ModelRunProfile) CheckNativeWeights() error {
+	if p.ArtifactKind != "" && p.ArtifactKind != ArtifactWeightsPath {
+		return fmt.Errorf("llama-server artifact must be %s", ArtifactWeightsPath)
+	}
+	return CheckNativeWeights(p.Format, p.SpecSource, p.WeightsPath)
 }
 
 // NewPlanProfile builds the advisory profile for one node. Refusals are
 // recorded on the profile. The caller does not exec it.
 func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID string) ModelRunProfile {
-	weights := path.Clean(strings.TrimSpace(spec.WeightsPath))
+	weights := spec.WeightsPath
 	profile := ModelRunProfile{
 		Schema:                ModelRunSchema,
 		Node:                  node.Name,
@@ -328,6 +449,15 @@ func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID stri
 		Port:                  port,
 		PortSource:            PortSourcePlanDefault,
 		SnapshotPublicationID: publicationID,
+	}
+	if err := spec.CheckNativeWeights(); err != nil {
+		profile.Refusals = append(profile.Refusals, err.Error())
+	} else {
+		weights = path.Clean(weights)
+		profile.WeightsPath = weights
+		if _, _, err := node.NativeFileSize(weights, spec.Format); err != nil {
+			profile.Refusals = append(profile.Refusals, err.Error())
+		}
 	}
 	if tool, ok := toolByName(node, ToolLlamaServer); ok {
 		profile.EngineBinary = tool.Path
@@ -384,8 +514,10 @@ func (p ModelRunProfile) Validate() error {
 	if p.Port < 1 || p.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535")
 	}
-	weights := path.Clean(strings.TrimSpace(p.WeightsPath))
-	if weights == "" || weights == "." {
+	if err := p.CheckNativeWeights(); err != nil {
+		return err
+	}
+	if path.Clean(p.WeightsPath) == "." {
 		return fmt.Errorf("weights path is required")
 	}
 	if err := p.validateDevicePin(); err != nil {

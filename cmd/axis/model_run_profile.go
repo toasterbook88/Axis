@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -96,8 +96,22 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		fromPlan = ""
 	}
 	var profile models.ModelRunProfile
+	if cmd.Flags().Changed("weights") && weights == "" {
+		return profile, fmt.Errorf("weights path is required")
+	}
+	if err := checkSuppliedWeights("", "", weights); err != nil {
+		return profile, err
+	}
 	if strings.TrimSpace(fromPlan) != "" {
-		data, readErr := os.ReadFile(fromPlan)
+		if err := checkLocalModelPath(fromPlan); err != nil {
+			return profile, err
+		}
+		file, readErr := openModelDocument(fromPlan)
+		if readErr != nil {
+			return models.ModelRunProfile{}, readErr
+		}
+		defer file.Close()
+		data, readErr := io.ReadAll(file)
 		if readErr != nil {
 			return models.ModelRunProfile{}, readErr
 		}
@@ -131,6 +145,13 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 	}
 	if err := applyChangedStartFlags(cmd, &profile); err != nil {
 		return models.ModelRunProfile{}, err
+	}
+	// An explicit engine override can discard a saved native path.
+	// Inspect only the effective path before looking up the target.
+	if (profile.Engine == "" || profile.Engine == models.EngineLlamaCpp) && !cmd.Flags().Changed("weights") {
+		if err := checkSuppliedWeights("", "", profile.WeightsPath); err != nil {
+			return models.ModelRunProfile{}, err
+		}
 	}
 	return profile, nil
 }

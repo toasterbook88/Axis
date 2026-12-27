@@ -287,3 +287,48 @@ func TestObservedWeightVolumeUsesRootAndLongestMount(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
+	res := parseDiskWeightsJSON(`{"weights":[
+		{"name":"item","path":"/weights/dir-\udcff/item.gguf","kind":"model","format":"gguf","bytes":1234},
+		{"name":"other","path":"/weights/dir-\ufffd/item.gguf","kind":"model","format":"gguf","bytes":1000}
+	]}`)
+	if len(res.Weights) != 2 {
+		t.Fatalf("lost inventory: %+v", res)
+	}
+	bad, good := res.Weights[0], res.Weights[1]
+	if bad.Runnable() || bad.Path == good.Path || bad.Bytes != 1234 || bad.Name != "item" || !good.Runnable() || good.Path != "/weights/dir-\ufffd/item.gguf" {
+		t.Errorf("changed paths: %+v", res)
+	}
+	if models.ModelSpecFromDiskWeight(bad).CheckNativeWeights() == nil {
+		t.Error("inventory-only path converted into native spec")
+	}
+}
+
+func TestNativeQualifiedManifestLabels(t *testing.T) {
+	checkNativeCollectorLabels(t, "team/fixture/latest", "fixture:latest", "team/fixture")
+	checkNativeCollectorLabels(t, "team/fixture", "team:fixture", "team/fixture")
+	checkNativeCollectorLabels(t, "library/fixture", "fixture", "library/fixture")
+	checkNativeCollectorLabels(t, "team/library/latest", "latest", "team/library")
+}
+
+func checkNativeCollectorLabels(t *testing.T, rel, label, qualified string) {
+	t.Helper()
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".ollama/models/manifests/registry.example", rel), []byte(`{"schemaVersion":2}`))
+	var rows []models.DiskWeight
+	scanOllamaManifests(home, []models.Volume{{Mount: home, Kind: "local"}}, func(w models.DiskWeight) { rows = append(rows, w) })
+	if len(rows) != 1 || rows[0].Name != label {
+		t.Fatalf("changed catalog label: %+v", rows)
+	}
+	for _, name := range []string{filepath.Base(qualified), qualified, qualified + ":latest", "registry.example/" + qualified, "registry.example/" + qualified + ":latest"} {
+		if !rows[0].MatchesManifestName(name) {
+			t.Errorf("missing alias %q", name)
+		}
+	}
+	for _, name := range []string{"other/fixture:latest", "fixture:q4", "/team/fixture:latest"} {
+		if rows[0].MatchesManifestName(name) {
+			t.Errorf("unexpected alias %q", name)
+		}
+	}
+}
