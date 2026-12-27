@@ -99,7 +99,11 @@ func (w DiskWeight) MatchesManifestName(input string) bool {
 	if len(fields) < 2 {
 		return false
 	}
-	name := strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1]
+	// Both collectors also accept registry/library/model with no tag.
+	name := rel
+	if fields[len(fields)-2] != "library" {
+		name = strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1]
+	}
 	if SameOllamaName(name, input) {
 		return true
 	}

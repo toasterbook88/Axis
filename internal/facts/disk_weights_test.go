@@ -306,14 +306,20 @@ func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
 }
 
 func TestNativeQualifiedManifestLabels(t *testing.T) {
+	checkNativeCollectorLabels(t, "team/fixture/latest", "fixture:latest", "team/fixture")
+	checkNativeCollectorLabels(t, "library/fixture", "fixture", "library/fixture")
+}
+
+func checkNativeCollectorLabels(t *testing.T, rel, label, qualified string) {
+	t.Helper()
 	home := t.TempDir()
-	writeFile(t, filepath.Join(home, ".ollama/models/manifests/registry.example/team/fixture/latest"), []byte(`{"schemaVersion":2}`))
+	writeFile(t, filepath.Join(home, ".ollama/models/manifests/registry.example", rel), []byte(`{"schemaVersion":2}`))
 	var rows []models.DiskWeight
 	scanOllamaManifests(home, []models.Volume{{Mount: home, Kind: "local"}}, func(w models.DiskWeight) { rows = append(rows, w) })
-	if len(rows) != 1 || rows[0].Name != "fixture:latest" {
+	if len(rows) != 1 || rows[0].Name != label {
 		t.Fatalf("changed catalog label: %+v", rows)
 	}
-	for _, name := range []string{"fixture", "team/fixture", "team/fixture:latest", "registry.example/team/fixture:latest"} {
+	for _, name := range []string{"fixture", qualified, qualified + ":latest", "registry.example/" + qualified, "registry.example/" + qualified + ":latest"} {
 		if !rows[0].MatchesManifestName(name) {
 			t.Errorf("missing alias %q", name)
 		}

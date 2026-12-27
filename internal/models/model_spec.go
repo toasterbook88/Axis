@@ -109,8 +109,18 @@ func (s *ModelSpec) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for k, v := range fields {
-		if strings.EqualFold(k, "supported_engines") && string(v) == "null" {
-			return fmt.Errorf("supported_engines must be a list")
+		if !strings.EqualFold(k, "supported_engines") {
+			continue
+		}
+		// A null entry otherwise binds to the empty string.
+		var entries []*string
+		if err := json.Unmarshal(v, &entries); err != nil || entries == nil {
+			return fmt.Errorf("supported_engines must be a list of strings")
+		}
+		for _, entry := range entries {
+			if entry == nil {
+				return fmt.Errorf("supported_engines must contain only strings")
+			}
 		}
 	}
 	type wire ModelSpec

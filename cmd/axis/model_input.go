@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -139,7 +140,10 @@ func conflictingNativeWeight(best models.DiskWeight, nodes []models.NodeFacts) b
 // contain NUL. A text spec may have any filename, even a weights suffix.
 func readSpecContent(r io.Reader) ([]byte, error) {
 	reader := bufio.NewReader(r)
-	header, _ := reader.Peek(8)
+	header, err := reader.Peek(8)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
 	if len(header) == 8 && ((header[6] == 0 && header[7] == 0) ||
 		(bytes.HasPrefix(header, []byte("GGUF")) && bytes.IndexByte(header, 0) >= 0)) {
 		return nil, nil
@@ -165,11 +169,14 @@ func openModelDocument(input string) (*os.File, error) {
 func localModelSpec(input string) (*models.ModelSpec, error) {
 	file, err := openModelDocument(input)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("open local model input: %w", err)
 	}
 	defer file.Close()
 	content, err := readSpecContent(file)
-	if err != nil || len(content) == 0 {
+	if err != nil {
+		return nil, fmt.Errorf("read local model input: %w", err)
+	}
+	if len(content) == 0 {
 		return nil, nil
 	}
 	// Some exporters insert whitespace before a byte order mark.
@@ -295,7 +302,15 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 				value = *value.Alias
 				entries[key] = value
 			}
-			fields.observe(key, value.Value)
+			// Use the same value that decoding a YAML string field will
+			// produce, including base64-encoded scalar declarations.
+			text := value.Value
+			if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!binary" {
+				if err := value.Decode(&text); err != nil {
+					return false, err
+				}
+			}
+			fields.observe(key, text)
 		}
 		if !fields.isSpec() {
 			continue
@@ -310,8 +325,20 @@ func decodeYAMLModelDocument(content []byte, spec *models.ModelSpec) (bool, erro
 					return false, fmt.Errorf("expected model spec field %q", name)
 				}
 			}
-			if key == "supported_engines" && (value.Kind != yaml.SequenceNode || value.ShortTag() != "!!seq") {
+			if key != "supported_engines" {
+				continue
+			}
+			if value.Kind != yaml.SequenceNode || value.ShortTag() != "!!seq" {
 				return false, fmt.Errorf("supported_engines must be a list")
+			}
+			// yaml.v3 silently drops nulls when binding to []string.
+			for _, item := range value.Content {
+				if item.Kind == yaml.AliasNode {
+					item = item.Alias
+				}
+				if item == nil || item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
+					return false, fmt.Errorf("supported_engines must contain only strings")
+				}
 			}
 		}
 		if err := doc.Decode(spec); err != nil {
@@ -417,7 +444,11 @@ func inspectModelInput(input string) (modelPlanInput, error) {
 	if err := checkLocalModelPath(input); err != nil {
 		return m, err
 	}
-	if fi, err := os.Stat(input); err == nil && fi.Mode().IsRegular() {
+	fi, err := os.Stat(input)
+	if err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+		return m, fmt.Errorf("inspect local model input: %w", err)
+	}
+	if err == nil && fi.Mode().IsRegular() {
 		m.file = fi
 		spec, err := localModelSpec(input)
 		if err != nil {

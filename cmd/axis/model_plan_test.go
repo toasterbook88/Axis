@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -789,7 +790,15 @@ func TestNativeSpecYAMLReferences(t *testing.T) {
 
 func TestNativeCollectedManifestNames(t *testing.T) {
 	row := models.DiskWeight{Path: "/archive/.ollama/models/manifests/registry.example/team/fixture/latest", Name: "fixture:latest", Bytes: 123, Format: "ollama", Source: "ollama-manifest", Kind: "model"}
-	for _, input := range []string{"fixture:latest", "fixture", "team/fixture:latest", "team/fixture", "registry.example/team/fixture:latest", "registry.example/team/fixture"} {
+	checkCollectedNames(t, row, "team/fixture")
+	row.Path = "/archive/.ollama/models/manifests/registry.example/library/fixture"
+	row.Name = "fixture"
+	checkCollectedNames(t, row, "library/fixture")
+}
+
+func checkCollectedNames(t *testing.T, row models.DiskWeight, qualified string) {
+	t.Helper()
+	for _, input := range []string{"fixture:latest", "fixture", qualified + ":latest", qualified, "registry.example/" + qualified + ":latest", "registry.example/" + qualified} {
 		worker := nativeTestNode("worker", "/weights", row)
 		snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{worker}}
 		observeModelNodes(snap)
@@ -909,6 +918,7 @@ func TestNativePartialDeclarationNeverBecomesAFile(t *testing.T) {
 	file := filepath.Join(dir, "item")
 	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, models.DiskWeight{Path: file, Name: "item", Format: "gguf", Bytes: 1 << 30})}}
 	for _, doc := range []string{`{"schema":"axis.model-spec/v1","supported_engines":[],`, "schema: axis.model-spec/v1\nsupported_engines: []\nid: [", `{"source":"ollama-manifest"}`, `{"format":"ollama"}`, "format: Ollama\n", "source: ollama-manifest\n",
+		"format: !!binary b2xsYW1h\n", "source: !!binary b2xsYW1hLW1hbmlmZXN0\n",
 		`{"id":"item","name":"demo","format":"gguf","memory":{"weight_size_mb":1}`,
 		`{"supported\u005fengines":[],`, `{"source":" ollama-manifest ",`,
 		"id: item\nname: demo\nformat: gguf\nmemory: [", "id: 12\n---\nschema: axis.model-spec/v1\nsupported_engines: []\n"} {
@@ -1002,5 +1012,44 @@ func TestNativeExpiryDoesNotBlockCurrentTarget(t *testing.T) {
 	plan, err := modelplan.PlanSingleNode(snap, spec, 12345)
 	if err != nil || plan.BestCandidate != "good" || len(snap.Nodes[1].DiskWeights) != 1 {
 		t.Fatalf("expired row changed placement or snapshot: %v %+v", err, plan)
+	}
+}
+
+func TestNativeUnreadableSpecNeverBecomesWeights(t *testing.T) {
+	if _, err := readSpecContent(iotest.ErrReader(os.ErrPermission)); !os.IsPermission(err) {
+		t.Fatalf("lost read error: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "spec")
+	if err := os.WriteFile(file, []byte("supported_engines: []\n"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(file); err == nil && len(data) > 0 {
+		t.Skip("caller can read files with mode 0000")
+	}
+	row := models.DiskWeight{Path: file, Name: "other", Format: "gguf", Bytes: 1 << 30}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", filepath.Dir(file), row)}}
+	for _, inventory := range []*models.ClusterSnapshot{nil, snap} {
+		if _, err := resolveModelSpec(file, inventory); err == nil {
+			t.Error("unreadable spec treated as weights")
+		}
+	}
+}
+
+func TestNativeEngineListItems(t *testing.T) {
+	const yamlPrefix = "id: demo\nname: demo\nformat: gguf\nmemory: {weight_size_mb: 1}\nengine: &alias null\nsupported_engines: "
+	for _, input := range []string{
+		`{"id":"demo","name":"demo","format":"gguf","memory":{"weight_size_mb":1},"supported_engines":[null,"llama.cpp"]}`,
+		yamlPrefix + "[null, llama.cpp]", yamlPrefix + "[*alias, llama.cpp]",
+		yamlPrefix + "[17, llama.cpp]", yamlPrefix + "[true, llama.cpp]",
+	} {
+		var spec models.ModelSpec
+		if _, err := decodeModelDocument([]byte(input), &spec); err == nil {
+			t.Errorf("accepted non-string engine in %q", input)
+		}
+	}
+	var spec models.ModelSpec
+	declared, err := decodeModelDocument([]byte(yamlPrefix+"[&name llama.cpp, *name]"), &spec)
+	if err != nil || !declared || len(spec.SupportedEngines) != 2 || spec.SupportedEngines[1] != models.EngineLlamaCpp {
+		t.Errorf("valid alias: %+v, %v", spec.SupportedEngines, err)
 	}
 }
