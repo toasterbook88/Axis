@@ -595,3 +595,38 @@ Verdict: approve-with-changes
    0d91568f8 by adding truncated documents and partial archive evidence.
 
 Note: Replayed all three cases. The size probe assumed RAM equals disk bytes, so the design requires abstaining where two files remain possible.
+
+Kind: diff
+Reviewer: fresh-context subagent (first inventory resolution review)
+Model: OpenAI
+Base: f9891775e
+Head: b9928513f
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A second alias below a relocated store hid the manifest
+   directory. Fixed in dcf4dbae6 with directory identity checks during
+   local and target traversal. A sibling folder remains valid.
+2. Major. Numeric IDs or nested source fields in unrelated archives
+   blocked exact inventory. Fixed in dcf4dbae6 by identifying the
+   document before typed decoding.
+3. Minor. A trailing slash or dot changed a directory request into a
+   launchable path. Fixed in dcf4dbae6 before normalization.
+
+Note: Independently replayed local, saved profile, shell and directory suffix cases plus a whitespace-prefixed byte order mark.
+
+Kind: diff
+Reviewer: fresh-context subagent (second inventory resolution review)
+Model: OpenAI
+Base: f9891775e
+Head: b9928513f
+Date: 2026-12-27
+Verdict: approve-with-changes
+
+1. Major. Unrelated archive metadata masked valid inventory. Fixed in
+   dcf4dbae6 with JSON and YAML controls and strict failure for declared
+   model specs, including partial archive evidence.
+2. Minor. The expanded contract needed a fresh spec review. Fixed in
+   bd11e1ff6 with both reviews and the approved resolutions.
+
+Note: Replayed all archive cases. The qualified label, placement, profile pipe and resident tests from both spec reviews pass in dcf4dbae6. Same-format size conflicts safely leave no selection.
