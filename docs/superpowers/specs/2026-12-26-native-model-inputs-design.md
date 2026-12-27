@@ -319,3 +319,33 @@ Verdict: revise
    Fixed in 27ae3bd58 by checking the profile filename before opening it.
 
 Note: Both original probes passed after the fix, with no real inference.
+
+Kind: diff
+Reviewer: fresh-context subagent (first local path review)
+Model: OpenAI
+Base: f9891775e
+Head: a8649afa7
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. Relative local inputs bypassed the manifest directory check.
+   Fixed in b6490bb00 by checking local absolute and resolved filenames
+   before opening a spec or saved profile.
+
+Note: The relative JSON, model spec and saved-profile probes now pass.
+
+Kind: diff
+Reviewer: fresh-context subagent (second local path review)
+Model: OpenAI
+Base: f9891775e
+Head: a8649afa7
+Date: 2026-12-27
+Verdict: revise
+
+1. Major. A local relative filename hid a canonical manifest directory.
+   Fixed in b6490bb00 with coverage for both spellings and a symlink.
+2. Minor. A canonical weights path inside a local spec still triggered
+   discovery. Fixed in b6490bb00 by inspecting once before discovery
+   and reusing the parsed spec.
+
+Note: The probes now observe zero inventory and dispatch calls for invalid inputs.
