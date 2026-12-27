@@ -304,3 +304,23 @@ func TestNativeRemoteInventoryKeepsUnrepresentableRows(t *testing.T) {
 		t.Error("inventory-only path converted into native spec")
 	}
 }
+
+func TestNativeQualifiedManifestLabels(t *testing.T) {
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".ollama/models/manifests/registry.example/team/fixture/latest"), []byte(`{"schemaVersion":2}`))
+	var rows []models.DiskWeight
+	scanOllamaManifests(home, []models.Volume{{Mount: home, Kind: "local"}}, func(w models.DiskWeight) { rows = append(rows, w) })
+	if len(rows) != 1 || rows[0].Name != "fixture:latest" {
+		t.Fatalf("changed catalog label: %+v", rows)
+	}
+	for _, name := range []string{"fixture", "team/fixture", "team/fixture:latest", "registry.example/team/fixture:latest"} {
+		if !rows[0].MatchesManifestName(name) {
+			t.Errorf("missing alias %q", name)
+		}
+	}
+	for _, name := range []string{"other/fixture:latest", "fixture:q4", "/team/fixture:latest"} {
+		if rows[0].MatchesManifestName(name) {
+			t.Errorf("unexpected alias %q", name)
+		}
+	}
+}

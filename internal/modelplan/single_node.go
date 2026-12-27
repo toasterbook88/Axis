@@ -89,11 +89,28 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 	reqMemory := spec.Memory.TotalMemoryMB()
 	inputErr := spec.CheckNativeWeights()
+	nodes := models.CapacityView(snapshot.Nodes)
+	// Exclude incompatible targets first. A memory estimate cannot
+	// resolve distinct file sizes at the same otherwise compatible path.
+	targetErrors := make([]error, len(nodes))
+	var known bool
+	var bytes int64
+	for i, node := range nodes {
+		size, observed, err := node.NativeFileSize(spec.WeightsPath, spec.Format)
+		targetErrors[i] = err
+		if inputErr != nil || !observed || err != nil {
+			continue
+		}
+		if known && bytes != size {
+			inputErr = fmt.Errorf("conflicting native file sizes, specify a distinct path or an explicit target")
+		}
+		known, bytes = true, size
+	}
 
 	// Only raw advisory comparisons may omit observation times. A snapshot's
 	// own timestamp or publication cannot establish freshness for its rows.
 	snapshotBacked := !snapshot.Timestamp.IsZero() || snapshot.Publication != nil
-	for _, node := range models.CapacityView(snapshot.Nodes) {
+	for i, node := range nodes {
 		requireEvidence := snapshotBacked || !node.CollectedAt.IsZero() || node.RuntimeEvidence != (models.RuntimeEvidence{})
 		if requireEvidence {
 			node = node.ProjectedAt(plan.PlannedAt)
@@ -116,8 +133,8 @@ func PlanSingleNode(snapshot *models.ClusterSnapshot, spec models.ModelSpec, tar
 
 		if inputErr != nil {
 			exclusions = append(exclusions, inputErr.Error())
-		} else if node.HasOllamaWeight(spec.WeightsPath) {
-			exclusions = append(exclusions, "target reports Ollama inventory at the requested weights path")
+		} else if targetErrors[i] != nil {
+			exclusions = append(exclusions, targetErrors[i].Error())
 		}
 		// 2. Port availability check
 		portOccupied := false

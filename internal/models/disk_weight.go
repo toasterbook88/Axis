@@ -2,7 +2,9 @@ package models
 
 import (
 	"encoding/json"
+	"path"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/toasterbook88/axis/internal/persist"
@@ -66,4 +68,41 @@ func RunnableDiskWeights(ws []DiskWeight) []DiskWeight {
 		}
 	}
 	return out
+}
+
+// SameOllamaName considers an omitted tag equivalent to latest. A colon
+// in the registry's port does not tag the last path component.
+func SameOllamaName(a, b string) bool {
+	addTag := func(s string) string {
+		if !strings.Contains(path.Base(s), ":") {
+			return s + ":latest"
+		}
+		return s
+	}
+	return a != "" && b != "" && strings.EqualFold(addTag(a), addTag(b))
+}
+
+// MatchesManifestName recognizes the short label retained by collectors
+// and qualified names in the manifest path without changing the catalog.
+func (w DiskWeight) MatchesManifestName(input string) bool {
+	if !isOllamaArtifact(w.ModelFormat(), w.Source, w.Path) {
+		return false
+	}
+	if SameOllamaName(w.Name, input) {
+		return true
+	}
+	_, rel, found := strings.Cut("/"+path.Clean(w.Path), "/.ollama/models/manifests/")
+	if !found {
+		return false
+	}
+	fields := strings.Split(rel, "/")
+	if len(fields) < 2 {
+		return false
+	}
+	name := strings.Join(fields[:len(fields)-1], "/") + ":" + fields[len(fields)-1]
+	if SameOllamaName(name, input) {
+		return true
+	}
+	_, short, ok := strings.Cut(name, "/")
+	return ok && SameOllamaName(short, input)
 }

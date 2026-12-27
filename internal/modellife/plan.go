@@ -30,8 +30,8 @@ func PlanStartProfile(node models.NodeFacts, profile models.ModelRunProfile) (St
 		return StartPlan{}, err
 	}
 	profile.WeightsPath = path.Clean(profile.WeightsPath)
-	if node.HasOllamaWeight(profile.WeightsPath) {
-		return StartPlan{}, fmt.Errorf("target Ollama inventory cannot be used as llama-server weights")
+	if _, _, err := node.NativeFileSize(profile.WeightsPath, profile.Format); err != nil {
+		return StartPlan{}, err
 	}
 	refusals := append([]string{}, profile.Refusals...)
 	if profile.PortSource != models.PortSourceExplicit {

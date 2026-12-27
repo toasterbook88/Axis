@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -106,7 +106,12 @@ func profileForModelStart(cmd *cobra.Command, nodeName, weights string, port int
 		if err := checkLocalModelPath(fromPlan); err != nil {
 			return profile, err
 		}
-		data, readErr := os.ReadFile(fromPlan)
+		file, readErr := openModelDocument(fromPlan)
+		if readErr != nil {
+			return models.ModelRunProfile{}, readErr
+		}
+		defer file.Close()
+		data, readErr := io.ReadAll(file)
 		if readErr != nil {
 			return models.ModelRunProfile{}, readErr
 		}

@@ -1671,6 +1671,9 @@ const targetWeightPathCheck = `axis_native_path() (
         done
         return 0
     }
+    # Remember logical stores even after resolving their physical path.
+    # Positional arguments preserve arbitrary spaces in each directory.
+    set --
     dir= links=0
     check_spelling "$rest" || exit 1
     while [ -n "$rest" ]; do
@@ -1681,6 +1684,10 @@ const targetWeightPathCheck = `axis_native_path() (
             ..) dir=${dir%/*}; continue ;;
         esac
         file=$dir/$part
+        if [ "$part" = .ollama ]; then set -- "$@" "$file/models/manifests"; fi
+        for root do
+            if [ -d "$root" ] && [ "$file" -ef "$root" ]; then exit 1; fi
+        done
         if [ -L "$file" ]; then
             links=$((links + 1))
             [ "$links" -le 255 ] || exit 1

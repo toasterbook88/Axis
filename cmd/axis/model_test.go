@@ -816,6 +816,8 @@ func TestNativeTargetInput(t *testing.T) {
 		{"archive directory link", "GGUF", false},
 		{"relocated store", "GGUF", false},
 		{"relocated parent", "GGUF", false},
+		{"relocated alias", "GGUF", false},
+		{"relocated sibling", "GGUF", true},
 		{"short", "GGU", false},
 		{"directory", "", false},
 		{"missing", "", false},
@@ -832,6 +834,30 @@ func TestNativeTargetInput(t *testing.T) {
 			case "missing":
 			case "directory":
 				w = filepath.Dir(w)
+			case "relocated alias", "relocated sibling":
+				store := filepath.Join(dir, "store ' root", "models")
+				for _, name := range []string{"manifests", "other/manifests"} {
+					if err := os.MkdirAll(filepath.Join(store, name), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(store, name, "item"), []byte(tc.content), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(filepath.Dir(store), filepath.Join(dir, ".ollama")); err != nil {
+					t.Fatal(err)
+				}
+				dest := "manifests"
+				if tc.launch {
+					dest = "other/manifests"
+				}
+				if err := os.Symlink(dest, filepath.Join(store, "alias")); err != nil {
+					t.Fatal(err)
+				}
+				w = filepath.Join(dir, ".ollama/models/alias/item")
+				if err := checkLocalModelPath(w); (err == nil) != tc.launch {
+					t.Errorf("wrong local decision for %s: %v", w, err)
+				}
 			case "relocated parent":
 				archive := filepath.Join(dir, ".ollama/models/manifests")
 				store := filepath.Join(dir, "store")

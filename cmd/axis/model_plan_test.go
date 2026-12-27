@@ -712,7 +712,7 @@ func TestNativeInventoryDoesNotExportLossyPath(t *testing.T) {
 
 func TestNativeRestrictionSurvivesDocumentPrefix(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "model")
-	for _, prefix := range []string{"", "\ufeff", "---\n", "# exported\n", "\ufeff---\n"} {
+	for _, prefix := range []string{"", "\ufeff", "\n\ufeff", "\ufeff\ufeff", "---\n", "# exported\n", "\ufeff---\n"} {
 		for _, fields := range []string{`"supported_engines":null`, `"SUPPORTED_ENGINES":[]`, `"SUPPORTED_ENGINES":[],"supported_engines":["llama.cpp"]`, `"supported_engines":[]`} {
 			data := prefix + `{"schema":"axis.model-spec/v1","id":"sample","name":"sample","format":"gguf","memory":{"weight_size_mb":1},"weights_path":"/weights/sample.gguf",` + fields + "}"
 			if err := os.WriteFile(file, []byte(data), 0600); err != nil {
@@ -783,6 +783,192 @@ func TestNativeSpecYAMLReferences(t *testing.T) {
 		s, err := resolveModelSpec(file, nil)
 		if err != nil || s.WeightsPath != "/weights/a.gguf" || (s.CheckNativeWeights() == nil) != (engines != "[]") {
 			t.Errorf("YAML references changed the model or engine list for %s: %v", engines, err)
+		}
+	}
+}
+
+func TestNativeCollectedManifestNames(t *testing.T) {
+	row := models.DiskWeight{Path: "/archive/.ollama/models/manifests/registry.example/team/fixture/latest", Name: "fixture:latest", Bytes: 123, Format: "ollama", Source: "ollama-manifest", Kind: "model"}
+	for _, input := range []string{"fixture:latest", "fixture", "team/fixture:latest", "team/fixture", "registry.example/team/fixture:latest", "registry.example/team/fixture"} {
+		worker := nativeTestNode("worker", "/weights", row)
+		snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{worker}}
+		observeModelNodes(snap)
+		s, err := resolveModelSpec(input, snap)
+		if err != nil || s.WeightsPath != row.Path || s.CheckNativeWeights() == nil {
+			t.Errorf("lost collected label %q: %+v %v", input, s, err)
+			continue
+		}
+		plan, err := modelplan.PlanSingleNode(snap, s, 12345)
+		if err != nil || plan.Selected != nil || len(plan.Candidates) != 0 {
+			t.Errorf("ranked archive %q: %+v %v", input, plan, err)
+		}
+		exact := models.DiskWeight{Path: input, Name: "native", Format: "gguf", Bytes: 1 << 30}
+		snap.Nodes[0].DiskWeights = append(snap.Nodes[0].DiskWeights, exact)
+		s, err = resolveModelSpec(input, snap)
+		if err != nil || s.WeightsPath != input || s.CheckNativeWeights() != nil {
+			t.Errorf("lost exact native file %q: %+v %v", input, s, err)
+		}
+	}
+}
+
+func TestNativeNameTiesNeedAPath(t *testing.T) {
+	a := nativeTestNode("a", "/weights", models.DiskWeight{Name: "sample", Path: "/weights/a/sample.gguf", Format: "gguf", Bytes: 1 << 30})
+	b := nativeTestNode("b", "/weights", models.DiskWeight{Name: "sample", Path: "/weights/b/sample.gguf", Format: "gguf", Bytes: 12 << 30})
+	for _, nodes := range [][]models.NodeFacts{{a, b}, {b, a}} {
+		snap := &models.ClusterSnapshot{Nodes: nodes}
+		for _, in := range []string{"sample", "sample.gguf"} {
+			if _, err := resolveModelSpec(in, snap); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+				t.Errorf("chose one of two native paths for %q: %v", in, err)
+			}
+		}
+		const exact = "/weights/a/sample.gguf"
+		if s, err := resolveModelSpec(exact, snap); err != nil || s.WeightsPath != exact || s.Memory.WeightSizeMB != 1024 {
+			t.Errorf("explicit path failed: %+v %v", s, err)
+		}
+	}
+}
+
+func TestNativeLocalDocumentIdentity(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sample.gguf")
+	row := models.DiskWeight{Name: "sample", Path: file, Format: "gguf", Bytes: 1 << 30}
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, row)}}
+	for _, doc := range []string{`{"id":17,"schemaVersion":2,"layers":[]}`, `{"source":{"type":"archive"},"memory":1}`, "schema: archive/v1\nformat: {version: 1}\n", "FORMAT: {version: 1}\nSOURCE: {type: archive}\n"} {
+		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := resolveModelSpec(file, snap); err != nil || s.Memory.WeightSizeMB != 1024 || s.WeightsPath != file {
+			t.Errorf("archive %q suppressed exact inventory: %+v %v", doc, s, err)
+		}
+	}
+	for _, doc := range []string{`{"schema":"axis.model-spec/v1","id":17}`, `{"id":17,"weights_path":"/weights/a"}`, `{"id":17,"supported_engines":[]}`, "schema: axis.model-spec/v1\nformat: {version: 1}\n", "supported_engines: []\nformat: {version: 1}\n"} {
+		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolveModelSpec(file, snap); err == nil {
+			t.Errorf("malformed spec ignored: %q", doc)
+		}
+	}
+}
+
+func TestNativeRejectsDirectorySuffixes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.gguf")
+	node := nativeTestNode("worker", dir, models.DiskWeight{Path: path, Name: "a", Format: "gguf", Bytes: 1 << 30})
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{node}}
+	for _, suffix := range []string{"/", "/."} {
+		input := path + suffix
+		if _, err := resolveModelSpec(input, snap); err == nil {
+			t.Errorf("cleaned directory path %q", input)
+		}
+		profile := models.ModelRunProfile{WeightsPath: input, Port: 12345, PortSource: models.PortSourceExplicit}
+		if p, err := modellife.PlanStartProfile(node, profile); err == nil || len(p.Argv) != 0 {
+			t.Errorf("changed path %q: %v %v", input, p.Argv, err)
+		}
+	}
+	if s, err := resolveModelSpec(dir+"//./a.gguf", snap); err != nil || s.WeightsPath != path {
+		t.Errorf("interior separators: %+v %v", s, err)
+	}
+}
+
+func TestNativeSavedProfileRequiresRegularFile(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "profile")
+	if err := exec.Command("mkfifo", f).Run(); err != nil {
+		t.Skip(err)
+	}
+	for _, weights := range []string{"", "/weights/sample.gguf"} {
+		c := modelStartCmd()
+		if err := c.Flags().Set("from-plan", f); err != nil {
+			t.Fatal(err)
+		}
+		if weights != "" {
+			if err := c.Flags().Set("weights", weights); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { _, err := profileForModelStart(c, "", weights, 0); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "regular file") {
+				t.Errorf("pipe accepted or unclear error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			if w, err := os.OpenFile(f, os.O_RDWR, 0); err == nil {
+				_ = w.Close()
+			}
+			t.Fatal("opening a saved profile blocked on a pipe")
+		}
+	}
+}
+
+func TestNativePartialDeclarationNeverBecomesAFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "item")
+	snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{nativeTestNode("worker", dir, models.DiskWeight{Path: file, Name: "item", Format: "gguf", Bytes: 1 << 30})}}
+	for _, doc := range []string{`{"schema":"axis.model-spec/v1","supported_engines":[],`, "schema: axis.model-spec/v1\nsupported_engines: []\nid: [", `{"source":"ollama-manifest"}`, `{"format":"ollama"}`, "format: Ollama\n", "source: ollama-manifest\n", "id: 12\n---\nschema: axis.model-spec/v1\nsupported_engines: []\n"} {
+		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := resolveModelSpec(file, snap); err == nil && s.CheckNativeWeights() == nil {
+			t.Errorf("inferred file for %q", doc)
+		}
+	}
+}
+
+func TestNativeImplicitResidentTag(t *testing.T) {
+	for _, input := range []string{"case", "team/case", "registry.example:5000/team/case"} {
+		node := nativeTestNode("worker", "/weights", models.DiskWeight{Name: input, Path: "/weights/case.gguf", Format: "gguf", Bytes: 1 << 30})
+		res := models.ResidentModel{Name: input + ":latest", Runtime: models.EngineOllama, WeightSizeMB: 2048}
+		node.ResidentModels = []models.ResidentModel{res}
+		snap := &models.ClusterSnapshot{Nodes: []models.NodeFacts{node}}
+		if s, err := resolveModelSpec(input, snap); err != nil || s.Name != res.Name || s.Format != models.ModelFormatOllama {
+			t.Errorf("lost %s: %+v %v", res.Name, s, err)
+		}
+		if s, err := resolveModelSpec(input+":other", snap); err == nil && s.Name == res.Name {
+			t.Error("different tag matched")
+		}
+		res.WeightSizeMB++
+		snap.Nodes[0].ResidentModels = append(snap.Nodes[0].ResidentModels, res)
+		if _, err := resolveModelSpec(input, snap); err == nil {
+			t.Errorf("ambiguous %q accepted", input)
+		}
+	}
+}
+
+func TestNativeExplicitSpecTargetConflict(t *testing.T) {
+	row := models.DiskWeight{Path: "/weights/model.gguf", Name: "sample", Format: "gguf", Bytes: 1 << 30}
+	spec := models.ModelSpecFromDiskWeight(row)
+	spec.Memory.WeightSizeMB = 512 // Memory estimates cannot identify a file.
+	good := nativeTestNode("b-match", "/weights", row)
+	for _, conflict := range []string{"safetensors", "gguf"} {
+		other := row
+		other.Format = conflict
+		if conflict == "gguf" {
+			other.Bytes = 8 << 30
+		}
+		bad := nativeTestNode("a-other", "/weights", other)
+		bad.Resources.RAMFreeMB += 1024
+		for _, nodes := range [][]models.NodeFacts{{good, bad}, {bad, good}} {
+			plan, err := modelplan.PlanSingleNode(&models.ClusterSnapshot{Nodes: nodes}, spec, 12345)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if conflict == "gguf" {
+				if plan.Selected != nil || len(plan.Candidates) > 0 {
+					t.Error("ambiguous sizes ranked as identical")
+				}
+				continue
+			}
+			if plan.Selected == nil || plan.Selected.Node != good.Name || len(plan.Candidates) != 1 {
+				t.Fatalf("conflicting format ranked: %+v", plan)
+			}
+			profile := *plan.Selected
+			profile.Node = bad.Name
+			profile.PortSource = models.PortSourceExplicit
+			if start, err := modellife.PlanStartProfile(bad, profile); err == nil || len(start.Argv) > 0 {
+				t.Errorf("conflicting target allowed: %v %v", start.Argv, err)
+			}
 		}
 	}
 }

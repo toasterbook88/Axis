@@ -337,6 +337,9 @@ func CheckNativeWeights(format ModelFormat, source, weights string) error {
 	if !utf8.ValidString(weights) || strings.IndexByte(weights, 0) >= 0 {
 		return fmt.Errorf("weights path must be valid UTF-8 without NUL bytes")
 	}
+	if strings.HasSuffix(weights, "/") || strings.HasSuffix(weights, "/.") {
+		return fmt.Errorf("weights path must name a file, not a directory")
+	}
 	if strings.TrimSpace(weights) != weights || strings.Contains("/"+weights+"/", "/../") {
 		return fmt.Errorf("weights path must not contain parent components or boundary whitespace")
 	}
@@ -377,18 +380,33 @@ func hasManifestPrefix(weights string) bool {
 	return false
 }
 
-// HasOllamaWeight checks the requested path on this target only.
-func (node NodeFacts) HasOllamaWeight(weights string) bool {
+// NativeFileSize returns the observed bytes at the requested path, if
+// present. A contradictory row on a target precludes using that target.
+// Memory requirements are not a measure of the artifact's file size.
+func (node NodeFacts) NativeFileSize(weights string, format ModelFormat) (size int64, observed bool, err error) {
 	clean := path.Clean(weights)
 	if clean == "." {
-		return false
+		return 0, false, nil
 	}
 	for _, w := range node.DiskWeights {
-		if path.Clean(w.Path) == clean && isOllamaArtifact(w.ModelFormat(), w.Source, w.Path) {
-			return true
+		if path.Clean(w.Path) != clean {
+			continue
 		}
+		if isOllamaArtifact(w.ModelFormat(), w.Source, w.Path) {
+			return 0, false, fmt.Errorf("target reports Ollama inventory at the requested weights path")
+		}
+		if !w.Runnable() || CheckNativeWeights(w.ModelFormat(), w.Source, w.Path) != nil {
+			continue
+		}
+		if format != "" && !strings.EqualFold(string(w.ModelFormat()), string(format)) {
+			return 0, false, fmt.Errorf("target reports a different format at the requested weights path")
+		}
+		if observed && w.Bytes != size {
+			return 0, false, fmt.Errorf("target reports conflicting file sizes at the requested weights path")
+		}
+		size, observed = w.Bytes, true
 	}
-	return false
+	return size, observed, nil
 }
 
 // CheckNativeWeights enforces the spec's engine restriction before
@@ -437,8 +455,8 @@ func NewPlanProfile(node NodeFacts, spec ModelSpec, port int, publicationID stri
 	} else {
 		weights = path.Clean(weights)
 		profile.WeightsPath = weights
-		if node.HasOllamaWeight(weights) {
-			profile.Refusals = append(profile.Refusals, "target reports Ollama inventory at the requested weights path")
+		if _, _, err := node.NativeFileSize(weights, spec.Format); err != nil {
+			profile.Refusals = append(profile.Refusals, err.Error())
 		}
 	}
 	if tool, ok := toolByName(node, ToolLlamaServer); ok {
