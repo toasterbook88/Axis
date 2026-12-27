@@ -40,7 +40,11 @@ An unsupported positional argument can also fall through to a normal update.
   only for a full Git revision with an explicit unmodified setting and a
   matching display commit. In that case use the full source revision in
   the existing health commit field. Keep the display commit on older or
-  unverified builds. Never expose a process path or PID in health.
+  unverified builds. Include an affirmative `restart_ready` flag only
+  when the same readiness predicate used by daemon restart passes,
+  including the ledger, freshness, errors and pending mesh settings.
+  Use that evidence under sudo without accessing another user's
+  credentials. Never expose a process path or PID in health.
   A display commit alone cannot establish cleanliness. The standard local
   build can stamp a clean-looking abbreviation without VCS evidence.
 - Automatic restart requires affirmative cleanliness and a daemon commit
@@ -67,7 +71,11 @@ An unsupported positional argument can also fall through to a normal update.
   For a standalone update, require the listener PID and authenticated
   metadata to agree with verified health. Recheck health, metadata,
   supervisor absence, listener PID and the replaced executable before
-  signaling, including after a grace period. Skip when evidence changes
+  signaling, including after a grace period. Require evidence about
+  the listener itself, not just absence of the managed user unit. On
+  Linux require an observable session scope with no owning service.
+  Decline other or indeterminate ownership, including platforms without
+  a reliable standalone ownership check. Skip when evidence changes
   or disappears. Verify the daemon's recorded executable is a replaced
   path and its process identity stays stable. Retain each replaced
   file's physical path and identity and check again after the health
@@ -158,6 +166,9 @@ the stable replacement and normal readiness paths. Test a shared commit
 prefix, a newer running prerelease and an older installed release.
 Reject same-version dirty or missing post-restart identity and a wrong
 responding process on the standalone and supervised paths, including sudo.
+Test foreign service ownership, unknown ownership and a positive session
+scope. Check missing or negative readiness, including a ready cache with
+a pending mesh restart. Require zero retries of the restart action.
 Exercise the CLI and existing digest, supervisor, doctor and installer gates.
 Use isolated test homes and no live services for mutation tests.
 
